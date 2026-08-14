@@ -10,6 +10,7 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
+  http: ^1.6.0
   lore_application:
     path: ../lore_application
   lore_domain:

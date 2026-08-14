@@ -54,18 +54,18 @@ void main() {
       expect(find.text('透明窗口'), findsNothing);
       // 默认章节格式已取消（固定 TXT），设置面板不再出现该行。
       expect(find.text('默认章节格式'), findsNothing);
-      // 编辑器显示已并入排版；三大类之间各一条分隔线（3 段 → 2 条）。
+      // 编辑器显示已并入排版；5 个大类之间各一条分隔线（5 段 → 4 条）。
       expect(find.text('字体'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
           (widget) =>
               widget.runtimeType.toString() == '_SettingsSectionDivider',
         ),
-        findsNWidgets(3),
+        findsNWidgets(4),
       );
-      // 组内不再有分割线：全面板 Divider 仅剩三大类分割线（VerticalDivider 是
+      // 组内不再有分割线：全面板 Divider 仅剩大类分隔线（VerticalDivider 是
       // 不同类型，不被 byType<Divider> 匹配）。
-      expect(find.byType(Divider), findsNWidgets(3));
+      expect(find.byType(Divider), findsNWidgets(4));
       expect(find.text('打字机模式'), findsOneWidget);
       expect(find.text('主题与编辑器显示'), findsNothing);
       expect(find.text('文档格式与段落样式'), findsNothing);
@@ -120,7 +120,8 @@ void main() {
         find.byWidgetPredicate(
           (widget) => widget.runtimeType.toString() == '_CompactSwitch',
         ),
-        findsNWidgets(5),
+        // 写作分组 5 个 + AI 分组「启用」开关 1 个。
+        findsNWidgets(6),
       );
 
       await tester.drag(
@@ -283,6 +284,115 @@ void main() {
     },
   );
 
+  testWidgets('interface dropdown switches provider, model dropdown lists its models', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(900, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: LoreTheme.light(),
+          home: const Scaffold(body: SettingsContent()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 默认配置命中 OpenAI 提供商，模型下拉展示其默认模型。
+    await tester.tap(find.byKey(const ValueKey('settings-nav-ai')));
+    await tester.pumpAndSettle();
+    final providerDropdown = find.byKey(
+      const ValueKey('ai-provider-dropdown'),
+    );
+    final modelDropdown = find.byKey(const ValueKey('ai-model-dropdown'));
+    expect(providerDropdown, findsOneWidget);
+    expect(modelDropdown, findsOneWidget);
+    expect(find.byTooltip('当前：OpenAI'), findsOneWidget);
+    expect(find.byTooltip('当前：gpt-4o-mini'), findsOneWidget);
+
+    // 接口地址选 DeepSeek → 写入其地址与默认模型，模型下拉切到 DeepSeek 列表。
+    await tester.tap(providerDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('DeepSeek'));
+    await tester.pumpAndSettle();
+
+    Future<Map<String, Object?>> stored() async => jsonDecode(
+      (await SharedPreferences.getInstance()).getString('lore.agent.config')!,
+    ) as Map<String, Object?>;
+    expect((await stored())['baseUrl'], 'https://api.deepseek.com');
+    expect((await stored())['model'], 'deepseek-chat');
+    expect(find.byTooltip('当前：DeepSeek'), findsOneWidget);
+    expect(find.byTooltip('当前：deepseek-chat'), findsOneWidget);
+
+    // 模型下拉选同提供商的另一模型 → 只改模型名、保留当前接口地址。
+    await tester.tap(modelDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('deepseek-reasoner'));
+    await tester.pumpAndSettle();
+    expect((await stored())['model'], 'deepseek-reasoner');
+    expect((await stored())['baseUrl'], 'https://api.deepseek.com');
+    expect(find.byTooltip('当前：deepseek-reasoner'), findsOneWidget);
+
+    // 「自定义模型…」→ 手动输入，只改模型名、保留当前接口地址。
+    await tester.tap(modelDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自定义模型…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'my-custom-model');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect((await stored())['model'], 'my-custom-model');
+    expect((await stored())['baseUrl'], 'https://api.deepseek.com');
+  });
+
+  testWidgets('custom interface falls back model dropdown to custom input', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(900, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: LoreTheme.light(),
+          home: const Scaffold(body: SettingsContent()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('settings-nav-ai')));
+    await tester.pumpAndSettle();
+
+    // 接口地址选「自定义接口…」→ 手动输入地址，模型下拉随之退化为自定义项。
+    await tester.tap(find.byKey(const ValueKey('ai-provider-dropdown')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自定义接口…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextField),
+      'https://my-proxy.example.com/v1',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final stored = jsonDecode(
+      (await SharedPreferences.getInstance()).getString('lore.agent.config')!,
+    ) as Map<String, Object?>;
+    expect(stored['baseUrl'], 'https://my-proxy.example.com/v1');
+    // 地址不再命中任何提供商 → 接口下拉显示自定义，模型下拉只能自定义填写。
+    expect(find.byTooltip('当前：自定义接口…'), findsOneWidget);
+    expect(find.byTooltip('当前：自定义模型…'), findsOneWidget);
+  });
+
   testWidgets('tapping a theme card persists the selection', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(
@@ -333,7 +443,7 @@ void main() {
       // 向上拖（指针 dy 负 → 内容下滚）到底。
       await tester.drag(
         find.byKey(const ValueKey('settings-content-scroll')),
-        const Offset(0, -2000),
+        const Offset(0, -5000),
       );
       await tester.pumpAndSettle();
       expect(

@@ -558,6 +558,279 @@ final class WorkspaceController extends ChangeNotifier {
     return entry;
   }
 
+  /// 新建大纲：在小说根目录下（`正文` 的兄弟目录）创建 `大纲/` 文件夹，并在其中
+  /// 新建固定 Markdown 大纲文件 `大纲.md`；已存在则依次 `大纲2.md`、`大纲3.md`…
+  /// 每次调用都新建一份并打开。大纲目录在 `正文` 之外，不参与内容树，
+  /// 复用 `LibraryWorkspaceService` 原语，不经 `ContentTreeRepository`/content.json。
+  Future<LibraryEntry> createOutline(NovelId novelId) async {
+    const seedText = '# 大纲\n';
+
+    final novel = _novelStore.novelById(novelId);
+    if (novel == null) {
+      throw const LibraryOperationException(
+        LibraryFailure(
+          code: LibraryFailureCode.notFound,
+          message: '小说不存在或尚未加载。',
+        ),
+      );
+    }
+    final outlineDirPath = p.join(novel.rootPath, outlineDirectoryName);
+
+    // 1. 确保 `大纲/` 目录存在（`正文` 的兄弟目录）。
+    final rootChildren = await service.listChildren(
+      session,
+      relativePath: novel.rootPath,
+    );
+    if (!rootChildren.any(
+      (entry) => entry.isDirectory && entry.name == outlineDirectoryName,
+    )) {
+      await service.createDirectory(
+        session,
+        parentPath: novel.rootPath,
+        name: outlineDirectoryName,
+      );
+    }
+
+    // 2. 枚举 `大纲/` 下既有大纲文件，取第一个空闲名：大纲.md、大纲2.md、…
+    final outlineChildren = await service.listChildren(
+      session,
+      relativePath: outlineDirPath,
+    );
+    final existingNames = outlineChildren
+        .where((entry) => entry.type == LibraryEntryType.markdownFile)
+        .map((entry) => entry.name)
+        .toSet();
+    var number = 1;
+    String stem;
+    do {
+      stem = number == 1
+          ? outlineDirectoryName
+          : '$outlineDirectoryName$number';
+      number += 1;
+    } while (existingNames.contains('$stem.md'));
+
+    // 3. 创建文件；选中 + 刷树版本 + 打开 + notify（与 createDocument 包装器同型）。
+    final entry = await service.createDocument(
+      session,
+      parentPath: outlineDirPath,
+      name: stem, // storage 层补 .md 后缀
+      format: DocumentFormat.markdown,
+      initialText: seedText,
+    );
+    _tabsStore.selectEntry(entry);
+    _treeRevision += 1;
+    await openPath(entry.relativePath);
+    _notify();
+    return entry;
+  }
+
+  /// 保存 AI 生成的大纲：按分类写入 `世界观/`、`人物/`、`大纲/` 三个目录
+  /// （`正文` 的兄弟目录），并选中、打开卷章大纲文件。与 [createOutline] 同源：
+  /// 不参与内容树，复用 `LibraryWorkspaceService` 原语，不经
+  /// `ContentTreeRepository`/content.json。
+  ///
+  /// [stem] 为输出文件命名主干（通常取主题/书名），跨三个目录统一去重；
+  /// [outline] 中为空的分类节会被跳过，不创建对应文件。
+  Future<LibraryEntry> saveGeneratedOutline({
+    required NovelId novelId,
+    required GeneratedOutline outline,
+    required String stem,
+  }) async {
+    final novel = _novelStore.novelById(novelId);
+    if (novel == null) {
+      throw const LibraryOperationException(
+        LibraryFailure(
+          code: LibraryFailureCode.notFound,
+          message: '小说不存在或尚未加载。',
+        ),
+      );
+    }
+
+    // 1. 确保三个分类目录存在（`正文` 的兄弟目录）。
+    await _ensureSiblingDirectory(novel.rootPath, outlineDirectoryName);
+    await _ensureSiblingDirectory(novel.rootPath, worldSettingDirectoryName);
+    await _ensureSiblingDirectory(novel.rootPath, characterDirectoryName);
+
+    // 2. 跨三目录统一去重命名主干，保证三份文件共享同一主干。
+    final safeStem = await _uniqueGeneratedStem(
+      baseStem: stem,
+      novelRootPath: novel.rootPath,
+    );
+
+    // 3. 依次创建分类文件；空分类节跳过。
+    if (outline.worldSection.trim().isNotEmpty) {
+      await service.createDocument(
+        session,
+        parentPath: p.join(novel.rootPath, worldSettingDirectoryName),
+        name: '$safeStem-世界观',
+        format: DocumentFormat.markdown,
+        initialText: '# 世界观\n\n${outline.worldSection.trim()}\n',
+      );
+    }
+    if (outline.characterSection.trim().isNotEmpty) {
+      await service.createDocument(
+        session,
+        parentPath: p.join(novel.rootPath, characterDirectoryName),
+        name: '$safeStem-人物',
+        format: DocumentFormat.markdown,
+        initialText: '# 人物设定\n\n${outline.characterSection.trim()}\n',
+      );
+    }
+    final entry = await service.createDocument(
+      session,
+      parentPath: p.join(novel.rootPath, outlineDirectoryName),
+      name: safeStem,
+      format: DocumentFormat.markdown,
+      initialText: _generatedOutlineSeed(outline.chaptersSection),
+    );
+
+    // 4. 选中 + 打开卷章大纲文件（与 createOutline 同型）。
+    _tabsStore.selectEntry(entry);
+    _treeRevision += 1;
+    await openPath(entry.relativePath);
+    _notify();
+    return entry;
+  }
+
+  /// 保存 AI 生成的章节记忆：写入小说根目录下的固定文件 `小说记忆.md`（可见、
+  /// 可打开审阅修正），已存在时覆盖、不存在时创建。与 [saveGeneratedOutline]
+  /// 同源：不参与内容树，复用 `LibraryWorkspaceService` 原语，不经
+  /// `ContentTreeRepository`/content.json。保存后选中并打开，便于审阅。
+  ///
+  /// 用固定文件名而非去重命名：记忆是单一、可再生的文档，「更新记忆」应覆盖
+  /// 而非堆积副本；已存在时走 `saveDocument` 覆盖路径（`createDocument` 底层
+  /// `createFile` 为 `exclusive: true`，对已存在文件会失败）。
+  Future<LibraryEntry> saveGeneratedMemory({
+    required NovelId novelId,
+    required String memoryText,
+    String docName = chapterMemoryDocName,
+  }) async {
+    final novel = _novelStore.novelById(novelId);
+    if (novel == null) {
+      throw const LibraryOperationException(
+        LibraryFailure(
+          code: LibraryFailureCode.notFound,
+          message: '小说不存在或尚未加载。',
+        ),
+      );
+    }
+
+    final filePath = p.join(novel.rootPath, '$docName.md');
+    final rootChildren = await service.listChildren(
+      session,
+      relativePath: novel.rootPath,
+    );
+    final existing = rootChildren
+        .where(
+          (entry) =>
+              entry.type != LibraryEntryType.directory &&
+              entry.relativePath == filePath,
+        )
+        .firstOrNull;
+
+    final LibraryEntry entry;
+    if (existing != null) {
+      final snapshot = await service.readDocument(
+        session,
+        DocumentRef(
+          relativePath: filePath,
+          format: DocumentFormat.markdown,
+        ),
+      );
+      final result = await service.saveDocument(
+        session,
+        original: snapshot,
+        text: memoryText,
+      );
+      if (result is! DocumentSaveSuccess) {
+        throw const LibraryOperationException(
+          LibraryFailure(
+            code: LibraryFailureCode.externalModification,
+            message: '记忆文档已被外部修改，请重新打开后再更新。',
+          ),
+        );
+      }
+      entry = existing;
+    } else {
+      entry = await service.createDocument(
+        session,
+        parentPath: novel.rootPath,
+        name: docName,
+        format: DocumentFormat.markdown,
+        initialText: memoryText,
+      );
+    }
+
+    _tabsStore.selectEntry(entry);
+    _treeRevision += 1;
+    await openPath(entry.relativePath);
+    _notify();
+    return entry;
+  }
+
+  /// 确保小说根目录下存在名为 [name] 的兄弟目录（如 `大纲`、`世界观`）。
+  Future<void> _ensureSiblingDirectory(
+    String novelRootPath,
+    String name,
+  ) async {
+    final rootChildren = await service.listChildren(
+      session,
+      relativePath: novelRootPath,
+    );
+    if (!rootChildren.any((entry) => entry.isDirectory && entry.name == name)) {
+      await service.createDirectory(
+        session,
+        parentPath: novelRootPath,
+        name: name,
+      );
+    }
+  }
+
+  /// 生成跨三目录唯一的命名主干：初值经 `sanitizeForFilename` 净化（空则回退
+  /// `大纲`），若 `大纲/<stem>.md`、`世界观/<stem>-世界观.md`、
+  /// `人物/<stem>-人物.md` 任一已存在则追加 `-2`、`-3`…
+  Future<String> _uniqueGeneratedStem({
+    required String baseStem,
+    required String novelRootPath,
+  }) async {
+    final sanitized = ChapterTitleText.sanitizeForFilename(baseStem);
+    final stem = sanitized.isEmpty ? outlineDirectoryName : sanitized;
+
+    final existing = <String>{};
+    for (final dirName in [
+      outlineDirectoryName,
+      worldSettingDirectoryName,
+      characterDirectoryName,
+    ]) {
+      final children = await service.listChildren(
+        session,
+        relativePath: p.join(novelRootPath, dirName),
+      );
+      existing.addAll(
+        children
+            .where((entry) => entry.type == LibraryEntryType.markdownFile)
+            .map((entry) => entry.name),
+      );
+    }
+
+    var candidate = stem;
+    var number = 2;
+    while (existing.contains('$candidate.md') ||
+        existing.contains('$candidate-世界观.md') ||
+        existing.contains('$candidate-人物.md')) {
+      candidate = '$stem-$number';
+      number += 1;
+    }
+    return candidate;
+  }
+
+  /// 卷章大纲文件的种子内容：保留模型输出的完整 Markdown；为空时给一个空标题，
+  /// 避免创建空文件导致打开异常。
+  String _generatedOutlineSeed(String chaptersSection) {
+    final trimmed = chaptersSection.trim();
+    return trimmed.isEmpty ? '# 卷章大纲\n' : '$trimmed\n';
+  }
+
   Future<LibraryEntry> renameSelected(String newName) async {
     final sourcePath = _tabsStore.selectedPath;
     if (sourcePath == null || sourcePath.isEmpty) {
