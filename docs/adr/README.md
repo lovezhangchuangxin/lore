@@ -1,0 +1,41 @@
+# 架构决策记录（ADR）
+
+记录做过的决定：为什么选它、放弃了什么、什么条件下重评。
+
+**规则：编号只增不改。**
+
+- 改变决定时新写一份 ADR，在下方索引里把旧项标为 `superseded` 并注明替代者。
+- 在旧 ADR 开头加一行“> 已被 ADR-NNNN 取代”，其余正文不改。
+- 状态和日期只记在索引表里，正文不写元数据。
+
+## 什么时候写
+
+- 选型、架构边界、协议或格式、信任模型、对外命名等改起来很贵的决定；
+- 讨论中“A 还是 B”最后选了其中一个，且需要让后来者知道原因。
+
+## 模板
+
+```markdown
+# ADR-NNNN: 标题
+
+## 背景
+## 决定
+## 理由
+## 后果
+## 备选方案与否决理由
+## 重评触发条件
+## 参考
+```
+
+## 索引
+
+状态：`proposed` 提案中；`accepted` 已生效；`superseded` 已被新 ADR 取代。
+
+| 编号 | 标题 | 状态 | 日期 | 结论 |
+|---|---|---|---|---|
+| [0001](0001-stack-tauri-vue-cm6.md) | 技术栈：Tauri 2 + Vue 3 + TypeScript + pnpm monorepo + CodeMirror 6 + Rust + Cordis 4 | accepted | 2026-12-22 | 不用 Electron / Flutter / Rune；桌面移动统一 Tauri 2；优先 macOS + Android |
+| [0002](0002-use-cordis.md) | 采用上游 Cordis 4 作为 Mod 运行时 | accepted | 2026-12-22 | 先用上游，两天验证不合适就自研薄内核 |
+| [0003](0003-full-trust-mods.md) | Mod 信任模型：完整能力的可信 JS + 三档标签 | accepted | 2026-12-22 | 不做能力沙箱；用官方 / 认证 / 社区、签名、原版模式和回退来管理风险 |
+| [0004](0004-mod-naming-and-modpacks.md) | Mod 命名与整合包 | accepted | 2026-12-22 | 对外只叫 Mod；一组 Mod 叫整合包；不是游戏化 |
+| [0005](0005-ai-automation-mcp-cli.md) | AI 操作 App：内部自动化总线 + MCP + CLI | accepted | 2026-12-22 | MCP 对外主入口，CLI 补充，App 内 AI 走工具注册表；写入默认先审 diff |
+| [0006](0006-chapter-format-and-wysiwyg.md) | 章节格式：受控 Markdown 子集 + 所见即所得 | accepted | 2026-12-22 | 章节用 `.md` 子集（标题、粗体、斜体等），其他语法按文本；写作视图所见即所得；预览是手机预览 |

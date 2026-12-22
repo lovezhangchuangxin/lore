@@ -1,0 +1,42 @@
+# AGENTS.md — 协作者入口
+
+先读 [docs/README.md](docs/README.md)。本文件只放规则和地图，保持简短。
+
+## 项目是什么
+
+Lore：开源、本地优先、Mod 驱动的小说创作与阅读应用。技术栈：**Tauri 2 + Vue 3 + TypeScript + pnpm monorepo + CodeMirror 6 + Rust + Cordis 4**。桌面与移动端共用一套代码，优先 **macOS + Android**。
+
+## 规则
+
+1. 不用 Electron、Flutter、Rune；桌面与移动统一用 Tauri 2。
+2. 文件即真相：内容只存 Markdown / TXT；SQLite 只是可重建的缓存。章节是 `.md` 文件，只使用受控 Markdown 子集（标题、粗体、斜体、段落，见 ADR-0006），其他语法按普通文本处理。TXT 导入时自动拆分卷 / 章并生成 `.md`，原 TXT 不受影响，导入后应用不再引用它；导入导出按规则转换格式。
+3. 内核极简：人物、设定、时间线、伏笔、专注模式、AI 助手等一律做成 **Mod**，不进内核。
+4. 对外只叫 **Mod**；一组 Mod 叫 **整合包（Modpack）**；安全模式叫 **原版模式（Vanilla）**。
+5. Mod 是拥有完整能力、可信的 JS：不做能力沙箱。风险靠「官方 / 认证 / 社区」三档标签、签名、安装时的告知、原版模式和版本回退来管理。
+6. Vue 只通过 `EditorKernel`（纯 TS，不依赖 Vue）操作 CM6；`EditorView` / `EditorState` 不放进 Vue 的深层响应式对象（`reactive` / `ref`），需要持有时用 `shallowRef` 或普通变量。写作视图所见即所得，不设单独的 Markdown 预览；右侧“预览”是手机阅读预览。
+7. 改动涉及编辑器、快捷键、焦点、窗口、菜单或 Mod 装饰时，按 `docs/design/ime-matrix.md` 回归中文输入法。
+8. AI 修改文档默认先给 diff（`propose_edit`），用户接受后以事务提交；记录来源，可一键撤销。
+9. 依赖用最新稳定版，搭脚手架当天定版；升级单独提 PR 并过 `docs/design/` 的验收项，不能升级的在 PR 里写明原因。
+
+## 文档地图
+
+| 想了解 | 去看 |
+|---|---|
+| 定位、不做什么 | `docs/product/vision.md` |
+| 术语 | `docs/product/glossary.md` |
+| 体验与验收标准 | `docs/design/` |
+| 系统结构与行为约定 | `docs/architecture/` |
+| 已做的决定 | `docs/adr/` |
+| 调研证据（会过时） | `docs/research/` |
+
+## 文档纪律
+
+- ADR 编号只增不改。改变决定时新写一份 ADR，把 `docs/adr/README.md` 索引里的旧项标为 `superseded`，并在旧 ADR 开头注明替代者。
+- 接口契约写在代码里：字段、类型、校验规则以 schema、类型和测试为准。文档不重复字段清单，只能引用或由代码生成；行为和设计原因写在 `architecture/` 与 ADR。
+- 新增文档要在所在目录的 `README.md` 登记。
+- 文件名用英文 kebab-case，正文中文优先，术语以 `glossary.md` 为准。
+- `docs/research/` 是带日期的调研快照；结论提炼进 ADR 或 architecture，字段和类型以代码为准。
+
+## 常用命令
+
+脚手架尚未建立。建立后在这里补充 `pnpm install`、`pnpm dev`、`pnpm test`、`cargo test` 等。

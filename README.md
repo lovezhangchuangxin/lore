@@ -1,0 +1,41 @@
+# Lore
+
+> 开源、本地优先、Mod 驱动的小说创作与阅读应用。
+
+Lore 的内核只做三件事：把字写好、把书读好、把文件管好。人物卡、世界观、时间线、AI 助手、专注模式等功能都由 **Mod** 提供；官方和第三方 Mod 用同一套 API，支持热重载。
+
+*当前阶段：文档与架构设计（pre-alpha，还没有代码）。*
+
+## 特点
+
+- **数据属于作者**：书库就是本地文件夹，内容只存 Markdown 和 TXT。SQLite 索引只是可重建的缓存；导入 TXT 时自动拆分卷 / 章并生成 `.md` 文件，原 TXT 不受影响，之后只管理生成的文件。
+- **Mod 是完整的程序**：用 JS/ESM 编写，既能加功能，也能改界面、编辑器和主题。
+- **整合包**：一键安装一组固定版本的 Mod，也能导出自己的组合分享给别人；没有网络时可用离线整合包。
+- **中文写作优先**：写作视图所见即所得（受控 Markdown 子集）、手机预览、输入法、长文性能、原生手感都是发布前必须通过的验收项。
+- **开源免费**：核心开源，本地功能不收费。Mod 商店和自动更新是可选的云端服务，离线不影响本地使用。
+
+## 技术栈
+
+Tauri 2（桌面 + 移动，优先 macOS + Android）· Vue 3 + TypeScript · CodeMirror 6 · Cordis 4 · Rust 核心 · pnpm monorepo。
+选型理由见 [ADR-0001](docs/adr/0001-stack-tauri-vue-cm6.md)。
+
+## 文档
+
+- 总索引：[docs/README.md](docs/README.md)
+- 产品定位与术语：[vision.md](docs/product/vision.md) · [glossary.md](docs/product/glossary.md)
+- 系统结构：[architecture/overview.md](docs/architecture/overview.md)
+- 决策记录：[adr/README.md](docs/adr/README.md)
+- Mod 作者文档（编写中）：[mods/README.md](docs/mods/README.md)
+- 协作者入口：[AGENTS.md](AGENTS.md)
+
+## 参与
+
+项目刚起步。开始前请读 [docs/README.md](docs/README.md) 和 [docs/development/README.md](docs/development/README.md)。
+
+## 许可证
+
+待定（首个代码提交前确定）。
+
+## 致谢
+
+[CodeMirror](https://codemirror.net/) 和 [Cordis](https://github.com/cordiverse/cordis) 使用 MIT 许可；[Tauri](https://tauri.app/) 使用 MIT / Apache-2.0 双许可。也参考了 Obsidian、DeepSeek Harness 公开的插件设计实践。
