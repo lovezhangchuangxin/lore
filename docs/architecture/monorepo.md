@@ -16,14 +16,14 @@ lore/
 │   ├── ui-slots/               @loreapp/ui-slots — 不依赖框架的 slot 核心
 │   ├── ui-renderer-vue/        @loreapp/ui-renderer-vue — slot 的 Vue 3 渲染层
 │   ├── ui/                     @loreapp/ui — 组件、设计变量、主题、图标
-│   ├── editor-kernel/          @loreapp/editor-kernel — CM6 封装（纯 TS）
+│   ├── editor-kernel/          @loreapp/editor-kernel — CM6 封装（纯 TS；章节写作视图 / 普通文档视图）
 │   ├── reading/                @loreapp/reading — 阅读模式渲染与分页
 │   ├── host/                   @loreapp/host — HostBridge；唯一引用 Tauri API 的包
 │   └── i18n/                   @loreapp/i18n — 多语言
 ├── mods/                       官方 Mod（@loreapp/mod-*），和第三方用同一套清单与构建
 ├── crates/
-│   ├── lore-core/              领域模型、md / txt 编解码、导入导出转换、原子写、快照
-│   ├── lore-vault/             扫描、章节解析、文件监听、冲突处理
+│   ├── lore-core/              书库内容模型、md / txt 编解码、导入导出转换、`.lore/` 管理、原子写、快照
+│   ├── lore-vault/             扫描、书籍标记与普通目录识别、章节解析、文件监听、冲突处理
 │   ├── lore-index/             SQLite FTS5 索引、字数、搜索
 │   ├── lore-automation/        自动化总线、网关、权限、审计、MCP 核心逻辑
 │   └── lore-cli/               `lore` 命令（含 `lore mcp`，与 `lore-automation` 共用逻辑）

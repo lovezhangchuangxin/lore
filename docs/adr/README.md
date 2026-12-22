@@ -39,3 +39,4 @@
 | [0004](0004-mod-naming-and-modpacks.md) | Mod 命名与整合包 | accepted | 2026-12-22 | 对外只叫 Mod；一组 Mod 叫整合包；不是游戏化 |
 | [0005](0005-ai-automation-mcp-cli.md) | AI 操作 App：内部自动化总线 + MCP + CLI | accepted | 2026-12-22 | MCP 对外主入口，CLI 补充，App 内 AI 走工具注册表；写入默认先审 diff |
 | [0006](0006-chapter-format-and-wysiwyg.md) | 章节格式：受控 Markdown 子集 + 所见即所得 | accepted | 2026-12-22 | 章节用 `.md` 子集（标题、粗体、斜体等），其他语法按文本；写作视图所见即所得；预览是手机预览 |
+| [0007](0007-vault-content-model.md) | 书库内容模型：小说与普通目录 / 文档 | accepted | 2026-12-22 | 书结构为书 → 卷（可选）→ 章；书有 `.lore/`；书内正文外及其他位置的 `.md` 是完整 Markdown 普通文档，用文档视图 |

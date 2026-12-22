@@ -6,11 +6,12 @@
 
 | 文档 | 内容 | 状态 |
 |---|---|---|
-| `editor.md` | 长文编辑器、所见即所得写作视图（标题 / 粗体 / 斜体、缩进 / 网格 / 段距 / 字号 / 行高 / 高亮）、手机预览、多标签、撤销、查找替换 | 待写（验收见 `design/editor-parity.md`） |
-| `library.md` | 书库、书 / 卷 / 章、导入 TXT（自动拆分卷 / 章，生成 `.md`；原 TXT 不受影响，之后不再引用）/ MD 文件夹、导出 TXT / Markdown、字数、外部文件变更 | 待写 |
+| `editor.md` | 长文编辑器、章节写作视图（受限 Markdown、缩进 / 网格 / 段距 / 字号 / 行高 / 高亮）、手机预览、多标签、撤销、查找替换 | 待写（验收见 `design/editor-parity.md`） |
+| `documents.md` | 普通目录、普通文档、完整 Markdown 文档视图（CommonMark + GFM，所见即所得）、多层级目录树、与书的 `正文/` 区分 | 待写（验收见 `design/editor-parity.md`） |
+| `library.md` | 书库、书 / 卷（可选）/ 章、书籍 `.lore/`、按目标导入 TXT / MD、导出 TXT / Markdown、字数、外部文件变更 | 待写 |
 | `reading.md` | 阅读模式、分页、主题、阅读进度 | 待写 |
-| `search.md` | 当前章与全书 / 全库搜索、结果跳转 | 待写 |
-| `snapshots.md` | 快照与恢复 | 待写 |
+| `search.md` | 当前章 / 当前文档与全书 / 全库搜索、结果跳转 | 待写 |
+| `snapshots.md` | 章节快照与恢复（普通文档第一版不做快照） | 待写 |
 | `settings.md` | 设置、快捷键、外观（基础主题、字体、字号） | 待写 |
 
 ## 由 Mod 提供（官方 Mod 先做示范）
