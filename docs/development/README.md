@@ -4,14 +4,13 @@
 
 ## 当前状态（2026-12-22）
 
-阶段：Phase 0，文档与验证。仓库里只有文档，还没有 `package.json`、`Cargo.toml` 或代码。
+阶段：Phase 0，文档与验证。仓库里只有文档，还没有 `package.json`、`Cargo.toml` 或代码。Cordis 验证已通过（[报告](spikes/2026-12-22-cordis.md)）：建议直接采用上游 `cordis@4.0.0-rc.16`，不再自研薄内核。
 
 接下来按这个顺序走：
 
-1. 在一个**独立的一次性工程**里做 Cordis 验证（不放进主仓库，尽快完成），通过标准见 ADR-0002；
-2. 按 `architecture/monorepo.md` 的搭建顺序第 1–3 步搭脚手架：根配置 → Tauri 2 + Vue 3 空窗口（macOS、Android）→ 打通“打开并编辑一章”的最小流程；
-3. 在脚手架上做首轮真机验证：`design/ime-matrix.md` 的 P0 场景 + `design/performance-budgets.md`；
-4. 输入法和性能通过后，再接入 Mod 运行时、界面 slot 和编辑器扩展。
+1. 按 `architecture/monorepo.md` 的搭建顺序第 1–3 步搭脚手架：根配置 → Tauri 2 + Vue 3 空窗口（macOS、Android）→ 打通“打开并编辑一章”的最小流程；
+2. 在脚手架上做首轮真机验证：`design/ime-matrix.md` 的 P0 场景 + `design/performance-budgets.md`；
+3. 输入法和性能通过后，再接入 Mod 运行时、界面 slot 和编辑器扩展。
 
 已确定：许可证 MIT；npm 组织 `@loreapp` 已注册。
 
@@ -24,7 +23,13 @@
 | `testing.md` | 单元测试、组件测试、端到端测试、输入法真机矩阵、性能测试的做法 |
 | `release.md` | 版本号、桌面更新、移动商店、Mod API 版本策略、发布检查单（IME、性能、原生手感） |
 | `ai-workflow.md` | AI 协作者的工作方式：文档先行、ADR 与代码契约的更新规则 |
-| `spikes/` | 各项验证的方案、记录和结论 |
+
+## 验证记录
+
+| 文档 | 内容 | 结果 |
+|---|---|---|
+| [spikes/README.md](spikes/README.md) | 验证记录索引 | — |
+| [spikes/2026-12-22-cordis.md](spikes/2026-12-22-cordis.md) | Cordis 4 运行时验证（上游 `cordis@4.0.0-rc.16`） | 通过，采用 |
 
 ## 现在就要遵守的流程
 
@@ -40,9 +45,9 @@
 
 ## 验证项与先后
 
-**Cordis 验证（独立工程，不放进主仓库，尽快完成）**
+**Cordis 验证（[已完成](spikes/2026-12-22-cordis.md)：通过，采用上游 `cordis@4.0.0-rc.16`）**
 
-1. 按 ADR-0002 的清单执行：服务、`inject`、`EventEmitter` + `mixin`、`cascade`、`emit` / `emitAsync`、`ctx.effect`、动态加载 ESM Mod 并用临时 slot 注册 Vue 组件。
+1. 原清单：服务、`inject`、`EventEmitter` + `mixin`、`cascade`、`emit` / `emitAsync`、`ctx.effect`、动态加载 ESM Mod 并用临时 slot 注册 Vue 组件；结果和封装注意事项见验证报告。
 
 **首轮真机验证（脚手架第 1–3 步完成后尽快做）**
 
@@ -58,4 +63,4 @@
 
 ## 预计环境
 
-Node.js 最新 LTS + pnpm（在 `package.json` 的 `packageManager` 字段固定版本；用 pnpm 官方安装方式，不依赖 Corepack）、Rust 最新稳定版 + Cargo、Tauri 2 前置（macOS 的 Xcode 命令行工具，Android Studio / SDK / NDK）。具体版本和命令在 `getting-started.md` 中实测后填写，并同步到 `AGENTS.md`。
+Node.js 最新 LTS + pnpm（在 `package.json` 的 `packageManager` 字段固定版本；用 pnpm 官方安装方式，不依赖 Corepack）、Rust 最新稳定版 + Cargo、Tauri 2 前置（macOS 的 Xcode 命令行工具，Android Studio / SDK / NDK）。WebView 基线：Android System WebView 119+、macOS / iOS 的 WKWebView 17.4+（ADR-0008）。具体版本和命令在 `getting-started.md` 中实测后填写，并同步到 `AGENTS.md`。

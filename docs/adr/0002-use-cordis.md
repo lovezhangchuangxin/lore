@@ -12,10 +12,10 @@ Mod 系统需要五样东西：服务容器、依赖注入、带类型的事件�
 
 1. 从 npm 安装 `cordis`，锁定精确版本；升级要跑回归测试。不使用 dsh 的 `@deepseek-ai/cordis`（带 dsh 补丁，版本也不同）。
 2. monorepo 中用 `@loreapp/kernel` 封装接入：创建根 `ctx`、注册宿主服务、挂载内核功能和官方 / 第三方 Mod、管理生命周期和错误处理。业务代码不直接依赖 Cordis 内部实现。
-3. Mod 底层就是 Cordis 插件，`apply(ctx)` 使用 Cordis API；热重载和卸载清理只靠 `ctx.effect` 和注册返回的清理函数。
+3. Mod 通过 `@loreapp/mod-api` 提供的薄 API 编写，底层由 Cordis 加载和分发；热重载和卸载清理只靠 `ctx.effect` 和注册返回的清理函数。封装方式见 ADR-0008。
 4. 不使用 `@cordisjs/include`、`cordis.yml` 这类给 Node 用的配置加载器；自己写 WebView 侧的 Mod 加载器：扫描已安装 Mod、按清单组织依赖、动态 import ESM、启用或禁用。
-5. 是否在 `@loreapp/mod-api` 里直接暴露 Cordis 原生事件 API（`EventEmitter` 风格），还是封装一层更简单的事件方法，验证后再定。
-6. **Cordis 验证（在独立工程里做，不影响主仓库；通过才继续）**：
+5. 是否在 `@loreapp/mod-api` 里直接暴露 Cordis 原生事件 API，还是封装一层更简单的事件方法：验证后的决定是封装薄 API，见 ADR-0008。
+6. **Cordis 验证（在独立工程里做，不影响主仓库）**（2026-12-22 已通过，报告见 `docs/development/spikes/2026-12-22-cordis.md`）：
    - 在 Vite + Vue 3 里创建 `Context`，注册两个自定义服务，`inject` 顺序正确；
    - 用 `EventEmitter` + `mixin` 定义事件对象，实现一个 `cascade` 拦截（如保存前处理）和一个 `emit` / `emitAsync` 事件；
    - 挂载、卸载、重新挂载一个插件，`ctx.effect` 清理干净；
@@ -47,7 +47,7 @@ Mod 系统需要五样东西：服务容器、依赖注入、带类型的事件�
 
 ## 重评触发条件
 
-Cordis 验证不通过；上游停止维护、许可变化，或出现无法锁定的破坏性变更；在 WebView 中的体积、性能或稳定性不可接受。
+验证已通过，按 ADR-0008 采用上游并封装 `@loreapp/mod-api`。重评触发条件：上游停止维护、许可变化，或出现无法锁定的破坏性变更；在 WebView 中的体积、性能或稳定性不可接受。
 
 ## 参考
 

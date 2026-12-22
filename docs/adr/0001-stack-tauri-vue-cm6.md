@@ -52,9 +52,9 @@ Lore 的约束：
 
 **代价**：
 
-- WebView 由系统提供。Windows 10 可能需要补装 WebView2，旧 Android 设备的 WebView 版本可能偏旧，macOS 的 WKWebView 绑定系统版本；需要最低版本检测。
+- WebView 由系统提供。Windows 10 可能需要补装 WebView2，旧 Android 设备的 WebView 版本可能偏旧，macOS 的 WKWebView 绑定系统版本；需要最低版本检测。Cordis 用到 `Promise.withResolvers`，基线是 Android System WebView 119+、WKWebView / Safari 17.4+（ADR-0008）。
 - 已知的 Tauri / WebView 中文输入法问题需要逐个处理：部分在 wry、tao 层打补丁，引擎层的只能在应用层绕过（如输入法代理输入层）。
-- 极端滚动、动效和系统手势的上限不如原生；由 `design/native-feel.md` 控制取舍。
+- 极端滚动、动效和系统手势的上限不如原生；由 `docs/design/native-feel.md` 控制取舍。
 - 移动端仍有少量 Kotlin/Swift 代码（文件选择、分享接收、TTS 等）。
 - 如果首轮真机验证中中文输入法失败且绕过成本过高，需要重新评估应用框架。
 

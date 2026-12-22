@@ -20,11 +20,11 @@
 | 概念 | 对外叫法 | 代码 / 标识 |
 |---|---|---|
 | 插件 | Mod | 由 Cordis 加载；官方包 `@loreapp/mod-*` |
-| 清单 | Mod 清单 | `package.json` 的 `lore.mod` 字段 |
+| 清单 | Mod 清单 | `package.json` 中的 `lore.mod` 及相关顶层字段；字段以 `@loreapp/mod-api` 的 schema 为准 |
 | 一组 Mod | 整合包 | `modpack.json` / `.modpack` 离线包 |
 | 安全模式 | 原版模式 | Vanilla Mode |
 
-完整术语见 `product/glossary.md`。
+完整术语见 `docs/product/glossary.md`。
 
 ### 2. 整合包是什么
 
