@@ -21,14 +21,14 @@ Lore：开源、本地优先、Mod 驱动的小说创作、阅读与 Markdown �
 
 ## 文档地图
 
-| 想了解 | 去看 |
-|---|---|
-| 定位、不做什么 | `docs/product/vision.md` |
-| 术语 | `docs/product/glossary.md` |
-| 体验与验收标准 | `docs/design/` |
-| 系统结构与行为约定 | `docs/architecture/` |
-| 已做的决定 | `docs/adr/` |
-| 调研证据（会过时） | `docs/research/` |
+| 想了解             | 去看                       |
+| ------------------ | -------------------------- |
+| 定位、不做什么     | `docs/product/vision.md`   |
+| 术语               | `docs/product/glossary.md` |
+| 体验与验收标准     | `docs/design/`             |
+| 系统结构与行为约定 | `docs/architecture/`       |
+| 已做的决定         | `docs/adr/`                |
+| 调研证据（会过时） | `docs/research/`           |
 
 ## 文档纪律
 
@@ -40,4 +40,20 @@ Lore：开源、本地优先、Mod 驱动的小说创作、阅读与 Markdown �
 
 ## 常用命令
 
-脚手架尚未建立。建立后在这里补充 `pnpm install`、`pnpm dev`、`pnpm test`、`cargo test` 等。
+环境与详细说明见 [docs/development/getting-started.md](docs/development/getting-started.md)。
+
+```bash
+pnpm install                  # 安装依赖
+pnpm gen:fixtures             # 生成 tmp/fixtures 下的开发 / 性能测试书库（不提交）
+pnpm dev                      # 桌面端 Tauri dev（Vite + 应用窗口）
+pnpm tauri android dev        # Android 真机 / 模拟器
+pnpm build                    # 前端生产构建
+pnpm check                    # 格式、lint、依赖边界、Rust fmt/clippy、类型检查、前端单测、cargo test
+pnpm test                     # 仅前端单测（Vitest）
+pnpm test:rust                # 仅 Rust 测试（cargo test --workspace，同时导出 ts-rs 类型）
+pnpm test:e2e                 # Playwright 界面流程测试（模拟 Tauri IPC，需本机 Chrome）
+pnpm lint && pnpm format      # oxlint / oxfmt（会写入文件，可用 pnpm format:check 检查）
+pnpm format:rust && pnpm lint:rust  # cargo fmt / cargo clippy
+```
+
+新增包或命令时同步更新这里和 `getting-started.md`。

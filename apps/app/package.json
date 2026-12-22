@@ -1,0 +1,30 @@
+{
+  "name": "@loreapp/app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "dev:web": "vite",
+    "build:web": "vue-tsc --noEmit && vite build",
+    "build": "pnpm build:web",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "android:dev": "tauri android dev",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@loreapp/editor-kernel": "workspace:*",
+    "@loreapp/host": "workspace:*",
+    "@loreapp/ui": "workspace:*",
+    "vue": "catalog:"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "catalog:",
+    "@types/node": "catalog:",
+    "@vitejs/plugin-vue": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vue-tsc": "catalog:"
+  }
+}

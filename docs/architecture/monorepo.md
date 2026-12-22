@@ -1,6 +1,6 @@
-# 仓库结构（规划）
+# 仓库结构
 
-仓库还没有搭脚手架。下面是目标结构，搭的时候以此为准，改动要同步更新本文件。npm 组织：**`@loreapp`**。
+脚手架已建立（2026-12-22），见 [ADR-0009](../adr/0009-scaffold-toolchain.md)。下面是目标结构，改动要同步更新本文件。npm 组织：**`@loreapp`**。当前已建：`apps/app`、`packages/host`、`packages/editor-kernel`、`packages/ui`、`crates/lore-core`、`crates/lore-vault`；其余包在对应阶段接入时创建。
 
 ## 目录
 
@@ -27,6 +27,7 @@ lore/
 │   ├── lore-index/             SQLite FTS5 索引、字数、搜索
 │   ├── lore-automation/        自动化总线、网关、权限、审计、MCP 核心逻辑
 │   └── lore-cli/               `lore` 命令（含 `lore mcp`，与 `lore-automation` 共用逻辑）
+├── e2e/                        Playwright 界面流程测试（模拟 Tauri IPC）
 ├── docs/                       见 docs/README.md
 ├── scripts/  tools/
 ├── package.json  pnpm-workspace.yaml  Cargo.toml  tsconfig.base.json
@@ -36,14 +37,14 @@ lore/
 
 ## 依赖规则
 
-| 规则 | 原因 |
-|---|---|
-| 只有 `@loreapp/host` 可以引用 `@tauri-apps/api` 和 Tauri 插件 | 界面层与 Tauri 解耦，方便测试和以后替换 |
-| 编辑器内核 | `editor-kernel` 不依赖 Vue 和 host，只用 `@codemirror/*`、Markdown 解析器（`@lezer/markdown` 或同类，具体选型搭脚手架时定）与 `mod-api` 的类型 | 纯 TS 内核，可单测、可复用 |
-| `ui-slots` 不依赖任何框架；Vue 相关只在 `ui-renderer-vue` | 核心可测试，渲染层可替换 |
-| `kernel` 不直接引用 Vue 组件，界面通过服务和事件与内核交互 | 内核管生命周期和状态，Vue 管渲染 |
-| 官方 Mod 只能引用 `mod-api` 和共享模块（`vue`、`@codemirror/state`、`@codemirror/view`、`@codemirror/language`）；`cordis` 也由宿主 import map 共享，但 Mod 通过 `mod-api` 使用，不直接依赖内部符号 | 与第三方用同一套 API，顺便检验 API；避免多份 Vue / Cordis 导致响应式或生命周期异常 |
-| `lore-core`、`lore-vault`、`lore-index`、`lore-automation` 不依赖 `tauri` | 可被 CLI、测试复用 |
+| 规则                                                                                                                                                                                                | 原因                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 只有 `@loreapp/host` 可以引用 `@tauri-apps/api` 和 Tauri 插件                                                                                                                                       | 界面层与 Tauri 解耦，方便测试和以后替换                                                                                                                                                   |
+| 编辑器内核                                                                                                                                                                                          | `editor-kernel` 不依赖 Vue 和 host，只用 `@codemirror/*`、Markdown 解析器（章节语法由自带逐行解析器实现；普通文档视图已定 `@lezer/markdown`，接入时启用，见 ADR-0009）与 `mod-api` 的类型 | 纯 TS 内核，可单测、可复用 |
+| `ui-slots` 不依赖任何框架；Vue 相关只在 `ui-renderer-vue`                                                                                                                                           | 核心可测试，渲染层可替换                                                                                                                                                                  |
+| `kernel` 不直接引用 Vue 组件，界面通过服务和事件与内核交互                                                                                                                                          | 内核管生命周期和状态，Vue 管渲染                                                                                                                                                          |
+| 官方 Mod 只能引用 `mod-api` 和共享模块（`vue`、`@codemirror/state`、`@codemirror/view`、`@codemirror/language`）；`cordis` 也由宿主 import map 共享，但 Mod 通过 `mod-api` 使用，不直接依赖内部符号 | 与第三方用同一套 API，顺便检验 API；避免多份 Vue / Cordis 导致响应式或生命周期异常                                                                                                        |
+| `lore-core`、`lore-vault`、`lore-index`、`lore-automation` 不依赖 `tauri`                                                                                                                           | 可被 CLI、测试复用                                                                                                                                                                        |
 
 用 lint 或依赖检查工具强制这些规则。
 
@@ -54,30 +55,32 @@ lore/
 - 官方整合包 ID 以 `loreapp.` 开头（如 `loreapp.web-novel-daily`），不发布为 npm 包。
 - 第三方 Mod 用任意合法 npm 包名，在 `package.json` 里声明 `lore.mod`。
 
-## 工具链（计划）
+## 工具链
 
-带“或”的是待定项，搭脚手架时定。
+版本在 `pnpm-workspace.yaml` 的 `catalog` 中集中固定，选型理由见 [ADR-0009](../adr/0009-scaffold-toolchain.md)。升级依赖单独提 PR，并跑输入法和性能检查。
 
-| 用途 | 选型 |
-|---|---|
-| 包管理 | pnpm workspace，`packageManager` 固定版本 |
-| 构建 | Vite（Vue）+ tsdown 或 tsup（库和 Mod bundle）；统一 Mod 构建预设设置共享模块 external、`keepNames`、sourcemap（ADR-0008） |
-| 测试 | Vitest、Playwright（界面与编辑器）、`cargo test` |
-| 检查 | oxlint 或 eslint、Prettier、`cargo fmt`、`cargo clippy` |
-| Rust → TS 类型 | tauri-specta 或 ts-rs，生成的类型放进 `@loreapp/host` |
-| 发布 | changesets（npm 包）；桌面用 Tauri updater，移动用商店；Mod 用 semver + `engines.lore` |
-
-具体版本在搭脚手架当天取最新稳定版并写进 `package.json`；升级单独提 PR，并跑输入法和性能检查。
+| 用途           | 选型                                                                                                                                                             |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 包管理         | pnpm `12.30.1`（`packageManager` 固定，Node `>= 26.11.1`），`catalog` 管版本                                                                                     |
+| 应用构建       | Vite `8.4.5` + `@vitejs/plugin-vue` `6.1.2`（Vue `3.5.48`），构建 target 对齐 WebView 基线                                                                       |
+| 库和 Mod 构建  | tsdown `0.23.11`（Rolldown；统一 Mod 构建预设设置共享模块 external、`keepNames`、sourcemap，接入 Mod 运行时后落地）                                              |
+| 类型检查       | TypeScript `6.0.3`（TS 7 与 `vue-tsc@3.4.4` 不兼容，见 ADR-0009）+ `vue-tsc`                                                                                     |
+| 测试           | Vitest `5.1.2` + happy-dom `21.0.4` + `@vue/test-utils` `2.6.0`、Playwright `1.66.1`、`cargo test --workspace`                                                   |
+| 检查 / 格式化  | oxlint `1.99.0`、oxfmt `0.84.0`、`cargo fmt`、`cargo clippy`；依赖边界用 dependency-cruiser `18.9.1` 和 `scripts/check-rust-deps.mjs`                            |
+| Schema         | Zod `4.6.7`（`@loreapp/mod-api` 接入时定义 Mod 清单、整合包和 slot）                                                                                             |
+| 编辑器         | CodeMirror 6（`@codemirror/view` 由 `overrides` 固定为 `6.44.4`，避免多实例）；Markdown 解析器用 `@lezer/markdown` `1.8.3` + `@codemirror/lang-markdown` `6.5.3` |
+| Rust → TS 类型 | ts-rs `12.0.1`，生成的类型放在 `packages/host/src/generated/`（`cargo test` 时导出）                                                                             |
+| 发布           | changesets（npm 包）；桌面用 Tauri updater，移动用商店；Mod 用 semver + `engines.lore`                                                                           |
 
 ## 搭建顺序
 
 0. 已完成：Cordis 验证通过（[报告](../development/spikes/2026-12-22-cordis.md)），采用上游 `cordis@4.0.0-rc.16`（ADR-0002、0008）；npm 组织 `@loreapp` 已注册。
-1. 根配置：`package.json`、`pnpm-workspace.yaml`、`tsconfig.base.json`、`Cargo.toml`、lint 和格式化。
-2. `apps/app`：Tauri 2 + Vue 3 + Vite 跑通空窗口（先 macOS），再跑通 Android。
-3. `host`、`editor-kernel`、`ui`：打通“打开并编辑一章”的最小流程，同时做输入法和性能自测（首轮真机验证）。
-4. 接入已经验证过的 Cordis 内核，加上 `ui-slots` + `ui-renderer-vue`：一个官方 Mod 往状态栏和侧栏注册内容。
-5. 之后按 `architecture/` 的待写文档推进。
+1. 已完成（2026-12-22）：根配置（`package.json`、`pnpm-workspace.yaml`、`tsconfig.base.json`、`Cargo.toml`、oxlint / oxfmt、依赖边界检查）。
+2. 已完成空窗口验证（2026-12-22）：macOS `pnpm dev` 窗口；Android 工程已初始化，debug APK 在模拟器（Android 16 / System WebView 133）渲染欢迎页。Android 真机验证并入首轮真机验证。
+3. 已完成最小流程（2026-12-22）：`host`、`editor-kernel`、`ui` 打通“打开并编辑一章”（扫描、打开、编辑、2 秒自动保存、编码转换提示）；浏览器端用模拟 Tauri IPC 验证，记录见 [脚手架平台冒烟](../development/spikes/2026-12-22-scaffold.md)。真机输入法（P0）和性能验证另行记录。
+4. 未开始：接入已经验证过的 Cordis 内核，加上 `ui-slots` + `ui-renderer-vue`：一个官方 Mod 往状态栏和侧栏注册内容。
+5. 未开始：之后按 `architecture/` 的待写文档推进。
 
 ## 接口契约
 
-字段、类型和校验规则写在代码里：`@loreapp/mod-api` 用 schema（zod 或 valibot）定义 Mod 清单、整合包和 slot，导出 TS 类型并生成 JSON Schema；行为规则用测试覆盖。文档不重复字段清单。
+字段、类型和校验规则写在代码里：`@loreapp/mod-api` 用 Zod（ADR-0009）定义 Mod 清单、整合包和 slot，导出 TS 类型并生成 JSON Schema；行为规则用测试覆盖。文档不重复字段清单。

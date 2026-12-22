@@ -1,0 +1,10 @@
+export { createHostBridge, decodeOpenChapterFrame } from "./bridge";
+export type { HostBridge, OpenedChapter, SaveChapterInput } from "./bridge";
+export { HostError, toHostError } from "./errors";
+export type { BookSummary } from "./generated/BookSummary";
+export type { ChapterSummary } from "./generated/ChapterSummary";
+export type { NewlineKind } from "./generated/NewlineKind";
+export type { OpenChapterMeta } from "./generated/OpenChapterMeta";
+export type { SaveResult } from "./generated/SaveResult";
+export type { VaultTree } from "./generated/VaultTree";
+export type { VolumeSummary } from "./generated/VolumeSummary";

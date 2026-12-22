@@ -1,1 +1,18 @@
+# 本地工具配置
 .opencode/
+
+node_modules/
+dist/
+target/
+.DS_Store
+*.log
+.vite/
+coverage/
+test-results/
+playwright-report/
+
+# Tauri 生成物
+apps/app/src-tauri/gen/schemas/
+
+# 本地生成的数据（例如测试书库）
+tmp/

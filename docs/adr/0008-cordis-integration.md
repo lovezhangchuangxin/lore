@@ -33,12 +33,12 @@ ADR-0002 决定先验证上游 `cordis@4`，再决定直接用还是自研薄内
 
 扩展共享模块表，由宿主通过 import map 提供唯一实例，Mod 构建时标为 external：
 
-| 模块 | 说明 |
-|---|---|
-| `vue` | Vue 3 运行时；Mod 不得自带第二份 Vue |
-| `cordis` | 宿主运行时；Mod 通过 `mod-api` 间接使用，不直接依赖内部符号 |
-| `@loreapp/mod-api` | Mod API 和类型 |
-| `@codemirror/state`、`@codemirror/view`、`@codemirror/language` | 编辑器扩展共用同一份 CM6 实例 |
+| 模块                                                            | 说明                                                        |
+| --------------------------------------------------------------- | ----------------------------------------------------------- |
+| `vue`                                                           | Vue 3 运行时；Mod 不得自带第二份 Vue                        |
+| `cordis`                                                        | 宿主运行时；Mod 通过 `mod-api` 间接使用，不直接依赖内部符号 |
+| `@loreapp/mod-api`                                              | Mod API 和类型                                              |
+| `@codemirror/state`、`@codemirror/view`、`@codemirror/language` | 编辑器扩展共用同一份 CM6 实例                               |
 
 - 仓库提供统一的 Mod 构建预设，负责 shared external、`keepNames`、sourcemap 和产物校验；Mod 不各自配置。
 - slot 核心向渲染层发布不可变快照，条目记录注册方，Vue 组件错误按注册方归属到 Mod。
@@ -67,12 +67,12 @@ Cordis 用到 `Promise.withResolvers`（ES2024）：要求 Android System WebVie
 
 ## 备选方案与否决理由
 
-| 方案 | 否决理由 |
-|---|---|
-| 自研薄内核 | 验证已通过，上游足够好用，自研只会增加维护面 |
-| 直接把 Cordis 原生 API 交给 Mod 作者 | 会绑定 rc 版本的实验 API、`EventEmitter.mixin` 类型样板和内部错误语义，后续难升级 |
-| 让每个 Mod 自带 Vue / Cordis | 实测响应式实例会断开，UI 不再更新，产物体积也明显变大 |
-| 只支持浏览器新基线外的旧 WebView 兼容层 | 成本高，当前目标平台的最低版本可以覆盖 119+ / 17.4+ |
+| 方案                                    | 否决理由                                                                          |
+| --------------------------------------- | --------------------------------------------------------------------------------- |
+| 自研薄内核                              | 验证已通过，上游足够好用，自研只会增加维护面                                      |
+| 直接把 Cordis 原生 API 交给 Mod 作者    | 会绑定 rc 版本的实验 API、`EventEmitter.mixin` 类型样板和内部错误语义，后续难升级 |
+| 让每个 Mod 自带 Vue / Cordis            | 实测响应式实例会断开，UI 不再更新，产物体积也明显变大                             |
+| 只支持浏览器新基线外的旧 WebView 兼容层 | 成本高，当前目标平台的最低版本可以覆盖 119+ / 17.4+                               |
 
 ## 重评触发条件
 

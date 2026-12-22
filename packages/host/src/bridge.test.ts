@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+
+import { decodeOpenChapterFrame } from "./bridge";
+import { HostError } from "./errors";
+
+function buildFrame(header: unknown, content: string): ArrayBuffer {
+  const encoder = new TextEncoder();
+  const headerBytes = encoder.encode(JSON.stringify(header));
+  const contentBytes = encoder.encode(content);
+  const frame = new Uint8Array(4 + headerBytes.length + contentBytes.length);
+  new DataView(frame.buffer).setUint32(0, headerBytes.length, true);
+  frame.set(headerBytes, 4);
+  frame.set(contentBytes, 4 + headerBytes.length);
+  return frame.buffer;
+}
+
+const validHeader = {
+  relPath: "示例书/正文/第1章.md",
+  encoding: "UTF-8",
+  newline: "lf",
+  bom: false,
+  lossy: false,
+  mtimeMs: 1000,
+  hash: "abc",
+};
+
+describe("decodeOpenChapterFrame", () => {
+  it("decodes the header and UTF-8 body", () => {
+    const frame = buildFrame(validHeader, "正文");
+    expect(decodeOpenChapterFrame(frame)).toEqual({
+      meta: validHeader,
+      content: "正文",
+    });
+  });
+
+  it("rejects truncated frames", () => {
+    expect(() => decodeOpenChapterFrame(new ArrayBuffer(2))).toThrow(HostError);
+  });
+
+  it("rejects out-of-range header lengths", () => {
+    const frame = new Uint8Array(8);
+    new DataView(frame.buffer).setUint32(0, 100, true);
+    expect(() => decodeOpenChapterFrame(frame)).toThrow(/header length/);
+  });
+
+  it("rejects malformed headers", () => {
+    const badJson = new Uint8Array([4, 0, 0, 0, 0x7b, 0x7b, 0x7b, 0x7b]);
+    expect(() => decodeOpenChapterFrame(badJson)).toThrow(/invalid chapter header/);
+    const missingFields = buildFrame({ relPath: "x" }, "body");
+    expect(() => decodeOpenChapterFrame(missingFields)).toThrow(/missing or invalid fields/);
+  });
+});

@@ -1,0 +1,296 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * Browser end-to-end test of the workbench with a mocked Tauri internals
+ * object. The Rust side is covered by `cargo test`; here we exercise the UI,
+ * HostBridge frame decoding, editor-kernel decorations and autosave flow in a
+ * real Chromium engine.
+ */
+
+interface MockChapter {
+  content: string;
+  encoding: string;
+  newline: "lf" | "crlf" | "cr";
+  bom: boolean;
+}
+
+interface MockState {
+  saved: Array<{
+    vaultPath: string;
+    relPath: string;
+    content: string;
+    expectedMtimeMs: number;
+  }>;
+  shown: number;
+}
+
+async function installTauriMock(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const chapters: Record<string, MockChapter> = {
+      "示例书/正文/第1章 初入.md": {
+        content: "# 第1章 初入\n\n**重要** 段落。\n\n正文第一行。",
+        encoding: "UTF-8",
+        newline: "lf",
+        bom: false,
+      },
+      "示例书/正文/第2章 夜雨.md": {
+        content: "# 第2章 夜雨\n\n旧编码的章节。",
+        encoding: "GBK",
+        newline: "crlf",
+        bom: false,
+      },
+      "示例书/正文/第3章 输入法测试.md": {
+        content: "# 输入法测试\n\n他推开门，屋里没有人。\n\n## 小节 一\n\n夜雨敲窗。",
+        encoding: "UTF-8",
+        newline: "lf",
+        bom: false,
+      },
+    };
+    const state: MockState = { saved: [], shown: 0 };
+    (window as unknown as { __loreMock: MockState }).__loreMock = state;
+
+    const encoder = new TextEncoder();
+    const frame = (meta: Record<string, unknown>, content: string): ArrayBuffer => {
+      const header = encoder.encode(JSON.stringify(meta));
+      const body = encoder.encode(content);
+      const out = new Uint8Array(4 + header.length + body.length);
+      new DataView(out.buffer).setUint32(0, header.length, true);
+      out.set(header, 4);
+      out.set(body, 4 + header.length);
+      return out.buffer;
+    };
+
+    const internals = {
+      metadata: { currentWindow: { label: "main" } },
+      transformCallback: () => 0,
+      unregisterCallback: () => undefined,
+      convertFileSrc: (path: string) => path,
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        switch (cmd) {
+          case "plugin:dialog|open":
+            return "/mock/vault";
+          case "plugin:window|show":
+            state.shown += 1;
+            return undefined;
+          case "plugin:window|set_focus":
+            return undefined;
+          case "scan_vault":
+            return {
+              books: [
+                {
+                  name: "示例书",
+                  relPath: "示例书",
+                  chapters: [
+                    {
+                      title: "第1章 初入",
+                      relPath: "示例书/正文/第1章 初入.md",
+                      fileName: "第1章 初入.md",
+                    },
+                    {
+                      title: "第2章 夜雨",
+                      relPath: "示例书/正文/第2章 夜雨.md",
+                      fileName: "第2章 夜雨.md",
+                    },
+                    {
+                      title: "第3章 输入法测试",
+                      relPath: "示例书/正文/第3章 输入法测试.md",
+                      fileName: "第3章 输入法测试.md",
+                    },
+                  ],
+                  volumes: [],
+                },
+              ],
+            };
+          case "open_chapter": {
+            const chapter = chapters[String(args.relPath)];
+            if (!chapter) {
+              throw { code: "io", message: "chapter not found" };
+            }
+            return frame(
+              {
+                relPath: args.relPath,
+                encoding: chapter.encoding,
+                newline: chapter.newline,
+                bom: chapter.bom,
+                lossy: false,
+                mtimeMs: 1000,
+                hash: "hash-1",
+              },
+              chapter.content,
+            );
+          }
+          case "save_chapter": {
+            const saved = args as unknown as MockState["saved"][number];
+            state.saved.push(saved);
+            return { mtimeMs: 1000 + state.saved.length, hash: `hash-${state.saved.length + 1}` };
+          }
+          default:
+            throw new Error(`unhandled mock command: ${cmd}`);
+        }
+      },
+    };
+    (window as unknown as { __TAURI_INTERNALS__: typeof internals }).__TAURI_INTERNALS__ =
+      internals;
+  });
+}
+
+test("打开书库、编辑章节、自动保存与编码转换提示", async ({ page }) => {
+  await installTauriMock(page);
+  await page.goto("/");
+
+  // Welcome screen → choose vault → book and chapters appear.
+  await page.getByRole("button", { name: "选择书库文件夹" }).click();
+  await expect(page.getByText("示例书", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "第1章 初入" })).toBeVisible();
+
+  // Open the first chapter: WYSIWYG decorations hide markers and style text.
+  await page.getByRole("button", { name: "第1章 初入" }).click();
+  const content = page.locator(".cm-content");
+  await expect(content).toBeVisible();
+  await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
+  await expect(page.locator(".cm-strong")).toHaveText("重要");
+  await expect(page.locator(".lore-status-save")).toHaveText("已保存");
+
+  const firstRelPath = "示例书/正文/第1章 初入.md";
+  const initial = "# 第1章 初入\n\n**重要** 段落。\n\n正文第一行。";
+
+  // Type at the end; word count updates after the 150 ms debounce and the
+  // chapter is saved two seconds after typing stops.
+  await page.keyboard.type("新内容");
+  await expect(page.locator(".lore-status-save")).toHaveText("未保存");
+  await expect(page.locator(".lore-status-save")).toHaveText("已保存", { timeout: 5000 });
+
+  let saved = await page.evaluate(
+    () => (window as unknown as { __loreMock: MockState }).__loreMock.saved,
+  );
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toEqual({
+    vaultPath: "/mock/vault",
+    relPath: firstRelPath,
+    content: `${initial}新内容`,
+    expectedMtimeMs: 1000,
+  });
+
+  // Second chapter is GBK + CRLF: first save asks before converting to UTF-8/LF.
+  await page.getByRole("button", { name: "第2章 夜雨" }).click();
+  await expect(page.locator(".cm-chapter-title")).toHaveText("第2章 夜雨");
+  await expect(page.locator(".lore-status-badge")).toContainText("GBK / CRLF");
+
+  await page.keyboard.type("改");
+  await expect(page.getByRole("heading", { name: "保存前转换文件格式？" })).toBeVisible({
+    timeout: 5000,
+  });
+  await page.getByRole("button", { name: "转换并保存" }).click();
+  await expect(page.locator(".lore-status-save")).toHaveText("已保存");
+  await expect(page.locator(".lore-status-badge")).toHaveCount(0);
+
+  saved = await page.evaluate(
+    () => (window as unknown as { __loreMock: MockState }).__loreMock.saved,
+  );
+  expect(saved).toHaveLength(2);
+  expect(saved[1]?.relPath).toBe("示例书/正文/第2章 夜雨.md");
+  expect(saved[1]?.content).toBe("# 第2章 夜雨\n\n旧编码的章节。改");
+  expect(saved[1]?.expectedMtimeMs).toBe(1000);
+});
+
+test("超大书默认折叠，侧栏其他书不会被挤出视野", async ({ page }) => {
+  await page.addInitScript(() => {
+    const internals = {
+      metadata: { currentWindow: { label: "main" } },
+      transformCallback: () => 0,
+      unregisterCallback: () => undefined,
+      convertFileSrc: (path: string) => path,
+      invoke: async (cmd: string) => {
+        switch (cmd) {
+          case "plugin:dialog|open":
+            return "/mock/vault";
+          case "plugin:window|show":
+          case "plugin:window|set_focus":
+            return undefined;
+          case "scan_vault":
+            return {
+              books: [
+                {
+                  name: "两千章目录",
+                  relPath: "两千章目录",
+                  chapters: Array.from({ length: 120 }, (_, index) => ({
+                    title: `第${index + 1}章 故事`,
+                    relPath: `两千章目录/正文/第${index + 1}章 故事.md`,
+                    fileName: `第${index + 1}章 故事.md`,
+                  })),
+                  volumes: [],
+                },
+                { name: "示例书", relPath: "示例书", chapters: [], volumes: [] },
+              ],
+            };
+          default:
+            throw new Error(`unhandled mock command: ${cmd}`);
+        }
+      },
+    };
+    (window as unknown as { __TAURI_INTERNALS__: typeof internals }).__TAURI_INTERNALS__ =
+      internals;
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "选择书库文件夹" }).click();
+
+  const largeBook = page.getByRole("button", { name: /两千章目录/ });
+  await expect(largeBook).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "第1章 故事" })).toHaveCount(0);
+  await expect(page.getByText("示例书", { exact: true })).toBeVisible();
+
+  await largeBook.click();
+  await expect(largeBook).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".lore-chapter-item")).toHaveCount(120);
+});
+
+test("输入法组字不会破坏章节装饰后的正文", async ({ page }) => {
+  await installTauriMock(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "选择书库文件夹" }).click();
+  await page.getByRole("button", { name: "第3章 输入法测试" }).click();
+
+  const content = page.locator(".cm-content");
+  await expect(content).toBeVisible();
+  const targetLine = page.locator(".cm-line").filter({ hasText: "他推开门，屋里没有人。" });
+  const lineBox = await targetLine.boundingBox();
+  if (!lineBox) {
+    throw new Error("target line is not visible");
+  }
+  await page.mouse.click(lineBox.x + lineBox.width - 16, lineBox.y + lineBox.height / 2);
+
+  // Drive Chromium's real IME composition pipeline through CDP: preedit text
+  // is replaced twice, then committed as a Chinese character. The cursor sits
+  // before a `## ` heading and inline markers, where stale decoration offsets
+  // used to corrupt the composed document.
+  const client = await page.context().newCDPSession(page);
+  await client.send("Input.imeSetComposition", {
+    text: "t",
+    selectionStart: 1,
+    selectionEnd: 1,
+  });
+  await client.send("Input.imeSetComposition", {
+    text: "tai",
+    selectionStart: 3,
+    selectionEnd: 3,
+  });
+  await client.send("Input.insertText", { text: "叹" });
+  await client.detach();
+
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () => (window as unknown as { __loreMock: MockState }).__loreMock.saved.length,
+        ),
+      { timeout: 5000 },
+    )
+    .toBe(1);
+
+  const saved = await page.evaluate(
+    () => (window as unknown as { __loreMock: MockState }).__loreMock.saved,
+  );
+  expect(saved[0]?.content).toBe(
+    "# 输入法测试\n\n他推开门，屋里没有人。叹\n\n## 小节 一\n\n夜雨敲窗。",
+  );
+});

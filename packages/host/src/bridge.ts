@@ -1,0 +1,138 @@
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { open } from "@tauri-apps/plugin-dialog";
+
+import { HostError, toHostError } from "./errors";
+import type { OpenChapterMeta } from "./generated/OpenChapterMeta";
+import type { SaveResult } from "./generated/SaveResult";
+import type { VaultTree } from "./generated/VaultTree";
+
+export interface OpenedChapter {
+  meta: OpenChapterMeta;
+  content: string;
+}
+
+export interface SaveChapterInput {
+  vaultPath: string;
+  relPath: string;
+  content: string;
+  expectedMtimeMs: number;
+}
+
+export interface HostBridge {
+  /** Open the native folder picker. Returns `null` when cancelled. */
+  pickVaultFolder(): Promise<string | null>;
+  scanVault(vaultPath: string): Promise<VaultTree>;
+  openChapter(vaultPath: string, relPath: string): Promise<OpenedChapter>;
+  saveChapter(input: SaveChapterInput): Promise<SaveResult>;
+  showMainWindow(): Promise<void>;
+}
+
+function frameBytes(data: ArrayBuffer | Uint8Array | number[]): ArrayBuffer {
+  if (data instanceof ArrayBuffer) {
+    return data;
+  }
+  if (ArrayBuffer.isView(data)) {
+    return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+  }
+  const bytes = new Uint8Array(data);
+  return bytes.buffer;
+}
+
+/** Decode the binary frame returned by the `open_chapter` command. */
+export function decodeOpenChapterFrame(data: ArrayBuffer | Uint8Array | number[]): OpenedChapter {
+  const buffer = frameBytes(data);
+  if (buffer.byteLength < 4) {
+    throw new HostError("protocol", "chapter response is truncated");
+  }
+  const view = new DataView(buffer);
+  const headerLength = view.getUint32(0, true);
+  if (4 + headerLength > buffer.byteLength) {
+    throw new HostError("protocol", "chapter header length is out of range");
+  }
+  const decoder = new TextDecoder("utf-8");
+  const headerBytes = new Uint8Array(buffer, 4, headerLength);
+  let rawHeader: unknown;
+  try {
+    rawHeader = JSON.parse(decoder.decode(headerBytes));
+  } catch (error) {
+    throw new HostError("protocol", `invalid chapter header: ${String(error)}`);
+  }
+  if (rawHeader === null || typeof rawHeader !== "object") {
+    throw new HostError("protocol", "invalid chapter header: expected an object");
+  }
+  const header = rawHeader as Record<string, unknown>;
+  if (
+    typeof header.relPath !== "string" ||
+    typeof header.encoding !== "string" ||
+    (header.newline !== "lf" && header.newline !== "crlf" && header.newline !== "cr") ||
+    typeof header.bom !== "boolean" ||
+    typeof header.lossy !== "boolean" ||
+    typeof header.mtimeMs !== "number" ||
+    typeof header.hash !== "string"
+  ) {
+    throw new HostError("protocol", "invalid chapter header: missing or invalid fields");
+  }
+  const meta = header as unknown as OpenChapterMeta;
+  const contentBytes = new Uint8Array(buffer, 4 + headerLength);
+  return { meta, content: decoder.decode(contentBytes) };
+}
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    throw toHostError(error);
+  }
+}
+
+export function createHostBridge(): HostBridge {
+  return {
+    async pickVaultFolder() {
+      try {
+        const selected = await open({
+          directory: true,
+          multiple: false,
+          title: "选择 Lore 书库文件夹",
+        });
+        return typeof selected === "string" ? selected : null;
+      } catch (error) {
+        const hostError = toHostError(error);
+        // Phase-0 Android fallback: tauri-plugin-dialog has no folder picker on
+        // mobile yet. Use the app-private dev vault until SAF is implemented
+        // (docs/architecture/mobile.md).
+        if (hostError.message.includes("Folder picker is not implemented on mobile")) {
+          return await call<string>("dev_vault_dir");
+        }
+        throw hostError;
+      }
+    },
+
+    scanVault(vaultPath) {
+      return call<VaultTree>("scan_vault", { vaultPath });
+    },
+
+    async openChapter(vaultPath, relPath) {
+      const data = await call<ArrayBuffer | Uint8Array | number[]>("open_chapter", {
+        vaultPath,
+        relPath,
+      });
+      return decodeOpenChapterFrame(data);
+    },
+
+    saveChapter(input) {
+      return call<SaveResult>("save_chapter", {
+        vaultPath: input.vaultPath,
+        relPath: input.relPath,
+        content: input.content,
+        expectedMtimeMs: input.expectedMtimeMs,
+      });
+    },
+
+    async showMainWindow() {
+      const window = getCurrentWindow();
+      await window.show();
+      await window.setFocus();
+    },
+  };
+}

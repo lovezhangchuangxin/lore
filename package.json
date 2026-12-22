@@ -1,0 +1,42 @@
+{
+  "name": "lore",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @loreapp/app dev",
+    "dev:web": "pnpm --filter @loreapp/app dev:web",
+    "build": "pnpm --filter @loreapp/app build",
+    "tauri": "pnpm --filter @loreapp/app tauri",
+    "android:dev": "pnpm --filter @loreapp/app android:dev",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "lint:deps": "depcruise apps packages scripts --config dependency-cruiser.cjs",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:rust": "cargo test --workspace",
+    "format:rust": "cargo fmt --all",
+    "format:rust:check": "cargo fmt --all --check",
+    "lint:rust": "cargo clippy --workspace --all-targets -- -D warnings",
+    "check:rust-deps": "node scripts/check-rust-deps.mjs",
+    "gen:fixtures": "node scripts/gen-fixtures.mjs",
+    "check": "pnpm format:check && pnpm lint && pnpm lint:deps && pnpm check:rust-deps && pnpm format:rust:check && pnpm test:rust && pnpm typecheck && pnpm test && pnpm lint:rust",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "dependency-cruiser": "catalog:",
+    "happy-dom": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": ">=26.11.1"
+  },
+  "packageManager": "pnpm@12.30.1"
+}

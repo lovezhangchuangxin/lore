@@ -4,18 +4,18 @@
 
 ## 按目的找文档
 
-| 我想… | 去这里 | 这一层管什么 |
-|---|---|---|
-| 了解产品定位、不做什么 | [product/vision.md](product/vision.md) | 为什么做、给谁（方向） |
-| 查术语（Mod、整合包、原版模式…） | [product/glossary.md](product/glossary.md) | 文档、界面文案和代码命名的依据 |
-| 看目标用户与场景 | [product/users-and-scenarios.md](product/users-and-scenarios.md) | 用户与使用场景 |
-| 知道做成什么样才算过关 | [design/README.md](design/README.md) | 验收标准，发版必过 |
-| 了解系统怎么搭、行为约定 | [architecture/README.md](architecture/README.md) | 解释与约定 |
-| 写一个 Mod | [mods/README.md](mods/README.md) | 面向 Mod 作者 |
-| 配环境、参与开发 | [development/README.md](development/README.md) | 面向贡献者 |
-| 知道过去为什么这么定 | [adr/README.md](adr/README.md) | 约束后续决策 |
-| 看调研证据（可能过时） | [research/README.md](research/README.md) | 仅作证据 |
-| 读用户手册（后期） | [user/README.md](user/README.md) | 面向用户 |
+| 我想…                            | 去这里                                                           | 这一层管什么                   |
+| -------------------------------- | ---------------------------------------------------------------- | ------------------------------ |
+| 了解产品定位、不做什么           | [product/vision.md](product/vision.md)                           | 为什么做、给谁（方向）         |
+| 查术语（Mod、整合包、原版模式…） | [product/glossary.md](product/glossary.md)                       | 文档、界面文案和代码命名的依据 |
+| 看目标用户与场景                 | [product/users-and-scenarios.md](product/users-and-scenarios.md) | 用户与使用场景                 |
+| 知道做成什么样才算过关           | [design/README.md](design/README.md)                             | 验收标准，发版必过             |
+| 了解系统怎么搭、行为约定         | [architecture/README.md](architecture/README.md)                 | 解释与约定                     |
+| 写一个 Mod                       | [mods/README.md](mods/README.md)                                 | 面向 Mod 作者                  |
+| 配环境、参与开发                 | [development/README.md](development/README.md)                   | 面向贡献者                     |
+| 知道过去为什么这么定             | [adr/README.md](adr/README.md)                                   | 约束后续决策                   |
+| 看调研证据（可能过时）           | [research/README.md](research/README.md)                         | 仅作证据                       |
+| 读用户手册（后期）               | [user/README.md](user/README.md)                                 | 面向用户                       |
 
 一句话：`product/` 定方向，`design/` 定验收，`architecture/` 讲约定，`adr/` 约束决策，`research/` 只作证据。
 

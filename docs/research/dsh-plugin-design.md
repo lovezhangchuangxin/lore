@@ -10,12 +10,13 @@
 ## 0. 一句话总结
 
 DSH 的插件体系 = **Cordis 微内核**（服务 + 依赖注入 + 类型化事件 + 可逆副作用）
-+ **一切皆插件**（模型适配器、工具注册表、会话日志、agent loop 本身都是可替换插件，没有特权内核）
-+ **Host / Client 双半插件**（Node 侧逻辑 + 浏览器侧 UI，同一 npm 包）
-+ **声明合并的类型化 Slot UI 系统**（5 种组合形态，可加面板、可替换、可包裹）
-+ **图同步式热重载**（Host 推插件图，浏览器按 revision 替换 bundle，依赖方级联重载）
-+ **profile / bundle / patch 分层组合** + **npm/git 插件市场索引**
-+ **Agent 运行期动态写插件**（不可变包、审批、run 身份、渲染失败上报）。
+
+- **一切皆插件**（模型适配器、工具注册表、会话日志、agent loop 本身都是可替换插件，没有特权内核）
+- **Host / Client 双半插件**（Node 侧逻辑 + 浏览器侧 UI，同一 npm 包）
+- **声明合并的类型化 Slot UI 系统**（5 种组合形态，可加面板、可替换、可包裹）
+- **图同步式热重载**（Host 推插件图，浏览器按 revision 替换 bundle，依赖方级联重载）
+- **profile / bundle / patch 分层组合** + **npm/git 插件市场索引**
+- **Agent 运行期动态写插件**（不可变包、审批、run 身份、渲染失败上报）。
 
 ---
 
@@ -25,13 +26,13 @@ DSH 的插件体系 = **Cordis 微内核**（服务 + 依赖注入 + 类型化�
 
 五个核心概念：
 
-| 概念 | 含义 |
-|---|---|
-| **插件** | 实现 Service 的对象：带可选 `inject` / `apply(ctx)` 的函数，或 `Service` 子类；生命周期由 Cordis 挂到当前上下文 |
-| **上下文 ctx** | 服务的容器。服务占稳定 key（`ctx.tools`、`ctx.llm`、`ctx.sessions`…），插件按 key 找服务，不 import 具体实现 |
-| **inject** | 声明依赖的服务；依赖就绪才启动，用依赖关系代替手工启动顺序 |
+| 概念           | 含义                                                                                                                                                                                         |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **插件**       | 实现 Service 的对象：带可选 `inject` / `apply(ctx)` 的函数，或 `Service` 子类；生命周期由 Cordis 挂到当前上下文                                                                              |
+| **上下文 ctx** | 服务的容器。服务占稳定 key（`ctx.tools`、`ctx.llm`、`ctx.sessions`…），插件按 key 找服务，不 import 具体实现                                                                                 |
+| **inject**     | 声明依赖的服务；依赖就绪才启动，用依赖关系代替手工启动顺序                                                                                                                                   |
 | **类型化事件** | TS `declare module` 声明合并注册事件名，5 种分发模式：`emit`（观察）、`waterfall`（环绕中间件，可短路/包装）、`parallel`（并行扇出）、`serial`（按序，有返回值）、`bail`（停在首个 bail 值） |
-| **可逆副作用** | 提示词片段、工具 schema、适配器、监听器都通过 `ctx.effect()` / `ctx.on()` 安装；reload / teardown 时自动撤销（每个注册都有 disposer） |
+| **可逆副作用** | 提示词片段、工具 schema、适配器、监听器都通过 `ctx.effect()` / `ctx.on()` 安装；reload / teardown 时自动撤销（每个注册都有 disposer）                                                        |
 
 **Waterfall** 是策略/拦截的主要机制：监听器收 `(...args, next)`，调用 `next()` 走下游，不调用即短路；用于权限门禁、提示词装配、请求改写等。
 
@@ -183,41 +184,42 @@ window.__ModuleLoader__.load({
 
 ### 9.1 直接借
 
-| DSH 机制 | 我们的形态 |
-|---|---|
-| Cordis 式微内核：服务 + `inject` + 5 种事件分发 + `ctx.effect` 可逆副作用 | TS 应用层内核（`packages/kernel` 或直接采用 Cordis 4） |
-| 一切皆插件 | 标签页、侧栏、状态栏、命令面板、搜索面板、阅读模式、高亮、主题、AI 面板全部实现为"内置插件"，用同一套 API；Rust 只保留文件/索引/快照/AI 网关等原语 |
-| Host / Client 双半包 | `package.json` 的 `lore`（或 `dsh` 类似）字段声明 `main`（headless/worker 半）与 `client`（UI 半）；共享模块表（vue、CM6 由 editor 服务代理） |
-| 类型化 Slot + 5 种 kind（single/list/keyed/chain/hoc） | Vue 组件版的 `ctx.slots`：声明合并给 slot 提供类型；hoc 用来包裹/增强现有 UI（如给编辑区套一层专注模式） |
-| 主题 token + 图标注册 | `ctx.theme.register({ tokens, icons })`、`ctx.theme.setTheme` |
-| 可逆副作用 | 插件禁用/卸载/热重载时自动清理所有注册（slot、命令、快捷键、CM6 扩展、事件、样式） |
-| 图同步式 HMR | dev：监听插件目录 + 重建后按 revision 重载 ESM bundle、级联依赖方、失败在插件页可重试；状态留在内核服务里（文档缓冲、标签、选区） |
-| 组合层（profile/bundle/patch） | v1 不做完整 YAML patch；先做"启用的插件列表 + 默认内置插件集 + 用户禁用覆盖"；v2 视需求加配置层 |
-| 插件管理 + JSON 索引 | 先做本地目录安装 + 开发模式 link；再做插件仓库索引（可自托管 JSON，npm/git 源、engines、多语言元数据、图标） |
-| `scripts` 约定 & Agent 动态插件 | 后期：AI 在会话中写小工具/小面板插件，走"不可变版本 + 用户批准 + run 身份" |
-| 共享模块表 / release 守卫 | 插件 bundle 只能 require 白名单共享模块；APP 版本变化后旧插件标记不兼容而不是硬跑 |
+| DSH 机制                                                                  | 我们的形态                                                                                                                                         |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cordis 式微内核：服务 + `inject` + 5 种事件分发 + `ctx.effect` 可逆副作用 | TS 应用层内核（`packages/kernel` 或直接采用 Cordis 4）                                                                                             |
+| 一切皆插件                                                                | 标签页、侧栏、状态栏、命令面板、搜索面板、阅读模式、高亮、主题、AI 面板全部实现为"内置插件"，用同一套 API；Rust 只保留文件/索引/快照/AI 网关等原语 |
+| Host / Client 双半包                                                      | `package.json` 的 `lore`（或 `dsh` 类似）字段声明 `main`（headless/worker 半）与 `client`（UI 半）；共享模块表（vue、CM6 由 editor 服务代理）      |
+| 类型化 Slot + 5 种 kind（single/list/keyed/chain/hoc）                    | Vue 组件版的 `ctx.slots`：声明合并给 slot 提供类型；hoc 用来包裹/增强现有 UI（如给编辑区套一层专注模式）                                           |
+| 主题 token + 图标注册                                                     | `ctx.theme.register({ tokens, icons })`、`ctx.theme.setTheme`                                                                                      |
+| 可逆副作用                                                                | 插件禁用/卸载/热重载时自动清理所有注册（slot、命令、快捷键、CM6 扩展、事件、样式）                                                                 |
+| 图同步式 HMR                                                              | dev：监听插件目录 + 重建后按 revision 重载 ESM bundle、级联依赖方、失败在插件页可重试；状态留在内核服务里（文档缓冲、标签、选区）                  |
+| 组合层（profile/bundle/patch）                                            | v1 不做完整 YAML patch；先做"启用的插件列表 + 默认内置插件集 + 用户禁用覆盖"；v2 视需求加配置层                                                    |
+| 插件管理 + JSON 索引                                                      | 先做本地目录安装 + 开发模式 link；再做插件仓库索引（可自托管 JSON，npm/git 源、engines、多语言元数据、图标）                                       |
+| `scripts` 约定 & Agent 动态插件                                           | 后期：AI 在会话中写小工具/小面板插件，走"不可变版本 + 用户批准 + run 身份"                                                                         |
+| 共享模块表 / release 守卫                                                 | 插件 bundle 只能 require 白名单共享模块；APP 版本变化后旧插件标记不兼容而不是硬跑                                                                  |
 
 ### 9.2 必须改
 
-| 维度 | DSH | 我们 |
-|---|---|---|
-| 渲染层 | React 18（client 插件直接 `require('react')`） | **Vue 3**。`ui-slots` 核心保持框架无关；组件即 Vue 组件/`defineComponent`；`ctx.slots.inject(...)` / `register(...)` 语义照搬 |
-| Host 运行时 | Node.js 主进程（Electron 桌面 / CLI） | 没有 Node 主进程：**受信插件 JS 跑在 WebView 主世界或 Worker**；Rust 提供 `@app/host` 桥（文件、索引、快照、加密、AI 网关）。Rust 不做第三方原生插件加载（安全/ABI 原因）；重逻辑插件可用 Worker/WASM |
-| 编辑器 | 无长文编辑器核心 | 新增 `editor` 服务：注册 CM6 `Extension`、命令、装饰数据、光标/选区查询、事务提交；**IME 守卫**：组合期间冻结插件 decoration 重排；高亮/批注走高亮 provider；编辑器内核不认识 Vue |
-| 安全模型 | 安装即受信；无权限沙箱 | **双档**：受信插件（realm 内、可全 UI/编辑器扩展，manifest 列权限、安装明示）与受限插件（Worker + RPC，网络经 Rust 代理、域名白名单、可超时终止，移动端默认）；`ctx` 服务按权限逐项授权（fs scope、net、ui、editor、clipboard、shell 等）；插件市场人工/自动审核 + 签名；移动端插件按 `platforms` 降级 |
-| 移动端 | 以桌面 Web/Electron 为主 | Android 优先：WebView 里插件系统同构；受限档为默认；不使用 Node 专属模块；原生能力经 Tauri 插件 |
-| 配置 schema | Schemastery + `cordis.patch.yml` | 用 Schema（zod/valibot 或自研）做 settings 声明；配置存 JSON，不用 YAML patch（until power users need it） |
-| 存储 | Session JSONL、SQLite | 文件真相（md/txt）+ SQLite 派生索引 + 快照；插件配置进 app data |
-| 插件分发 | npm / git | 前期本地目录/zip/tar + 社区索引；后续 npm 源可选 |
+| 维度        | DSH                                            | 我们                                                                                                                                                                                                                                                                                                   |
+| ----------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 渲染层      | React 18（client 插件直接 `require('react')`） | **Vue 3**。`ui-slots` 核心保持框架无关；组件即 Vue 组件/`defineComponent`；`ctx.slots.inject(...)` / `register(...)` 语义照搬                                                                                                                                                                          |
+| Host 运行时 | Node.js 主进程（Electron 桌面 / CLI）          | 没有 Node 主进程：**受信插件 JS 跑在 WebView 主世界或 Worker**；Rust 提供 `@app/host` 桥（文件、索引、快照、加密、AI 网关）。Rust 不做第三方原生插件加载（安全/ABI 原因）；重逻辑插件可用 Worker/WASM                                                                                                  |
+| 编辑器      | 无长文编辑器核心                               | 新增 `editor` 服务：注册 CM6 `Extension`、命令、装饰数据、光标/选区查询、事务提交；**IME 守卫**：组合期间冻结插件 decoration 重排；高亮/批注走高亮 provider；编辑器内核不认识 Vue                                                                                                                      |
+| 安全模型    | 安装即受信；无权限沙箱                         | **双档**：受信插件（realm 内、可全 UI/编辑器扩展，manifest 列权限、安装明示）与受限插件（Worker + RPC，网络经 Rust 代理、域名白名单、可超时终止，移动端默认）；`ctx` 服务按权限逐项授权（fs scope、net、ui、editor、clipboard、shell 等）；插件市场人工/自动审核 + 签名；移动端插件按 `platforms` 降级 |
+| 移动端      | 以桌面 Web/Electron 为主                       | Android 优先：WebView 里插件系统同构；受限档为默认；不使用 Node 专属模块；原生能力经 Tauri 插件                                                                                                                                                                                                        |
+| 配置 schema | Schemastery + `cordis.patch.yml`               | 用 Schema（zod/valibot 或自研）做 settings 声明；配置存 JSON，不用 YAML patch（until power users need it）                                                                                                                                                                                             |
+| 存储        | Session JSONL、SQLite                          | 文件真相（md/txt）+ SQLite 派生索引 + 快照；插件配置进 app data                                                                                                                                                                                                                                        |
+| 插件分发    | npm / git                                      | 前期本地目录/zip/tar + 社区索引；后续 npm 源可选                                                                                                                                                                                                                                                       |
 
 ### 9.3 需要提前定下的接口草案（给 `plugin-api` 包）
 
-**服务（ctx.*）**：`workspace`（书库、书、章）、`documents`（缓冲、dirty、保存、事务、撤销组）、`editor`（CM6 扩展/命令/装饰/选区）、`commands`（命令注册/执行）、`keybindings`、`slots`（UI）、`theme`、`locale`、`settings`、`notifications`、`dialogs`、`status`、`ai`（工具注册/provider/上下文）、`automation`（对外 MCP/CLI 的命令总线）、`storage`（插件私有 KV）。
+**服务（ctx.\*）**：`workspace`（书库、书、章）、`documents`（缓冲、dirty、保存、事务、撤销组）、`editor`（CM6 扩展/命令/装饰/选区）、`commands`（命令注册/执行）、`keybindings`、`slots`（UI）、`theme`、`locale`、`settings`、`notifications`、`dialogs`、`status`、`ai`（工具注册/provider/上下文）、`automation`（对外 MCP/CLI 的命令总线）、`storage`（插件私有 KV）。
 
 **Slot 草案**（Vue 版，5 种 kind 全保留，便于"改 UI"）：
 `shell.titlebar.actions`（list）、`sidebar.left.top`（list）、`sidebar.left.panels`（keyed）、`sidebar.right.tabs`（list/keyed）、`editor.overlay`（list）、`editor.gutter`（list）、`editor.toolbar.actions`（list）、`editor.context-menu`（keyed）、`reading.page.overlay`（list）、`reading.toolbar`（list）、`statusbar.left|right`（list）、`settings.section`（list）、`settings.general.item`（list）、`command-palette.providers`（list）、`ai.chat.footer`（list）、`app.root.wrapper`（hoc，供主题/护眼/布局包裹）。
 
 **插件包形态**：
+
 ```jsonc
 // package.json
 {
@@ -225,23 +227,28 @@ window.__ModuleLoader__.load({
   "version": "1.0.0",
   "exports": { ".": "./dist/index.js", "./client": "./dist/client.js" },
   "lore": {
-    "client": { "platform": ["desktop", "android"], "inject": ["lore-plugin-api"], "external": ["vue"] },
-    "permissions": ["editor:write", "statusbar", "settings:own"]
-  }
+    "client": {
+      "platform": ["desktop", "android"],
+      "inject": ["lore-plugin-api"],
+      "external": ["vue"],
+    },
+    "permissions": ["editor:write", "statusbar", "settings:own"],
+  },
 }
 ```
+
 - `index.js`（headless/worker 半）：`export const inject = [...]`、`export function apply(ctx)`；
 - `client.js`（UI 半）：工厂式注册，`apply(ctx)` 里做 slot/theme/command/editor 注册，全部返回 disposer / 走 `ctx.effect`。
 
 ### 9.4 关于内核：用 Cordis 4 还是自研薄内核？
 
-| 维度 | 直接用上游 `cordis`（MIT，4.0.0-rc.16） | 自研薄内核（照搬概念） |
-|---|---|---|
-| 概念匹配 | 完全一致（inject/services/events/waterfall/effect） | 需自己实现并踩生命周期坑 |
-| 成熟度 | DSH 生产使用 + 本地补丁（生命周期加固）；仍 RC | 完全可控，但早期有 bug 风险 |
-| 体积/依赖 | 需看 tree-shake 与浏览器适配 | 最轻 |
-| 学习/调试 | 文档偏少（DSH 是最好的文档） | 自己说了算 |
-| AI 编程 | 两种方式 AI 都能写 | 同 |
+| 维度      | 直接用上游 `cordis`（MIT，4.0.0-rc.16）             | 自研薄内核（照搬概念）      |
+| --------- | --------------------------------------------------- | --------------------------- |
+| 概念匹配  | 完全一致（inject/services/events/waterfall/effect） | 需自己实现并踩生命周期坑    |
+| 成熟度    | DSH 生产使用 + 本地补丁（生命周期加固）；仍 RC      | 完全可控，但早期有 bug 风险 |
+| 体积/依赖 | 需看 tree-shake 与浏览器适配                        | 最轻                        |
+| 学习/调试 | 文档偏少（DSH 是最好的文档）                        | 自己说了算                  |
+| AI 编程   | 两种方式 AI 都能写                                  | 同                          |
 
 建议：**2 天 spike**：在 Vite + Vue 3 里跑 `cordis@4` 的最小 demo（ctx、inject、effect、waterfall、自定义事件、动态挂载/卸载 + 一个 slot 注册），同时评估 `@cordisjs/plugin-loader` 是否可用于浏览器端插件加载；不顺手就自研薄内核（约 800–1500 行以内）。结论写入 ADR。
 

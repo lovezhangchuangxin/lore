@@ -9,11 +9,11 @@
 
 ## 0. 方法与置信度标注
 
-| 等级 | 含义 |
-| --- | --- |
-| **确认** | 有代码 / 构建产物 / 本机安装包内容等一手证据（本文标注"本机实测"的均来自对 `/Applications` 下已安装 App 的**只读**检查：`Info.plist`、Frameworks 目录、`otool -L`、`strings`、`app.asar` 头部 JSON） |
-| **高度可信** | 官方文档 / 官方博客 / 负责人公开表态，或多个独立来源一致但无一手产物 |
-| **推测** | 仅凭体积、二手拆解或单一非官方来源；或明确标注"未确认" |
+| 等级         | 含义                                                                                                                                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **确认**     | 有代码 / 构建产物 / 本机安装包内容等一手证据（本文标注"本机实测"的均来自对 `/Applications` 下已安装 App 的**只读**检查：`Info.plist`、Frameworks 目录、`otool -L`、`strings`、`app.asar` 头部 JSON） |
+| **高度可信** | 官方文档 / 官方博客 / 负责人公开表态，或多个独立来源一致但无一手产物                                                                                                                                 |
+| **推测**     | 仅凭体积、二手拆解或单一非官方来源；或明确标注"未确认"                                                                                                                                               |
 
 取证手段：
 
@@ -49,34 +49,34 @@
 
 > 表中出现的体积均为 **macOS 已安装 `.app` 的 `du -sh`**（本机实测，2026-12-21）。Star 数为 2026-12-21 抓取值。
 
-| 产品 | 形态 | 桌面壳 / 框架 | UI 技术 | 核心语言 / 运行时 | 编辑器 / 终端组件 | 插件机制 | 证据（置信度） |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| **Claude Code** | CLI/TUI、VS Code 扩展、JetBrains 插件、桌面端（Claude Desktop 的 Code 标签页） | CLI 无壳（Bun 编译单文件）；桌面端 **Electron** | CLI：React + 自研 Ink 分支 + Yoga；桌面端：Web 前端（Chromium） | TypeScript；**Bun 运行时**（本机二进制内嵌 "Bun v1.4.0"、JavaScriptCore）；桌面端另含 Rust（napi-rs）、Swift、Go 原生模块 | 终端渲染（双缓冲 ANSI 差分）；桌面端 xterm/pty 类终端（`pty.node`） | Claude Code 插件（skills / hooks / MCP / subagents / commands，`.claude-plugin/`）、hooks（TS/JS/脚本）、MCP、Agent SDK | 本机 `claude` 二进制符号；npm registry 按平台 `optionalDependencies`；官方文档；HN 上 Anthropic 两位负责人表态；第三方拆解（**确认 / 高度可信**） |
-| **Codex**（OpenAI） | CLI/TUI、VS Code 扩展、JetBrains 集成、桌面端（Codex app → 并入新版 ChatGPT 桌面端） | **Electron 衍生的自研 Chromium 运行时 "Owl"**（框架改名为 "Codex Framework"） | React 19 + Vite（渲染层） | CLI：**Rust**（`codex-rs`）；桌面端 Electron/Node + 捆绑 `codex` 二进制（`app-server` 模式） | TUI：**ratatui 0.30 + crossterm**；IDE：VS Code 扩展面板（Webview） | 插件 = skills + MCP server（可带自定义 UI）+ 生命周期 hooks（`.codex-plugin/plugin.json`）；Rust `ext` 扩展 API；TS / Python SDK | `codex-rs/tui/Cargo.toml`；本机 ChatGPT.app 1.4 GB（`openai-codex-electron`、`forge:make:owl-shell`）；OpenAI 关于不开放桌面端源码的 issue（**确认**） |
-| **MiniMax Code** | CLI/TUI、桌面 App、ACP 编辑器接入、TS/Python SDK | **Electron 42.8** | Next.js / React（`out/_next`） | TypeScript；Node 22.19+（CLI）；桌面端在进程内嵌同一套 `@mavis/*` TS 运行时 | TUI：**pi-tui**（vendored pi-mono）；桌面端内置终端（node-pty） | Plugin V1 + Hooks、MCP（远程 OAuth）、Skills、QuickJS WASM `run_code` | `packages/tui/package.json`；官方文档"基于 Electron 构建"；本机 MiniMax Code.app 853 MB（**确认**） |
-| **DeepSeek Harness**（`dsh`） | Web UI、桌面 App、headless / ACP / SDK（**无 TUI**） | **Electron 44** + electron-builder | React 19 + Vite 6 | TypeScript；Node ≥24（桌面端以 `ELECTRON_RUN_AS_NODE` 跑 Host 子进程，并捆绑 Python / Node / pnpm） | 富文本 / 编辑器：**Lexical**（`packages/client/ui-conversation`，plain-text 模式）；文档预览：**CodeMirror 6**；终端：**xterm.js** + node-pty | **Cordis "一切皆插件"**（热重载、可逆副作用）；插件是 npm 包，由捆绑的 pnpm 安装；Creator 模式可在运行时造插件；MCP | `apps/desktop/package.json`（`electron ^44.11.5`、`electron-builder`）；`apps/desktop/README.md`；各 `packages/client/*/package.json`；本机 DeepSeek Harness.app 1.0 GB（**确认**） |
-| **OpenCode** | CLI/TUI、桌面 App、Web UI、VS Code 扩展 | **Rune（Rust 自研 GPU 框架）**，v2.5.1 及之前为 Electron | Rust 原生 GPU 渲染；Web 端编译为 WASM（需 JSPI，WebGPU 可选） | 服务端 / CLI：TypeScript on **Bun**（本机 226 MB，内嵌 Bun 1.4.4）；桌面端 Rust；另有可选 Rust 原生 CLI（`cli-rs`） | TUI：**OpenTUI**；桌面端：Ghostty-VT 终端、自研代码 / diff 视图 | **Psychoscript JS 插件**（CommonJS + `plugin.toml`，能力声明默认拒绝，热重载）；服务端 TS 插件；MCP | `packages/desktop/Cargo.toml` 依赖 `rune` git rev；v2.6.0 changelog；本机 OpenCode 2.6.6 354 MB、无 Electron Framework（**确认**） |
-| **Cursor** | IDE（VS Code 分支）、CLI（`cursor-agent`） | **Electron**（VS Code 分支） | VS Code Workbench + 自研 React 运行时（"Glass"） | TypeScript 为主，性能关键路径 Rust | Monaco | VS Code 扩展 API（自有扩展市场）、MCP、plugins / skills / hooks | 官方博客"built on … Visual Studio Code and Electron"；本机 Cursor.app 768 MB（**确认**；"Glass"/React 运行时细节来自第三方拆解，高度可信） |
-| **Windsurf / Devin Desktop** | IDE | **Electron**（VS Code 分支） | VS Code Workbench + Agents 视图 | TypeScript | Monaco | VS Code 扩展 API、MCP | 官方 changelog 明示 VS Code 1.141.2 + Electron 43.8.3；本机 Devin.app 1.1 GB，bundle id 为 `com.exafunction.windsurf`（**确认**） |
-| **Cline** | VS Code 扩展、CLI/TUI、桌面 App | **Tauri 2**（+ Bun sidecar） | Next.js 16 静态导出 + React 19 + Radix UI | TypeScript；**Bun 1.4.2**（CLI、sidecar 均为 Bun 编译单文件） | TUI：**OpenTUI 0.4.3**；桌面端 xterm.js | MCP + MCP 市场、skills、hooks、rules、SDK 插件 | `apps/examples/desktop-app/src-tauri/tauri.conf.json`；`apps/cli/package.json`；官方 issue 给出 Windows 安装路径（**确认**） |
-| **Gemini CLI → Antigravity CLI** | CLI/TUI、VS Code IDE companion、ACP | 无（终端程序） | React 19 + **Ink**（fork `@jrichman/ink`） | TypeScript；Node ≥20 | — | 扩展（TS）、MCP、skills、hooks；ACP | `packages/cli/package.json`；官网"Gemini CLI is moving to Antigravity"（**确认 / 高度可信**） |
-| **Qwen Code** | CLI/TUI、桌面 App、Web、VS Code / Zed / ACP 接入 | **Tauri 2**（由 Electron 迁移；Live Host 等辅助组件仍为 Electron） | React Web Shell（+ xterm、Tailwind、Vite） | TypeScript；Node 22+（桌面端捆绑 Node 运行时 + `qwen` CLI，以 `qwen serve` 守护进程提供 UI） | TUI：**Ink 7 + React 19**；桌面端 xterm.js | MCP、skills、hooks、ACP、渠道扩展（钉钉 / 飞书 / 企微 / Telegram …） | `packages/desktop/src-tauri/tauri.conf.json`、`electron-migration.nsh`；README（**确认**） |
-| **Aider** | CLI/TUI、Web GUI（Streamlit）；第三方桌面 AiderDesk | 第三方 AiderDesk：**Electron 45** | AiderDesk：React + CodeMirror 6 | **Python ≥3.10**（prompt_toolkit、litellm、rich、GitPython） | TUI：**prompt_toolkit**；AiderDesk：CodeMirror 6 | 无传统插件系统；以命令行参数 / 配置文件 / litellm 模型生态为主；AiderDesk 支持 ACP | `pyproject.toml`、`requirements/requirements.in`；hotovo/aider-desk `package.json`（**确认**） |
-| **Goose**（Block → AAIF） | CLI/TUI、桌面 App | **Electron**（Electron Forge + Vite） | React + Radix UI + Tailwind | **Rust**（CLI；桌面端启动捆绑的 `goose` 二进制并经 ACP 通信） | TUI：cliclack + crossterm + rustyline（非 ratatui） | 扩展 = MCP server；MCP-UI | `ui/desktop/README.md`、`package.json`（Electron 45.4.1）、`crates/goose-cli/Cargo.toml`（**确认**） |
-| **Amp** | CLI/TUI、桌面 + 移动 App（macOS / iPhone / iPad / Android / Windows / Linux） | macOS：**原生 SwiftUI/AppKit**（本机实测，仅 25 MB） | SwiftUI（+ WebKit 承载部分内容） | CLI：TypeScript，**Bun 编译单文件**（官方公告） | — | `.amp/plugins/*.ts`，`@ampcode/plugin` `PluginAPI`（注册工具、订阅事件） | 官方文档 + 本机下载 DMG 解包检查（macOS **确认**；其他平台 **未确认**） |
-| **Zed** | 编辑器（内置 Agent 面板）、CLI | **GPUI**（Rust 自研 GPU UI 框架，已独立仓库，Apache-2.0） | GPUI（Metal / DirectX 11 / wgpu / WASM） | **Rust** | 自研编辑器（GPUI） | WASM 扩展（语言 / 主题）、MCP、skills、ACP | GPUI 独立仓库 README；本机 Zed.app 191 MB 单二进制（**确认**） |
-| **Warp** | 终端 / Agentic Development Environment | **自研 WarpUI**（Rust，wgpu GPU 渲染） | 自研（官方称"受 Flutter element model 与 GPUI 启发"） | **Rust** | 自研编辑器输入区 | MCP、skills、Warp Drive（笔记本）；是否有第三方 UI 插件 API 未确认 | 官方架构文档（**高度可信**，闭源无产物验证） |
-| **Kilo Code** | VS Code 扩展、JetBrains 插件、CLI/TUI、桌面 App | **Electron**（Electron Forge + Vite） | React（桌面端）；VS Code Webview（扩展） | TypeScript；**Bun 1.4.4**；服务端 hono + Effect + Drizzle SQLite | TUI：**OpenTUI 0.5.11（Solid）** | MCP、skills、hooks；桌面端"**一切皆插件**（连壳都是插件）" | `Kilo-Org/kilo-desktop` README 与 `package.json`；`Kilo-Org/kilocode` 根 `package.json`（**确认**） |
-| **Roo Code** | VS Code 扩展（**已于 2026-05-15 停服**） | 继承 VS Code | React Webview | TypeScript | — | MCP、modes | 官方 sunset 文档；GitHub 页面显示已归档（**确认**） |
+| 产品                             | 形态                                                                                 | 桌面壳 / 框架                                                                 | UI 技术                                                         | 核心语言 / 运行时                                                                                                         | 编辑器 / 终端组件                                                                                                                             | 插件机制                                                                                                                         | 证据（置信度）                                                                                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Claude Code**                  | CLI/TUI、VS Code 扩展、JetBrains 插件、桌面端（Claude Desktop 的 Code 标签页）       | CLI 无壳（Bun 编译单文件）；桌面端 **Electron**                               | CLI：React + 自研 Ink 分支 + Yoga；桌面端：Web 前端（Chromium） | TypeScript；**Bun 运行时**（本机二进制内嵌 "Bun v1.4.0"、JavaScriptCore）；桌面端另含 Rust（napi-rs）、Swift、Go 原生模块 | 终端渲染（双缓冲 ANSI 差分）；桌面端 xterm/pty 类终端（`pty.node`）                                                                           | Claude Code 插件（skills / hooks / MCP / subagents / commands，`.claude-plugin/`）、hooks（TS/JS/脚本）、MCP、Agent SDK          | 本机 `claude` 二进制符号；npm registry 按平台 `optionalDependencies`；官方文档；HN 上 Anthropic 两位负责人表态；第三方拆解（**确认 / 高度可信**）                                   |
+| **Codex**（OpenAI）              | CLI/TUI、VS Code 扩展、JetBrains 集成、桌面端（Codex app → 并入新版 ChatGPT 桌面端） | **Electron 衍生的自研 Chromium 运行时 "Owl"**（框架改名为 "Codex Framework"） | React 19 + Vite（渲染层）                                       | CLI：**Rust**（`codex-rs`）；桌面端 Electron/Node + 捆绑 `codex` 二进制（`app-server` 模式）                              | TUI：**ratatui 0.30 + crossterm**；IDE：VS Code 扩展面板（Webview）                                                                           | 插件 = skills + MCP server（可带自定义 UI）+ 生命周期 hooks（`.codex-plugin/plugin.json`）；Rust `ext` 扩展 API；TS / Python SDK | `codex-rs/tui/Cargo.toml`；本机 ChatGPT.app 1.4 GB（`openai-codex-electron`、`forge:make:owl-shell`）；OpenAI 关于不开放桌面端源码的 issue（**确认**）                              |
+| **MiniMax Code**                 | CLI/TUI、桌面 App、ACP 编辑器接入、TS/Python SDK                                     | **Electron 42.8**                                                             | Next.js / React（`out/_next`）                                  | TypeScript；Node 22.19+（CLI）；桌面端在进程内嵌同一套 `@mavis/*` TS 运行时                                               | TUI：**pi-tui**（vendored pi-mono）；桌面端内置终端（node-pty）                                                                               | Plugin V1 + Hooks、MCP（远程 OAuth）、Skills、QuickJS WASM `run_code`                                                            | `packages/tui/package.json`；官方文档"基于 Electron 构建"；本机 MiniMax Code.app 853 MB（**确认**）                                                                                 |
+| **DeepSeek Harness**（`dsh`）    | Web UI、桌面 App、headless / ACP / SDK（**无 TUI**）                                 | **Electron 44** + electron-builder                                            | React 19 + Vite 6                                               | TypeScript；Node ≥24（桌面端以 `ELECTRON_RUN_AS_NODE` 跑 Host 子进程，并捆绑 Python / Node / pnpm）                       | 富文本 / 编辑器：**Lexical**（`packages/client/ui-conversation`，plain-text 模式）；文档预览：**CodeMirror 6**；终端：**xterm.js** + node-pty | **Cordis "一切皆插件"**（热重载、可逆副作用）；插件是 npm 包，由捆绑的 pnpm 安装；Creator 模式可在运行时造插件；MCP              | `apps/desktop/package.json`（`electron ^44.11.5`、`electron-builder`）；`apps/desktop/README.md`；各 `packages/client/*/package.json`；本机 DeepSeek Harness.app 1.0 GB（**确认**） |
+| **OpenCode**                     | CLI/TUI、桌面 App、Web UI、VS Code 扩展                                              | **Rune（Rust 自研 GPU 框架）**，v2.5.1 及之前为 Electron                      | Rust 原生 GPU 渲染；Web 端编译为 WASM（需 JSPI，WebGPU 可选）   | 服务端 / CLI：TypeScript on **Bun**（本机 226 MB，内嵌 Bun 1.4.4）；桌面端 Rust；另有可选 Rust 原生 CLI（`cli-rs`）       | TUI：**OpenTUI**；桌面端：Ghostty-VT 终端、自研代码 / diff 视图                                                                               | **Psychoscript JS 插件**（CommonJS + `plugin.toml`，能力声明默认拒绝，热重载）；服务端 TS 插件；MCP                              | `packages/desktop/Cargo.toml` 依赖 `rune` git rev；v2.6.0 changelog；本机 OpenCode 2.6.6 354 MB、无 Electron Framework（**确认**）                                                  |
+| **Cursor**                       | IDE（VS Code 分支）、CLI（`cursor-agent`）                                           | **Electron**（VS Code 分支）                                                  | VS Code Workbench + 自研 React 运行时（"Glass"）                | TypeScript 为主，性能关键路径 Rust                                                                                        | Monaco                                                                                                                                        | VS Code 扩展 API（自有扩展市场）、MCP、plugins / skills / hooks                                                                  | 官方博客"built on … Visual Studio Code and Electron"；本机 Cursor.app 768 MB（**确认**；"Glass"/React 运行时细节来自第三方拆解，高度可信）                                          |
+| **Windsurf / Devin Desktop**     | IDE                                                                                  | **Electron**（VS Code 分支）                                                  | VS Code Workbench + Agents 视图                                 | TypeScript                                                                                                                | Monaco                                                                                                                                        | VS Code 扩展 API、MCP                                                                                                            | 官方 changelog 明示 VS Code 1.141.2 + Electron 43.8.3；本机 Devin.app 1.1 GB，bundle id 为 `com.exafunction.windsurf`（**确认**）                                                   |
+| **Cline**                        | VS Code 扩展、CLI/TUI、桌面 App                                                      | **Tauri 2**（+ Bun sidecar）                                                  | Next.js 16 静态导出 + React 19 + Radix UI                       | TypeScript；**Bun 1.4.2**（CLI、sidecar 均为 Bun 编译单文件）                                                             | TUI：**OpenTUI 0.4.3**；桌面端 xterm.js                                                                                                       | MCP + MCP 市场、skills、hooks、rules、SDK 插件                                                                                   | `apps/examples/desktop-app/src-tauri/tauri.conf.json`；`apps/cli/package.json`；官方 issue 给出 Windows 安装路径（**确认**）                                                        |
+| **Gemini CLI → Antigravity CLI** | CLI/TUI、VS Code IDE companion、ACP                                                  | 无（终端程序）                                                                | React 19 + **Ink**（fork `@jrichman/ink`）                      | TypeScript；Node ≥20                                                                                                      | —                                                                                                                                             | 扩展（TS）、MCP、skills、hooks；ACP                                                                                              | `packages/cli/package.json`；官网"Gemini CLI is moving to Antigravity"（**确认 / 高度可信**）                                                                                       |
+| **Qwen Code**                    | CLI/TUI、桌面 App、Web、VS Code / Zed / ACP 接入                                     | **Tauri 2**（由 Electron 迁移；Live Host 等辅助组件仍为 Electron）            | React Web Shell（+ xterm、Tailwind、Vite）                      | TypeScript；Node 22+（桌面端捆绑 Node 运行时 + `qwen` CLI，以 `qwen serve` 守护进程提供 UI）                              | TUI：**Ink 7 + React 19**；桌面端 xterm.js                                                                                                    | MCP、skills、hooks、ACP、渠道扩展（钉钉 / 飞书 / 企微 / Telegram …）                                                             | `packages/desktop/src-tauri/tauri.conf.json`、`electron-migration.nsh`；README（**确认**）                                                                                          |
+| **Aider**                        | CLI/TUI、Web GUI（Streamlit）；第三方桌面 AiderDesk                                  | 第三方 AiderDesk：**Electron 45**                                             | AiderDesk：React + CodeMirror 6                                 | **Python ≥3.10**（prompt_toolkit、litellm、rich、GitPython）                                                              | TUI：**prompt_toolkit**；AiderDesk：CodeMirror 6                                                                                              | 无传统插件系统；以命令行参数 / 配置文件 / litellm 模型生态为主；AiderDesk 支持 ACP                                               | `pyproject.toml`、`requirements/requirements.in`；hotovo/aider-desk `package.json`（**确认**）                                                                                      |
+| **Goose**（Block → AAIF）        | CLI/TUI、桌面 App                                                                    | **Electron**（Electron Forge + Vite）                                         | React + Radix UI + Tailwind                                     | **Rust**（CLI；桌面端启动捆绑的 `goose` 二进制并经 ACP 通信）                                                             | TUI：cliclack + crossterm + rustyline（非 ratatui）                                                                                           | 扩展 = MCP server；MCP-UI                                                                                                        | `ui/desktop/README.md`、`package.json`（Electron 45.4.1）、`crates/goose-cli/Cargo.toml`（**确认**）                                                                                |
+| **Amp**                          | CLI/TUI、桌面 + 移动 App（macOS / iPhone / iPad / Android / Windows / Linux）        | macOS：**原生 SwiftUI/AppKit**（本机实测，仅 25 MB）                          | SwiftUI（+ WebKit 承载部分内容）                                | CLI：TypeScript，**Bun 编译单文件**（官方公告）                                                                           | —                                                                                                                                             | `.amp/plugins/*.ts`，`@ampcode/plugin` `PluginAPI`（注册工具、订阅事件）                                                         | 官方文档 + 本机下载 DMG 解包检查（macOS **确认**；其他平台 **未确认**）                                                                                                             |
+| **Zed**                          | 编辑器（内置 Agent 面板）、CLI                                                       | **GPUI**（Rust 自研 GPU UI 框架，已独立仓库，Apache-2.0）                     | GPUI（Metal / DirectX 11 / wgpu / WASM）                        | **Rust**                                                                                                                  | 自研编辑器（GPUI）                                                                                                                            | WASM 扩展（语言 / 主题）、MCP、skills、ACP                                                                                       | GPUI 独立仓库 README；本机 Zed.app 191 MB 单二进制（**确认**）                                                                                                                      |
+| **Warp**                         | 终端 / Agentic Development Environment                                               | **自研 WarpUI**（Rust，wgpu GPU 渲染）                                        | 自研（官方称"受 Flutter element model 与 GPUI 启发"）           | **Rust**                                                                                                                  | 自研编辑器输入区                                                                                                                              | MCP、skills、Warp Drive（笔记本）；是否有第三方 UI 插件 API 未确认                                                               | 官方架构文档（**高度可信**，闭源无产物验证）                                                                                                                                        |
+| **Kilo Code**                    | VS Code 扩展、JetBrains 插件、CLI/TUI、桌面 App                                      | **Electron**（Electron Forge + Vite）                                         | React（桌面端）；VS Code Webview（扩展）                        | TypeScript；**Bun 1.4.4**；服务端 hono + Effect + Drizzle SQLite                                                          | TUI：**OpenTUI 0.5.11（Solid）**                                                                                                              | MCP、skills、hooks；桌面端"**一切皆插件**（连壳都是插件）"                                                                       | `Kilo-Org/kilo-desktop` README 与 `package.json`；`Kilo-Org/kilocode` 根 `package.json`（**确认**）                                                                                 |
+| **Roo Code**                     | VS Code 扩展（**已于 2026-05-15 停服**）                                             | 继承 VS Code                                                                  | React Webview                                                   | TypeScript                                                                                                                | —                                                                                                                                             | MCP、modes                                                                                                                       | 官方 sunset 文档；GitHub 页面显示已归档（**确认**）                                                                                                                                 |
 
 ### 2.1 本机抽查到的其他 Agent 桌面端（补充）
 
-| 产品 | 壳 | 体积（本机实测） | 备注 |
-| --- | --- | --- | --- |
-| Kiro（AWS）IDE | Electron（VS Code 分支） | 722 MB | `Resources/app` 未打 asar，含 `LICENSES.chromium.html` |
-| Kiro CLI 桌面壳 | **Rust + tao/wry（WKWebView）**，非 Electron | 1.3 GB（其中 `kiro-cli-chat` 单文件 1.07 GB） | 说明"原生壳 ≠ 小体积"，取决于捆绑了什么 |
-| TRAE SOLO（字节跳动） | Electron（独立应用，非 VS Code 分支） | 612 MB | `app` 目录 + `app-update.yml`（electron-updater） |
-| ZCode（智谱 Z.ai，`@zcode/desktop`） | Electron | 901 MB | React + Radix UI + zustand + xterm.js + **Lexical**（asar 内依赖可见）、`electron-updater`，捆绑 `glm`、`cua-helper`、`tools` |
+| 产品                                 | 壳                                           | 体积（本机实测）                              | 备注                                                                                                                          |
+| ------------------------------------ | -------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Kiro（AWS）IDE                       | Electron（VS Code 分支）                     | 722 MB                                        | `Resources/app` 未打 asar，含 `LICENSES.chromium.html`                                                                        |
+| Kiro CLI 桌面壳                      | **Rust + tao/wry（WKWebView）**，非 Electron | 1.3 GB（其中 `kiro-cli-chat` 单文件 1.07 GB） | 说明"原生壳 ≠ 小体积"，取决于捆绑了什么                                                                                       |
+| TRAE SOLO（字节跳动）                | Electron（独立应用，非 VS Code 分支）        | 612 MB                                        | `app` 目录 + `app-update.yml`（electron-updater）                                                                             |
+| ZCode（智谱 Z.ai，`@zcode/desktop`） | Electron                                     | 901 MB                                        | React + Radix UI + zustand + xterm.js + **Lexical**（asar 内依赖可见）、`electron-updater`，捆绑 `glm`、`cua-helper`、`tools` |
 
 ---
 
@@ -86,12 +86,12 @@
 
 **产品形态拆分（务必区分）**
 
-| 形态 | 技术 | 置信度 |
-| --- | --- | --- |
-| CLI/TUI `claude` | TypeScript，**Bun 运行时**，React + 深度定制的 Ink 分支 + Yoga 布局，Bun 打包成单文件原生可执行 | 确认（运行时）/ 高度可信（UI 库细节） |
-| VS Code 扩展 | 标准 VS Code 扩展（可在 Cursor 等 VS Code 系编辑器、Open VSX 安装） | 高度可信（官方文档） |
-| JetBrains 插件（Beta） | "在 IDE 集成终端里运行 `claude` 命令并连接它；**不捆绑 CLI**；插件激活时运行一个本地 MCP server 供 CLI 连接" | 高度可信（官方文档） |
-| 桌面端 | **Claude Desktop = Electron**；Claude Code 以 "Code 标签页" 形式内嵌，另有 Chat 与 Cowork | 确认 |
+| 形态                   | 技术                                                                                                         | 置信度                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------- |
+| CLI/TUI `claude`       | TypeScript，**Bun 运行时**，React + 深度定制的 Ink 分支 + Yoga 布局，Bun 打包成单文件原生可执行              | 确认（运行时）/ 高度可信（UI 库细节） |
+| VS Code 扩展           | 标准 VS Code 扩展（可在 Cursor 等 VS Code 系编辑器、Open VSX 安装）                                          | 高度可信（官方文档）                  |
+| JetBrains 插件（Beta） | "在 IDE 集成终端里运行 `claude` 命令并连接它；**不捆绑 CLI**；插件激活时运行一个本地 MCP server 供 CLI 连接" | 高度可信（官方文档）                  |
+| 桌面端                 | **Claude Desktop = Electron**；Claude Code 以 "Code 标签页" 形式内嵌，另有 Chat 与 Cowork                    | 确认                                  |
 
 **证据**
 
@@ -118,12 +118,12 @@
 
 ### 3.2 Codex（OpenAI）
 
-| 形态 | 技术 | 置信度 |
-| --- | --- | --- |
-| CLI/TUI `codex` | **Rust**（`codex-rs/`），TUI 用 **ratatui + crossterm**；以独立二进制 + npm 包装器分发 | 确认 |
-| VS Code 扩展（`openai.chatgpt`）/ JetBrains 集成 | 官方扩展；源码**不在**开源仓库内；JetBrains 侧为 IDE 自带的官方集成（官方文档称"Xcode and JetBrains IDEs provide their own integrations"，issue 中提及 ACP） | 高度可信 |
-| 桌面端 Codex app（2026-02-02 macOS，2026-03-04 Windows） | **Electron**（React 19 + Vite + Electron Forge），捆绑 `codex` 二进制以 `app-server` 模式运行 | 确认 |
-| 新版 ChatGPT 桌面端（2026-12，Chat + Work + Codex 合一） | 自研 Chromium 运行时 **"Owl"** + Electron API 兼容壳 | 确认（本机产物） |
+| 形态                                                     | 技术                                                                                                                                                         | 置信度           |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| CLI/TUI `codex`                                          | **Rust**（`codex-rs/`），TUI 用 **ratatui + crossterm**；以独立二进制 + npm 包装器分发                                                                       | 确认             |
+| VS Code 扩展（`openai.chatgpt`）/ JetBrains 集成         | 官方扩展；源码**不在**开源仓库内；JetBrains 侧为 IDE 自带的官方集成（官方文档称"Xcode and JetBrains IDEs provide their own integrations"，issue 中提及 ACP） | 高度可信         |
+| 桌面端 Codex app（2026-02-02 macOS，2026-03-04 Windows） | **Electron**（React 19 + Vite + Electron Forge），捆绑 `codex` 二进制以 `app-server` 模式运行                                                                | 确认             |
+| 新版 ChatGPT 桌面端（2026-12，Chat + Work + Codex 合一） | 自研 Chromium 运行时 **"Owl"** + Electron API 兼容壳                                                                                                         | 确认（本机产物） |
 
 **证据**
 
@@ -150,12 +150,12 @@
 
 ### 3.3 MiniMax Code（MiniMax）
 
-| 形态 | 技术 | 置信度 |
-| --- | --- | --- |
-| CLI/TUI `mcode` | TypeScript，Node 22.19+；TUI 基于 **pi-tui**（vendored pi-mono）；pnpm monorepo | 确认 |
-| 桌面 App（macOS / Windows） | **Electron 42.8**，Next.js/React 渲染层，闭源 | 确认 |
-| 编辑器接入 | ACP（Zed、JetBrains、Neovim）；未见自研 VS Code 扩展 | 高度可信 |
-| SDK | TypeScript SDK、Python SDK | 高度可信 |
+| 形态                        | 技术                                                                            | 置信度   |
+| --------------------------- | ------------------------------------------------------------------------------- | -------- |
+| CLI/TUI `mcode`             | TypeScript，Node 22.19+；TUI 基于 **pi-tui**（vendored pi-mono）；pnpm monorepo | 确认     |
+| 桌面 App（macOS / Windows） | **Electron 42.8**，Next.js/React 渲染层，闭源                                   | 确认     |
+| 编辑器接入                  | ACP（Zed、JetBrains、Neovim）；未见自研 VS Code 扩展                            | 高度可信 |
+| SDK                         | TypeScript SDK、Python SDK                                                      | 高度可信 |
 
 **证据**
 
@@ -177,12 +177,12 @@
 
 ### 3.4 DeepSeek Harness（`dsh`）
 
-| 形态 | 技术 | 置信度 |
-| --- | --- | --- |
-| CLI `dsh` | TypeScript，Node `^24.22.3 \|\| >=26.13.1`；**没有 TUI**：`dsh web` 启动 Web UI（默认 `http://127.0.0.1:3080`）并打开浏览器；另有 headless / ACP / SDK profile | 确认 |
-| Web UI | React 19 + Vite 6（`@deepseek-ai/dsh-web-frontend`） | 确认 |
-| 桌面 App（macOS arm64/x64、Windows x64；Linux 可构建） | **Electron 44 + electron-builder**（Windows 走 NSIS） | 确认 |
-| 插件 | **Cordis** "一切皆插件"；插件是 npm 包，由应用捆绑的 pnpm 安装 | 确认 |
+| 形态                                                   | 技术                                                                                                                                                           | 置信度 |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| CLI `dsh`                                              | TypeScript，Node `^24.22.3 \|\| >=26.13.1`；**没有 TUI**：`dsh web` 启动 Web UI（默认 `http://127.0.0.1:3080`）并打开浏览器；另有 headless / ACP / SDK profile | 确认   |
+| Web UI                                                 | React 19 + Vite 6（`@deepseek-ai/dsh-web-frontend`）                                                                                                           | 确认   |
+| 桌面 App（macOS arm64/x64、Windows x64；Linux 可构建） | **Electron 44 + electron-builder**（Windows 走 NSIS）                                                                                                          | 确认   |
+| 插件                                                   | **Cordis** "一切皆插件"；插件是 npm 包，由应用捆绑的 pnpm 安装                                                                                                 | 确认   |
 
 **证据**
 
@@ -212,13 +212,13 @@
 
 ### 3.5 OpenCode（Anomaly，原 SST）
 
-| 形态 | 技术 | 置信度 |
-| --- | --- | --- |
-| CLI/TUI + 服务端 `opencode` | TypeScript on **Bun**；TUI 用 **OpenTUI**；client/server 架构（`opencode serve` 提供 HTTP/WS） | 确认 |
-| Rust 原生 CLI（可选） | `packages/cli-rs`，基于 OpenTUI 的 Rust crate，二进制名 `opencode-native`，是 TS 服务端的客户端 | 确认 |
-| 桌面 App | **≤ v2.5.1：Electron + SolidJS → v2.6.0（2026-12-17）：Rust on Rune** | 确认 |
-| Web UI | 同一套 Rust 代码编译到 WASM（需 JSPI；WebGPU 可选） | 确认 |
-| VS Code 扩展 | `sdks/vscode` | 确认 |
+| 形态                        | 技术                                                                                            | 置信度 |
+| --------------------------- | ----------------------------------------------------------------------------------------------- | ------ |
+| CLI/TUI + 服务端 `opencode` | TypeScript on **Bun**；TUI 用 **OpenTUI**；client/server 架构（`opencode serve` 提供 HTTP/WS）  | 确认   |
+| Rust 原生 CLI（可选）       | `packages/cli-rs`，基于 OpenTUI 的 Rust crate，二进制名 `opencode-native`，是 TS 服务端的客户端 | 确认   |
+| 桌面 App                    | **≤ v2.5.1：Electron + SolidJS → v2.6.0（2026-12-17）：Rust on Rune**                           | 确认   |
+| Web UI                      | 同一套 Rust 代码编译到 WASM（需 JSPI；WebGPU 可选）                                             | 确认   |
+| VS Code 扩展                | `sdks/vscode`                                                                                   | 确认   |
 
 **证据**
 
@@ -264,11 +264,11 @@
 
 ### 3.8 Cline
 
-| 形态 | 技术 | 置信度 |
-| --- | --- | --- |
-| VS Code 扩展 | TypeScript（VS Code 扩展宿主，Webview UI） | 高度可信 |
-| CLI `cline`（`@cline/cli` 3.0.77） | TypeScript on **Bun 1.4.2**；TUI 用 **OpenTUI 0.4.3**（`@opentui/core` + `@opentui/react` + React 19） | 确认 |
-| 桌面 App "Cline"（stable）/ "Cline Beta" | **Tauri 2** 薄壳 + **Next.js 16** 静态导出 UI + **Bun sidecar** 后端 | 确认 |
+| 形态                                     | 技术                                                                                                   | 置信度   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------- |
+| VS Code 扩展                             | TypeScript（VS Code 扩展宿主，Webview UI）                                                             | 高度可信 |
+| CLI `cline`（`@cline/cli` 3.0.77）       | TypeScript on **Bun 1.4.2**；TUI 用 **OpenTUI 0.4.3**（`@opentui/core` + `@opentui/react` + React 19） | 确认     |
+| 桌面 App "Cline"（stable）/ "Cline Beta" | **Tauri 2** 薄壳 + **Next.js 16** 静态导出 UI + **Bun sidecar** 后端                                   | 确认     |
 
 **证据**
 
@@ -295,13 +295,13 @@
 
 ### 3.10 Qwen Code（阿里通义）
 
-| 形态 | 技术 | 置信度 |
-| --- | --- | --- |
-| CLI/TUI `qwen` | TypeScript，Node 22+；**Ink 7.0.3 + React 19**；最初基于 Gemini CLI v0.8.2 | 确认 |
-| 桌面 App "Qwen Code Desktop" | **Tauri 2** 薄壳，围绕既有的 React Web Shell；由 Electron 壳迁移而来 | 确认 |
-| Web / 局域网控制 | Web Shell 可由 `qwen serve` 守护进程提供，二维码分享给同一 Wi-Fi 的手机 | 高度可信 |
-| 编辑器接入 | VS Code IDE companion、Zed 扩展（`extension.toml`）、ACP bridge | 高度可信 |
-| 辅助组件 | `live-host`、CUA 仍为 Electron（electron-builder） | 确认 |
+| 形态                         | 技术                                                                       | 置信度   |
+| ---------------------------- | -------------------------------------------------------------------------- | -------- |
+| CLI/TUI `qwen`               | TypeScript，Node 22+；**Ink 7.0.3 + React 19**；最初基于 Gemini CLI v0.8.2 | 确认     |
+| 桌面 App "Qwen Code Desktop" | **Tauri 2** 薄壳，围绕既有的 React Web Shell；由 Electron 壳迁移而来       | 确认     |
+| Web / 局域网控制             | Web Shell 可由 `qwen serve` 守护进程提供，二维码分享给同一 Wi-Fi 的手机    | 高度可信 |
+| 编辑器接入                   | VS Code IDE companion、Zed 扩展（`extension.toml`）、ACP bridge            | 高度可信 |
+| 辅助组件                     | `live-host`、CUA 仍为 Electron（electron-builder）                         | 确认     |
 
 **证据**
 
@@ -336,12 +336,12 @@
 
 ### 3.13 Amp（Amp Frontier Corporation，项目源自 Sourcegraph）
 
-| 形态 | 技术 | 置信度 |
-| --- | --- | --- |
-| CLI `amp` | TypeScript，**Bun 编译的单文件可执行** | 高度可信（官方公告） |
-| macOS App | **原生 SwiftUI / AppKit**，要求 Apple Silicon + macOS 26 | 确认（本机解包） |
-| iPhone / iPad / Android / Windows / Linux App | 官方提供下载 | 存在性 = 高度可信；框架 = **未确认** |
-| 插件 | `.amp/plugins/*.ts`，`@ampcode/plugin` `PluginAPI`（`registerTool`、`amp.on('tool.call', …)`） | 高度可信（官方文档） |
+| 形态                                          | 技术                                                                                           | 置信度                               |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------ |
+| CLI `amp`                                     | TypeScript，**Bun 编译的单文件可执行**                                                         | 高度可信（官方公告）                 |
+| macOS App                                     | **原生 SwiftUI / AppKit**，要求 Apple Silicon + macOS 26                                       | 确认（本机解包）                     |
+| iPhone / iPad / Android / Windows / Linux App | 官方提供下载                                                                                   | 存在性 = 高度可信；框架 = **未确认** |
+| 插件                                          | `.amp/plugins/*.ts`，`@ampcode/plugin` `PluginAPI`（`registerTool`、`amp.on('tool.call', …)`） | 高度可信（官方文档）                 |
 
 **证据**
 
@@ -386,13 +386,13 @@
 
 ### 4.1 桌面壳分布（按本报告覆盖的 18 个有桌面形态的 Agent 产品计；不含 4.5 节的写作类参照）
 
-| 路线 | 产品 | 数量 | 观察 |
-| --- | --- | --- | --- |
-| **Electron** | Claude Desktop、ChatGPT/Codex、DeepSeek Harness、MiniMax Code、Cursor、Windsurf/Devin、Kiro、TRAE SOLO、Goose、Kilo Desktop、ZCode（+ 写作类：Obsidian、Joplin、思源、Cherry Studio） | 11（+4） | 默认选择。理由高度一致：与 Web 共享代码、团队熟悉、AI 代理擅长写 Web 代码、Chromium 渲染与 IME 行为跨平台一致 |
-| **Tauri 2** | Cline Desktop、Qwen Code Desktop（Electron 迁入）、Jan（Electron 迁入）；Kiro CLI 桌面壳用的是 Tauri 的底层 crate（tao/wry） | 3（+1） | 新增采用者全部采用"**薄壳 + 复用 Web UI + sidecar 进程**"；迁入动机是体积、内存与移动端 |
-| **Rust 自研 GPU** | OpenCode（Rune）、Zed（GPUI）、Warp（WarpUI） | 3 | 追求 120 Hz、极低内存与"桌面 / Web 同一套代码"（Rune、GPUI 均支持 WASM）。代价：生态新、文本编辑与无障碍等基础设施要自建 |
-| **原生 Swift** | Amp for macOS | 1 | 产品核心在云端时，原生壳可以极小（25 MB） |
-| **Flutter** | 无（Warp 的 UI 模型"受 Flutter 启发"，但实现是 Rust） | 0 | 本次覆盖的 AI 编程产品中**没有**以 Flutter 作为主桌面框架的案例 |
+| 路线              | 产品                                                                                                                                                                                  | 数量     | 观察                                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **Electron**      | Claude Desktop、ChatGPT/Codex、DeepSeek Harness、MiniMax Code、Cursor、Windsurf/Devin、Kiro、TRAE SOLO、Goose、Kilo Desktop、ZCode（+ 写作类：Obsidian、Joplin、思源、Cherry Studio） | 11（+4） | 默认选择。理由高度一致：与 Web 共享代码、团队熟悉、AI 代理擅长写 Web 代码、Chromium 渲染与 IME 行为跨平台一致            |
+| **Tauri 2**       | Cline Desktop、Qwen Code Desktop（Electron 迁入）、Jan（Electron 迁入）；Kiro CLI 桌面壳用的是 Tauri 的底层 crate（tao/wry）                                                          | 3（+1）  | 新增采用者全部采用"**薄壳 + 复用 Web UI + sidecar 进程**"；迁入动机是体积、内存与移动端                                  |
+| **Rust 自研 GPU** | OpenCode（Rune）、Zed（GPUI）、Warp（WarpUI）                                                                                                                                         | 3        | 追求 120 Hz、极低内存与"桌面 / Web 同一套代码"（Rune、GPUI 均支持 WASM）。代价：生态新、文本编辑与无障碍等基础设施要自建 |
+| **原生 Swift**    | Amp for macOS                                                                                                                                                                         | 1        | 产品核心在云端时，原生壳可以极小（25 MB）                                                                                |
+| **Flutter**       | 无（Warp 的 UI 模型"受 Flutter 启发"，但实现是 Rust）                                                                                                                                 | 0        | 本次覆盖的 AI 编程产品中**没有**以 Flutter 作为主桌面框架的案例                                                          |
 
 **"去 Electron 化"是否存在？** 存在，但呈"**选择性**"：
 
@@ -402,46 +402,46 @@
 
 ### 4.2 CLI / TUI 技术栈分布
 
-| 栈 | 产品 | 分发方式 |
-| --- | --- | --- |
-| Rust + ratatui / crossterm | Codex（ratatui）、Goose（cliclack + crossterm）、Kiro CLI | 原生单二进制；Codex 另提供 npm 包装器（`bin/codex.js` + 平台可选依赖） |
-| TypeScript + Ink（React） | Gemini CLI（fork `@jrichman/ink`）、Qwen Code（Ink 7）、Claude Code（自研 Ink 分支，Yoga 布局） | Gemini / Qwen 依赖用户安装 Node；**Claude Code 用 Bun 编译成 212 MB 原生单文件** |
-| TypeScript + OpenTUI | Cline（`@opentui/core` + React）、Kilo（`@opentui/solid`）、OpenCode | OpenCode、Cline 为 Bun 编译单文件（OpenCode 226 MB）；Kilo 以 npm 包分发（`npm install -g @kilocode/cli`） |
-| TypeScript + 轻量自研 / pi-tui | MiniMax Code（pi-tui 差分渲染）、DSH（无 TUI，只有 Web UI / headless / ACP） | npm 包，依赖 Node（MiniMax 安装器可自动准备 Node；DSH 要求 Node ≥24） |
-| Python + prompt_toolkit | Aider | PyPI |
+| 栈                             | 产品                                                                                            | 分发方式                                                                                                   |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Rust + ratatui / crossterm     | Codex（ratatui）、Goose（cliclack + crossterm）、Kiro CLI                                       | 原生单二进制；Codex 另提供 npm 包装器（`bin/codex.js` + 平台可选依赖）                                     |
+| TypeScript + Ink（React）      | Gemini CLI（fork `@jrichman/ink`）、Qwen Code（Ink 7）、Claude Code（自研 Ink 分支，Yoga 布局） | Gemini / Qwen 依赖用户安装 Node；**Claude Code 用 Bun 编译成 212 MB 原生单文件**                           |
+| TypeScript + OpenTUI           | Cline（`@opentui/core` + React）、Kilo（`@opentui/solid`）、OpenCode                            | OpenCode、Cline 为 Bun 编译单文件（OpenCode 226 MB）；Kilo 以 npm 包分发（`npm install -g @kilocode/cli`） |
+| TypeScript + 轻量自研 / pi-tui | MiniMax Code（pi-tui 差分渲染）、DSH（无 TUI，只有 Web UI / headless / ACP）                    | npm 包，依赖 Node（MiniMax 安装器可自动准备 Node；DSH 要求 Node ≥24）                                      |
+| Python + prompt_toolkit        | Aider                                                                                           | PyPI                                                                                                       |
 
 趋势：**"TS 写 Agent 核心 + Rust 写系统层"是主流分工**；真正把核心整体改成 Rust 的只有 Codex（及其 VM 沙箱）与 Goose / Zed / Warp。**单文件原生二进制**（Rust 或 Bun 编译）成为首选分发形态，"零依赖安装"是 Codex 当年重写的头号动机，Claude Code / OpenCode / Cline / Amp 也都走 Bun 编译。
 
 ### 4.3 插件 / 扩展机制分布
 
-| 机制 | 采用者 | 能力范围 |
-| --- | --- | --- |
-| **MCP**（工具 / 资源协议） | 除 Aider（无原生 MCP）外几乎全部产品 | 给模型暴露工具；已扩展到自定义 UI（MCP Apps / `@modelcontextprotocol/ext-apps`） |
-| **TS/JS 插件代码** | OpenCode（Psychoscript：UI + 命令 + 服务，能力声明 + 默认拒绝 + 热重载）、DSH（Cordis：模型 / 工具 / UI / agent 循环皆插件，npm 包分发）、Amp（`PluginAPI`：注册工具、拦截工具调用）、Kilo（"一切皆插件"内核）、Claude Code（插件包含 skills / hooks / MCP / subagents） | 从"扩展工具"到"**扩展整个 UI**"不等；OpenCode 与 Kilo 甚至让内置功能也走同一插件通道 |
-| **ACP**（Agent Client Protocol） | MiniMax、Cline、Qwen、Goose、DSH、Gemini/Antigravity、Zed；Kilo（其内置的 opencode 包含 `acp/` 模块） | 编辑器 / 外部客户端与 Agent 的标准接口；**成为"无 IDE 扩展"产品接入编辑器的默认方式** |
-| **VS Code 扩展 API** | Cursor、Windsurf/Devin、Kiro、Cline、Kilo、Roo | 继承整个 VS Code 插件生态 |
-| **WASM** | Zed（扩展即 Rust→WASM）、MiniMax（QuickJS WASM 跑 `run_code`）、OpenCode（Web 端整体 WASM） | 沙箱化脚本执行 |
-| **Rust 原生扩展 API** | Codex（`codex-rs/ext`） | 面向 Rust 贡献者，不面向 JS 生态 |
+| 机制                             | 采用者                                                                                                                                                                                                                                                                   | 能力范围                                                                              |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| **MCP**（工具 / 资源协议）       | 除 Aider（无原生 MCP）外几乎全部产品                                                                                                                                                                                                                                     | 给模型暴露工具；已扩展到自定义 UI（MCP Apps / `@modelcontextprotocol/ext-apps`）      |
+| **TS/JS 插件代码**               | OpenCode（Psychoscript：UI + 命令 + 服务，能力声明 + 默认拒绝 + 热重载）、DSH（Cordis：模型 / 工具 / UI / agent 循环皆插件，npm 包分发）、Amp（`PluginAPI`：注册工具、拦截工具调用）、Kilo（"一切皆插件"内核）、Claude Code（插件包含 skills / hooks / MCP / subagents） | 从"扩展工具"到"**扩展整个 UI**"不等；OpenCode 与 Kilo 甚至让内置功能也走同一插件通道  |
+| **ACP**（Agent Client Protocol） | MiniMax、Cline、Qwen、Goose、DSH、Gemini/Antigravity、Zed；Kilo（其内置的 opencode 包含 `acp/` 模块）                                                                                                                                                                    | 编辑器 / 外部客户端与 Agent 的标准接口；**成为"无 IDE 扩展"产品接入编辑器的默认方式** |
+| **VS Code 扩展 API**             | Cursor、Windsurf/Devin、Kiro、Cline、Kilo、Roo                                                                                                                                                                                                                           | 继承整个 VS Code 插件生态                                                             |
+| **WASM**                         | Zed（扩展即 Rust→WASM）、MiniMax（QuickJS WASM 跑 `run_code`）、OpenCode（Web 端整体 WASM）                                                                                                                                                                              | 沙箱化脚本执行                                                                        |
+| **Rust 原生扩展 API**            | Codex（`codex-rs/ext`）                                                                                                                                                                                                                                                  | 面向 Rust 贡献者，不面向 JS 生态                                                      |
 
 ### 4.4 开源 vs 闭源
 
-| 模式 | 产品 |
-| --- | --- |
+| 模式               | 产品                                                                                                                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 全开（CLI + 桌面） | **DeepSeek Harness**（MIT）、**OpenCode**（MIT）、**Cline**（Apache-2.0）、**Kilo Code**（MIT，桌面仓库公开但"不以社区贡献为重点"）、Qwen Code（Apache-2.0）、Goose（Apache-2.0）、Zed（GPL-3.0 + Apache-2.0 组件） |
-| 核心开源、桌面闭源 | Codex（CLI Apache-2.0；桌面明确不开放）、MiniMax Code（CLI MIT；桌面 UI 闭源） |
-| 全闭源 | Claude Code（CLI 商业许可）、Cursor、Windsurf/Devin、Warp、Kiro、TRAE SOLO、ZCode、Amp（源码当前不可达，未确认） |
+| 核心开源、桌面闭源 | Codex（CLI Apache-2.0；桌面明确不开放）、MiniMax Code（CLI MIT；桌面 UI 闭源）                                                                                                                                      |
+| 全闭源             | Claude Code（CLI 商业许可）、Cursor、Windsurf/Devin、Warp、Kiro、TRAE SOLO、ZCode、Amp（源码当前不可达，未确认）                                                                                                    |
 
 ### 4.5 相邻参照：写作 / 知识管理 / AI 聊天类 local-first 应用
 
 > 与"小说 App"形态更接近的样本，用于校准壳选择。
 
-| 产品 | 桌面壳 | UI / 编辑器 | 移动端 | 插件 | 证据（置信度） |
-| --- | --- | --- | --- | --- | --- |
-| **Obsidian** | Electron（本机 1.12.7，482 MB） | Web 编辑器（具体编辑器组件未核实） | **Capacitor**（官方论坛管理员回复） | **JS 插件 API，桌面 / 移动同一套 API**（官方文档提醒移动端无 Node/Electron API） | 本机实测 + <https://forum.obsidian.md/t/40125> + <https://docs.obsidian.md/Plugins/Getting+started/Mobile+development>（确认 / 高度可信） |
-| **Joplin** | Electron + electron-builder + React + Redux + CodeMirror | Web | **React Native** | 插件（JS） | `packages/app-desktop/package.json`、`packages/app-mobile/package.json`（确认） |
-| **思源笔记** | Electron + electron-builder + webpack | Web | 另有 `build:mobile` 产物（形态未核实） | 插件 / 挂件（细节未核实） | `app/package.json`（确认） |
-| **Cherry Studio** | Electron（electron-vite + electron-builder；2026-09 升级到 Electron 44） | React + **TipTap（ProseMirror）** + CodeMirror | 无独立移动端（未核实） | MCP、知识库 | `package.json` + 官方架构文档 <https://github.com/CherryHQ/cherry-studio/blob/fc9f6fae785de04dcd111c6ac465ffd0d54a6085/docs/references/architecture-overview.md>（确认） |
-| **Jan** | **Electron → Tauri 2**（`src-tauri/tauri.conf.json` v0.8.4） | React Web | 迁移动机之一 | 扩展（JS） | Jan 团队公告帖（Reddit）："Switched from Electron to Tauri… Tauri helps us bring Jan to new platforms like mobile" <https://reddit.com/r/LocalLLaMA/comments/1lf5yog/>（高度可信；迁移时间按帖子推断为 2025 年） |
+| 产品              | 桌面壳                                                                   | UI / 编辑器                                    | 移动端                                 | 插件                                                                             | 证据（置信度）                                                                                                                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------ | ---------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Obsidian**      | Electron（本机 1.12.7，482 MB）                                          | Web 编辑器（具体编辑器组件未核实）             | **Capacitor**（官方论坛管理员回复）    | **JS 插件 API，桌面 / 移动同一套 API**（官方文档提醒移动端无 Node/Electron API） | 本机实测 + <https://forum.obsidian.md/t/40125> + <https://docs.obsidian.md/Plugins/Getting+started/Mobile+development>（确认 / 高度可信）                                                                        |
+| **Joplin**        | Electron + electron-builder + React + Redux + CodeMirror                 | Web                                            | **React Native**                       | 插件（JS）                                                                       | `packages/app-desktop/package.json`、`packages/app-mobile/package.json`（确认）                                                                                                                                  |
+| **思源笔记**      | Electron + electron-builder + webpack                                    | Web                                            | 另有 `build:mobile` 产物（形态未核实） | 插件 / 挂件（细节未核实）                                                        | `app/package.json`（确认）                                                                                                                                                                                       |
+| **Cherry Studio** | Electron（electron-vite + electron-builder；2026-09 升级到 Electron 44） | React + **TipTap（ProseMirror）** + CodeMirror | 无独立移动端（未核实）                 | MCP、知识库                                                                      | `package.json` + 官方架构文档 <https://github.com/CherryHQ/cherry-studio/blob/fc9f6fae785de04dcd111c6ac465ffd0d54a6085/docs/references/architecture-overview.md>（确认）                                         |
+| **Jan**           | **Electron → Tauri 2**（`src-tauri/tauri.conf.json` v0.8.4）             | React Web                                      | 迁移动机之一                           | 扩展（JS）                                                                       | Jan 团队公告帖（Reddit）："Switched from Electron to Tauri… Tauri helps us bring Jan to new platforms like mobile" <https://reddit.com/r/LocalLLaMA/comments/1lf5yog/>（高度可信；迁移时间按帖子推断为 2025 年） |
 
 ---
 
@@ -451,12 +451,12 @@
 
 ### 5.1 壳的选择：三条可行路线与本调研给出的证据权重
 
-| 路线 | 行业验证度（本调研） | 对"丰富 JS 插件"的支持 | 对"中文长文本"的支持 | 移动端 | 主要风险 |
-| --- | --- | --- | --- | --- | --- |
-| **Electron + Web UI** | ★★★★★（11 个 Agent 桌面端 + 4 个写作类应用） | **最好**：插件 = 普通 JS/TS 包，可用 DOM、ProseMirror / TipTap / Lexical / CodeMirror 6 等成熟编辑器生态（DSH 用 Lexical + CodeMirror 6、Cherry Studio 用 TipTap、AiderDesk 用 CodeMirror 6） | **最好**：Chromium 的 IME（composition 事件）与 CJK 排版最成熟、三平台一致 | 需另起 Capacitor / RN / 原生（Obsidian 用 Capacitor 复用同一 Web 代码与插件 API） | 体积与内存高（本机样本 482 MB–1.4 GB）、非原生外观（Gruber 对 Claude Desktop 的批评正是"设计不原生"，而非仅仅因为是 Electron） |
-| **Tauri 2 + Web UI + sidecar** | ★★★（Cline、Qwen、Jan、Kiro CLI 壳） | 好：前端仍是 Web，插件机制可照搬 Electron 方案；Node 侧能力放进 Bun/Node sidecar（Cline / Qwen 的做法） | 好，但**依赖系统 WebView**（macOS WKWebView、Windows WebView2、Linux WebKitGTK）——IME、字体回退、滚动惯性需逐平台验证 | Tauri 2 官方支持 iOS / Android（Jan 的迁移动机即移动端；Qwen 仓库已有 `mobile-shell`） | 三平台渲染差异；Linux WebKitGTK 维护成本；Windows 需引导安装 WebView2；若要跑 TS 核心，仍需捆绑 Node/Bun 运行时（体积优势缩水） |
+| 路线                             | 行业验证度（本调研）                                     | 对"丰富 JS 插件"的支持                                                                                                                                                                         | 对"中文长文本"的支持                                                                                                  | 移动端                                                                                              | 主要风险                                                                                                                            |
+| -------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Electron + Web UI**            | ★★★★★（11 个 Agent 桌面端 + 4 个写作类应用）             | **最好**：插件 = 普通 JS/TS 包，可用 DOM、ProseMirror / TipTap / Lexical / CodeMirror 6 等成熟编辑器生态（DSH 用 Lexical + CodeMirror 6、Cherry Studio 用 TipTap、AiderDesk 用 CodeMirror 6）  | **最好**：Chromium 的 IME（composition 事件）与 CJK 排版最成熟、三平台一致                                            | 需另起 Capacitor / RN / 原生（Obsidian 用 Capacitor 复用同一 Web 代码与插件 API）                   | 体积与内存高（本机样本 482 MB–1.4 GB）、非原生外观（Gruber 对 Claude Desktop 的批评正是"设计不原生"，而非仅仅因为是 Electron）      |
+| **Tauri 2 + Web UI + sidecar**   | ★★★（Cline、Qwen、Jan、Kiro CLI 壳）                     | 好：前端仍是 Web，插件机制可照搬 Electron 方案；Node 侧能力放进 Bun/Node sidecar（Cline / Qwen 的做法）                                                                                        | 好，但**依赖系统 WebView**（macOS WKWebView、Windows WebView2、Linux WebKitGTK）——IME、字体回退、滚动惯性需逐平台验证 | Tauri 2 官方支持 iOS / Android（Jan 的迁移动机即移动端；Qwen 仓库已有 `mobile-shell`）              | 三平台渲染差异；Linux WebKitGTK 维护成本；Windows 需引导安装 WebView2；若要跑 TS 核心，仍需捆绑 Node/Bun 运行时（体积优势缩水）     |
 | **Rust 原生 GPU（Rune / GPUI）** | ★（OpenCode 4 天前才稳定发布；Zed 是编辑器而非写作工具） | 可行但全新：OpenCode 证明"Rust UI + 纯 Rust JS 引擎（Psychoscript）+ 声明式 `ui.*` 节点 + `plugin.toml` 能力声明"可以做出**无 DOM 的 JS 插件系统**；但插件作者失去 DOM/CSS 与所有 Web 编辑器库 | 未知：Rune 的 `TextEdit` / IME 桥接刚建成（PLAN.md 标注 Built），中文长文的断行、标点、竖排、批注等均**未见公开验证** | Rune 声称覆盖 iOS/Android（示例仓库有 `ios-hello`、`android-hello`），GPUI 的 iOS 仍为 experimental | 框架 pre-release、单一厂商维护；OpenCode 的桌面工作区自述"无自动化测试"；富文本基础设施薄弱；GPL（Zed）不适用于闭源但对我们开源无碍 |
-| **Flutter** | 本调研范围内 0 个 Agent 桌面采用 | 需要自带 JS 引擎（QuickJS / Hermes 等 FFI 方案）并自设计插件 UI 模型；无法复用 Web 编辑器生态 | 本次未取证；需与 Web 方案用同一口径实测中文 IME 与长文排版 | **最好**（单代码库） | 与"JS 插件 + Web 生态"目标错位 |
+| **Flutter**                      | 本调研范围内 0 个 Agent 桌面采用                         | 需要自带 JS 引擎（QuickJS / Hermes 等 FFI 方案）并自设计插件 UI 模型；无法复用 Web 编辑器生态                                                                                                  | 本次未取证；需与 Web 方案用同一口径实测中文 IME 与长文排版                                                            | **最好**（单代码库）                                                                                | 与"JS 插件 + Web 生态"目标错位                                                                                                      |
 
 **建议的主判断**：
 
@@ -475,13 +475,13 @@ DSH（Electron 转发到 Host）、Codex（`app-server`）、Qwen（`qwen serve`
 
 ### 5.3 插件系统的设计参照
 
-| 参照 | 可借鉴点 |
-| --- | --- |
-| **Obsidian** | 桌面与移动**同一套 JS 插件 API**；官方明确"移动端没有 Node/Electron API"——提醒我们从第一天就区分"核心 API"与"桌面专属 API" |
-| **OpenCode Psychoscript** | `plugin.toml` 声明 `capabilities`，第三方插件**默认拒绝**未声明的特权调用；`contract` 版本号管理兼容性；热重载（`--plugin-hot`）；为插件提供 `.d.ts` 与 JSON schema |
-| **DSH Cordis** | 插件是普通 npm 包，由应用内捆绑的包管理器安装；热重载 + 可逆副作用让插件可安全卸载；**"内置功能也走插件通道"**保证 API 足够强 |
-| **Kilo Desktop** | "每个功能、连壳都是插件"——验证了插件内核可以作为 App 的组织原则 |
-| **Claude Code 插件 / Codex 插件** | "声明式清单（plugin.json）+ 市场是一个 JSON 清单文件 / git 仓库"的轻量分发模式，适合起步阶段 |
+| 参照                              | 可借鉴点                                                                                                                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Obsidian**                      | 桌面与移动**同一套 JS 插件 API**；官方明确"移动端没有 Node/Electron API"——提醒我们从第一天就区分"核心 API"与"桌面专属 API"                                          |
+| **OpenCode Psychoscript**         | `plugin.toml` 声明 `capabilities`，第三方插件**默认拒绝**未声明的特权调用；`contract` 版本号管理兼容性；热重载（`--plugin-hot`）；为插件提供 `.d.ts` 与 JSON schema |
+| **DSH Cordis**                    | 插件是普通 npm 包，由应用内捆绑的包管理器安装；热重载 + 可逆副作用让插件可安全卸载；**"内置功能也走插件通道"**保证 API 足够强                                       |
+| **Kilo Desktop**                  | "每个功能、连壳都是插件"——验证了插件内核可以作为 App 的组织原则                                                                                                     |
+| **Claude Code 插件 / Codex 插件** | "声明式清单（plugin.json）+ 市场是一个 JSON 清单文件 / git 仓库"的轻量分发模式，适合起步阶段                                                                        |
 
 ### 5.4 体积与内存：由"捆绑了什么"决定
 
@@ -504,45 +504,45 @@ DSH（Electron 转发到 Host）、Codex（`app-server`）、Qwen（`qwen serve`
 
 ## 6. 未确认 / 信息缺口清单
 
-| # | 事项 | 现状 | 已尝试的来源 |
-| --- | --- | --- | --- |
-| 1 | **Claude Desktop 的 Windows 端**与最新 macOS 版本的产物级验证 | 仅 macOS 第三方拆解（2026-09，v1.40609.1）与负责人表态；本机未安装 Claude.app（仅有 `~/Applications/Claude Code URL Handler.app` 存根，4 KB，无二进制） | telkins.com 拆解、HN、Daring Fireball、官方文档 |
-| 2 | **Claude Code CLI 的 UI 库细节**（Ink 分支、Yoga、Zustand、Commander） | 来自 2026-03 泄露 source map 的二手分析；本机二进制只能确认 Bun / JavaScriptCore / `ink` / `yoga` 符号存在 | 本机 `strings`、npm registry、wavespeed.ai / zhanghandong.github.io 分析 |
-| 3 | **Codex IDE 扩展 / JetBrains 集成的源码状态**与 `codex-rs/ext`、`v8-poc`、`code-mode` 的用途 | 开源仓库树中无 IDE 扩展源码；这些 crate 的设计文档未深究 | `openai/codex` 仓库树、issue #10733、官方 IDE 文档 |
-| 4 | **MiniMax Code 是否有自研 IDE 扩展** | README 只列 ACP（Zed / JetBrains / Neovim）；未见 VS Code / JetBrains 扩展市场页 | 仓库 README（中英）、官网 |
-| 5 | **DSH 对原生 Claude / Codex harness 的接入形态**（`@anthropic-ai/claude-agent-sdk`、`@openai/codex` 出现在依赖豁免清单中） | 仅见 `pnpm-workspace.yaml` 注释，未阅读对应包的实现 | `pnpm-workspace.yaml`、仓库树 |
-| 6 | **Qwen Code Desktop 是否已正式对外发布** | 仓库版本号 0.0.1，README 描述了签名发布流程，但未找到下载页 | 仓库 README / CHANGELOG / tauri.conf.json |
-| 7 | **Qwen Code 的移动端形态**（`mobile-shell`、`mobile-mcp`、`web-shell`） | 仅确认存在 Android gradle 工程目录 | 仓库树 |
-| 8 | **Amp 非 macOS 平台 App 的框架**（iPhone/iPad/Android/Windows/Linux）与源码公开状态 | 仅 macOS 端有产物证据（原生 SwiftUI）；`amp-source/amp`、`sourcegraph/amp` 均不可达 | ampcode.com 文档、`git ls-remote` |
-| 9 | **Antigravity 桌面 App / IDE 的壳**与其 CLI 实现语言 | 仅二手拆解称 Electron / VS Code 分支 / TypeScript | doubleagent 拆解、antigravity.google 文档 |
-| 10 | **Cursor、Windsurf 的公司层面变动**（SpaceX 收购、Grok Build、Windsurf 品牌存续） | 仅 editors.dev 等二手来源 | editors.dev、devtune.ai |
-| 11 | **Warp 是否有第三方 UI 插件 API** | 官方文档未找到 | docs.warp.dev |
-| 12 | **Tauri 路线在 Windows（WebView2）/ Linux（WebKitGTK）下的中文 IME 与长文渲染表现** | 本调研只能在 macOS 上做产物检查，**未做任何运行时实测** | — |
-| 13 | **Rune 在中文长文（断行、标点挤压、竖排、批注）与 IME 上的真实表现** | 仅见 PLAN.md 的 Built / Target 标注，无第三方验证 | anomalyco/rune PLAN.md |
-| 14 | **各产品的内存占用** | 除 OpenCode 的厂商口径（"40 MB CPU / 90 MB GPU"）与 Cursor 的 OOM 博客外，无可靠公开数据；本次未做运行时测量 | OpenCode changelog、cursor.com/blog |
-| 15 | **Logseq、AFFiNE、AnythingLLM 的当前壳** | raw 路径猜测均 404，未进一步核实 | raw.githubusercontent.com |
-| 16 | **Kilo Code 早期 Go 版 CLI 的替换时间线**、Cline Go 版 CLI 的下线时间 | 仅由"仓库已无 go.mod / go 目录"推断 | 仓库树、旧 PR |
+| #   | 事项                                                                                                                       | 现状                                                                                                                                                    | 已尝试的来源                                                             |
+| --- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 1   | **Claude Desktop 的 Windows 端**与最新 macOS 版本的产物级验证                                                              | 仅 macOS 第三方拆解（2026-09，v1.40609.1）与负责人表态；本机未安装 Claude.app（仅有 `~/Applications/Claude Code URL Handler.app` 存根，4 KB，无二进制） | telkins.com 拆解、HN、Daring Fireball、官方文档                          |
+| 2   | **Claude Code CLI 的 UI 库细节**（Ink 分支、Yoga、Zustand、Commander）                                                     | 来自 2026-03 泄露 source map 的二手分析；本机二进制只能确认 Bun / JavaScriptCore / `ink` / `yoga` 符号存在                                              | 本机 `strings`、npm registry、wavespeed.ai / zhanghandong.github.io 分析 |
+| 3   | **Codex IDE 扩展 / JetBrains 集成的源码状态**与 `codex-rs/ext`、`v8-poc`、`code-mode` 的用途                               | 开源仓库树中无 IDE 扩展源码；这些 crate 的设计文档未深究                                                                                                | `openai/codex` 仓库树、issue #10733、官方 IDE 文档                       |
+| 4   | **MiniMax Code 是否有自研 IDE 扩展**                                                                                       | README 只列 ACP（Zed / JetBrains / Neovim）；未见 VS Code / JetBrains 扩展市场页                                                                        | 仓库 README（中英）、官网                                                |
+| 5   | **DSH 对原生 Claude / Codex harness 的接入形态**（`@anthropic-ai/claude-agent-sdk`、`@openai/codex` 出现在依赖豁免清单中） | 仅见 `pnpm-workspace.yaml` 注释，未阅读对应包的实现                                                                                                     | `pnpm-workspace.yaml`、仓库树                                            |
+| 6   | **Qwen Code Desktop 是否已正式对外发布**                                                                                   | 仓库版本号 0.0.1，README 描述了签名发布流程，但未找到下载页                                                                                             | 仓库 README / CHANGELOG / tauri.conf.json                                |
+| 7   | **Qwen Code 的移动端形态**（`mobile-shell`、`mobile-mcp`、`web-shell`）                                                    | 仅确认存在 Android gradle 工程目录                                                                                                                      | 仓库树                                                                   |
+| 8   | **Amp 非 macOS 平台 App 的框架**（iPhone/iPad/Android/Windows/Linux）与源码公开状态                                        | 仅 macOS 端有产物证据（原生 SwiftUI）；`amp-source/amp`、`sourcegraph/amp` 均不可达                                                                     | ampcode.com 文档、`git ls-remote`                                        |
+| 9   | **Antigravity 桌面 App / IDE 的壳**与其 CLI 实现语言                                                                       | 仅二手拆解称 Electron / VS Code 分支 / TypeScript                                                                                                       | doubleagent 拆解、antigravity.google 文档                                |
+| 10  | **Cursor、Windsurf 的公司层面变动**（SpaceX 收购、Grok Build、Windsurf 品牌存续）                                          | 仅 editors.dev 等二手来源                                                                                                                               | editors.dev、devtune.ai                                                  |
+| 11  | **Warp 是否有第三方 UI 插件 API**                                                                                          | 官方文档未找到                                                                                                                                          | docs.warp.dev                                                            |
+| 12  | **Tauri 路线在 Windows（WebView2）/ Linux（WebKitGTK）下的中文 IME 与长文渲染表现**                                        | 本调研只能在 macOS 上做产物检查，**未做任何运行时实测**                                                                                                 | —                                                                        |
+| 13  | **Rune 在中文长文（断行、标点挤压、竖排、批注）与 IME 上的真实表现**                                                       | 仅见 PLAN.md 的 Built / Target 标注，无第三方验证                                                                                                       | anomalyco/rune PLAN.md                                                   |
+| 14  | **各产品的内存占用**                                                                                                       | 除 OpenCode 的厂商口径（"40 MB CPU / 90 MB GPU"）与 Cursor 的 OOM 博客外，无可靠公开数据；本次未做运行时测量                                            | OpenCode changelog、cursor.com/blog                                      |
+| 15  | **Logseq、AFFiNE、AnythingLLM 的当前壳**                                                                                   | raw 路径猜测均 404，未进一步核实                                                                                                                        | raw.githubusercontent.com                                                |
+| 16  | **Kilo Code 早期 Go 版 CLI 的替换时间线**、Cline Go 版 CLI 的下线时间                                                      | 仅由"仓库已无 go.mod / go 目录"推断                                                                                                                     | 仓库树、旧 PR                                                            |
 
 ---
 
 ## 附录 A：本机实测产物明细（macOS，2026-12-21，只读检查）
 
-| App | 版本 | bundle id | 体积 | 壳判定依据 |
-| --- | --- | --- | --- | --- |
-| ChatGPT（Codex） | 26.1120.50957 | com.openai.codex | 1.4 GB | `Codex Framework.framework`（Chromium 158.0.8127.89，Node 26.13.1）、`app.asar`（`openai-codex-electron`）、`electron.icns`、`default_app`、Sparkle |
-| DeepSeek Harness | 0.2.2-rc.2 | com.deepseek.dsh | 1.0 GB | Electron 44.7.0 / Chrome 152 / Node 24.21、Squirrel、`app-update.yml` |
-| MiniMax Code | 3.1.4 | com.minimax.agent.cn | 853 MB | Electron 42.8.0 / Chrome 148 / Node 24.18、Squirrel、`app.asar`（`@mmx-agent/electron`，Next.js） |
-| Cursor | 2.6.12 | com.todesktop.230313mzl4w4u92 | 768 MB | Electron Framework + 四 Helper + Squirrel、`Resources/app/`、`LICENSES.chromium.html` |
-| Devin（Windsurf 代码库） | 3.10.31 | com.exafunction.windsurf | 1.1 GB | 同上（VS Code 分支布局） |
-| Kiro | 0.9.2 | dev.kiro.desktop | 722 MB | 同上（VS Code 分支布局） |
-| TRAE SOLO | 0.1.2 | com.trae.solo.app | 612 MB | Electron Framework + 四 Helper + Squirrel、`app/`、`app-update.yml` |
-| ZCode | 4.2.1 | dev.zcode.app | 901 MB | Electron Framework + 四 Helper + Squirrel、`app.asar` |
-| **OpenCode** | 2.6.6 | ai.opencode.desktop | **354 MB** | 仅 `Squirrel.framework`；主程序 107 MB；`rune_` ×260、`psychoscript` ×95、`wgpu` ×15；无 Electron / asar |
-| **Zed** | 1.33.0 | dev.zed.Zed | **191 MB** | 无 Frameworks；单二进制 184 MB；`gpui` ×444；Metal |
-| **Amp**（DMG 解包） | 1.0 | com.ampcode.amp.macos | **25 MB** | 仅 Sparkle；SwiftUI / AppIntents / WebKit / JavaScriptCore；Widget + Share Extension |
-| Obsidian | 1.12.7 | md.obsidian | 482 MB | Electron Framework + 四 Helper + Squirrel、`app.asar` + `obsidian.asar` |
-| Kiro CLI | 2.16.0 | com.amazon.codewhisperer | 1.3 GB | 无 Frameworks；`kiro_cli_desktop` 113 MB：`wry` ×42、`tao` ×103、`WKWebView` ×38、`rustc` ×605；`kiro-cli-chat` 1.07 GB |
-| Lore（疑为本项目原型，`dev.lore.app`） | 0.1.1 | dev.lore.app | 71 MB | `FlutterMacOS.framework`、`App.framework`、file_picker / shared_preferences 插件包 |
+| App                                    | 版本          | bundle id                     | 体积       | 壳判定依据                                                                                                                                          |
+| -------------------------------------- | ------------- | ----------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ChatGPT（Codex）                       | 26.1120.50957 | com.openai.codex              | 1.4 GB     | `Codex Framework.framework`（Chromium 158.0.8127.89，Node 26.13.1）、`app.asar`（`openai-codex-electron`）、`electron.icns`、`default_app`、Sparkle |
+| DeepSeek Harness                       | 0.2.2-rc.2    | com.deepseek.dsh              | 1.0 GB     | Electron 44.7.0 / Chrome 152 / Node 24.21、Squirrel、`app-update.yml`                                                                               |
+| MiniMax Code                           | 3.1.4         | com.minimax.agent.cn          | 853 MB     | Electron 42.8.0 / Chrome 148 / Node 24.18、Squirrel、`app.asar`（`@mmx-agent/electron`，Next.js）                                                   |
+| Cursor                                 | 2.6.12        | com.todesktop.230313mzl4w4u92 | 768 MB     | Electron Framework + 四 Helper + Squirrel、`Resources/app/`、`LICENSES.chromium.html`                                                               |
+| Devin（Windsurf 代码库）               | 3.10.31       | com.exafunction.windsurf      | 1.1 GB     | 同上（VS Code 分支布局）                                                                                                                            |
+| Kiro                                   | 0.9.2         | dev.kiro.desktop              | 722 MB     | 同上（VS Code 分支布局）                                                                                                                            |
+| TRAE SOLO                              | 0.1.2         | com.trae.solo.app             | 612 MB     | Electron Framework + 四 Helper + Squirrel、`app/`、`app-update.yml`                                                                                 |
+| ZCode                                  | 4.2.1         | dev.zcode.app                 | 901 MB     | Electron Framework + 四 Helper + Squirrel、`app.asar`                                                                                               |
+| **OpenCode**                           | 2.6.6         | ai.opencode.desktop           | **354 MB** | 仅 `Squirrel.framework`；主程序 107 MB；`rune_` ×260、`psychoscript` ×95、`wgpu` ×15；无 Electron / asar                                            |
+| **Zed**                                | 1.33.0        | dev.zed.Zed                   | **191 MB** | 无 Frameworks；单二进制 184 MB；`gpui` ×444；Metal                                                                                                  |
+| **Amp**（DMG 解包）                    | 1.0           | com.ampcode.amp.macos         | **25 MB**  | 仅 Sparkle；SwiftUI / AppIntents / WebKit / JavaScriptCore；Widget + Share Extension                                                                |
+| Obsidian                               | 1.12.7        | md.obsidian                   | 482 MB     | Electron Framework + 四 Helper + Squirrel、`app.asar` + `obsidian.asar`                                                                             |
+| Kiro CLI                               | 2.16.0        | com.amazon.codewhisperer      | 1.3 GB     | 无 Frameworks；`kiro_cli_desktop` 113 MB：`wry` ×42、`tao` ×103、`WKWebView` ×38、`rustc` ×605；`kiro-cli-chat` 1.07 GB                             |
+| Lore（疑为本项目原型，`dev.lore.app`） | 0.1.1         | dev.lore.app                  | 71 MB      | `FlutterMacOS.framework`、`App.framework`、file_picker / shared_preferences 插件包                                                                  |
 
 本机 CLI 二进制：`claude` 2.1.193（212 MB，`Bun v1.4.0 (macOS arm64)`、JavaScriptCore ×818、`ink` ×2903、`yoga` ×27）；`opencode` 2.4.6（226 MB，`bun-v1.4.4`、`@opentui` ×22、`hono` ×42、`solid-js` ×6）；`dsh`（nvm 全局目录下的 Node 脚本 `lib/bin.js`）。
 

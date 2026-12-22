@@ -15,26 +15,27 @@
 
 ```ts
 // src/index.ts
-import { defineMod } from '@loreapp/mod-api'
-import HelloStatus from './HelloStatus.vue'
+import { defineMod } from "@loreapp/mod-api";
+import HelloStatus from "./HelloStatus.vue";
 
 export default defineMod({
-  name: 'hello-mod',
-  inject: ['commands', 'slots', 'notifications'],
+  name: "hello-mod",
+  inject: ["commands", "slots", "notifications"],
   apply(ctx) {
-    ctx.effect(() => ctx.commands.register({
-      id: 'hello.say',
-      title: '打个招呼',
-      run: () => ctx.notifications.show('你好，Lore！'),
-    }))
+    ctx.effect(() =>
+      ctx.commands.register({
+        id: "hello.say",
+        title: "打个招呼",
+        run: () => ctx.notifications.show("你好，Lore！"),
+      }),
+    );
 
     // slots.inject 自带清理，不必再包 ctx.effect
-    ctx.slots.inject('statusbar.right', () => ctx.slots.register(
-      { name: 'statusbar.right', id: 'hello' },
-      HelloStatus,
-    ))
+    ctx.slots.inject("statusbar.right", () =>
+      ctx.slots.register({ name: "statusbar.right", id: "hello" }, HelloStatus),
+    );
   },
-})
+});
 ```
 
 ```jsonc
@@ -51,27 +52,27 @@ export default defineMod({
       "engines": { "lore": "^0.1.0" },
       "platforms": ["macos", "windows", "android", "ios", "linux"],
       "permissions": ["ui:slots", "commands", "notifications"],
-      "external": ["vue"] // 由应用提供的共享依赖，不打进 Mod 包
-    }
-  }
+      "external": ["vue"], // 由应用提供的共享依赖，不打进 Mod 包
+    },
+  },
 }
 ```
 
 ## 文档
 
-Mod 清单、整合包和 slot 的字段会定义在 `@loreapp/mod-api` 的 schema 和类型中，并由代码生成 JSON Schema 与接口参考（脚手架建立后提供）。
+Mod 清单、整合包和 slot 的字段会定义在 `@loreapp/mod-api` 的 schema 和类型中，并由代码生成 JSON Schema 与接口参考（`@loreapp/mod-api` 建立后提供）。
 
 计划中的教程：
 
-| 文档 | 内容 | 状态 |
-|---|---|---|
-| `getting-started.md` | 环境、脚手架、调试与热重载 | 待写 |
-| `your-first-mod.md` | 从零写一个字数目标 Mod | 待写 |
-| `ui-slots.md` | 加面板、包裹现有界面、换主题 | 待写 |
-| `editor-extensions.md` | 编辑器扩展、装饰、输入法注意事项 | 待写 |
+| 文档                   | 内容                                     | 状态 |
+| ---------------------- | ---------------------------------------- | ---- |
+| `getting-started.md`   | 环境、脚手架、调试与热重载               | 待写 |
+| `your-first-mod.md`    | 从零写一个字数目标 Mod                   | 待写 |
+| `ui-slots.md`          | 加面板、包裹现有界面、换主题             | 待写 |
+| `editor-extensions.md` | 编辑器扩展、装饰、输入法注意事项         | 待写 |
 | `publish-and-trust.md` | 打包、签名、上架、认证审核、版本范围写法 | 待写 |
-| `modpacks.md` | 制作和发布整合包 | 待写 |
-| `ai-tools.md` | 注册 AI 工具和模型、接入自动化 | 待写 |
+| `modpacks.md`          | 制作和发布整合包                         | 待写 |
+| `ai-tools.md`          | 注册 AI 工具和模型、接入自动化           | 待写 |
 
 ## 三条规则
 
