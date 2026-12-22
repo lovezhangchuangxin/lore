@@ -8,7 +8,7 @@
 | [monorepo.md](monorepo.md) | 仓库目录、包名 `@loreapp/*`、依赖规则 | 已有 |
 | `mod-system.md` | Mod 运行时：Cordis 接入、服务、slot、编辑器扩展、热重载、原版模式、整合包 | 待写 |
 | `ai-automation.md` | 自动化总线、工具注册表、MCP、CLI、propose_edit | 待写 |
-| `data-model.md` | 书库 / 书 / 卷 / 章、章节 Markdown 子集、TXT / MD 导入导出转换、索引、快照与高亮配套数据 | 待写 |
+| [data-model.md](data-model.md) | 书库 / 书 / 卷 / 章、章节 Markdown 子集、TXT / MD 导入导出转换、索引、快照与高亮配套数据 | 已有 |
 | `rust-core.md` | Rust 模块、命令清单、编码、原子写、文件监听 | 待写 |
 | `frontend.md` | Vue 界面层、EditorKernel、所见即所得写作视图、手机预览、状态流、布局 | 待写 |
 | `security.md` | 信任边界、凭据与代理请求、自动化权限、审计 | 待写 |

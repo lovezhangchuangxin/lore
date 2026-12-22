@@ -75,4 +75,4 @@
 
 ## 参考
 
-`docs/design/editor-parity.md`、`docs/architecture/overview.md`、`docs/product/glossary.md`、`docs/architecture/data-model.md`（待写）
+`docs/design/editor-parity.md`、`docs/architecture/overview.md`、`docs/product/glossary.md`、`docs/architecture/data-model.md`
