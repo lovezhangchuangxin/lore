@@ -8,10 +8,12 @@
 
 接下来按这个顺序走：
 
-1. 在一个**独立的一次性工程**里做 Cordis 两天验证（不放进主仓库），通过标准见 ADR-0002；
+1. 在一个**独立的一次性工程**里做 Cordis 验证（不放进主仓库，尽快完成），通过标准见 ADR-0002；
 2. 按 `architecture/monorepo.md` 的搭建顺序第 1–3 步搭脚手架：根配置 → Tauri 2 + Vue 3 空窗口（macOS、Android）→ 打通“打开并编辑一章”的最小流程；
-3. 在脚手架上做验证周（开始写代码后的第一周）的输入法、性能验证：`design/ime-matrix.md` 的 P0 场景 + `design/performance-budgets.md`；
+3. 在脚手架上做首轮真机验证：`design/ime-matrix.md` 的 P0 场景 + `design/performance-budgets.md`；
 4. 输入法和性能通过后，再接入 Mod 运行时、界面 slot 和编辑器扩展。
+
+已确定：许可证 MIT；npm 组织 `@loreapp` 已注册。
 
 ## 计划中的文档
 
@@ -38,11 +40,11 @@
 
 ## 验证项与先后
 
-**Cordis 两天验证（独立工程，不放进主仓库）**
+**Cordis 验证（独立工程，不放进主仓库，尽快完成）**
 
-1. 按 ADR-0002 的两天验证清单执行：服务、`inject`、`EventEmitter` + `mixin`、`cascade`、`emit` / `emitAsync`、`ctx.effect`、动态加载 ESM Mod 并用临时 slot 注册 Vue 组件。
+1. 按 ADR-0002 的清单执行：服务、`inject`、`EventEmitter` + `mixin`、`cascade`、`emit` / `emitAsync`、`ctx.effect`、动态加载 ESM Mod 并用临时 slot 注册 Vue 组件。
 
-**验证周（开始写代码后的第一周，脚手架第 1–3 步完成后）**
+**首轮真机验证（脚手架第 1–3 步完成后尽快做）**
 
 2. **输入法（macOS + Android 真机）**：按 `docs/design/ime-matrix.md` 全部 P0 场景测试；不通过就触发 ADR-0001 重评。
 3. **性能**：用 500 章 / 150 万字左右的数据测打开章节、按键到帧、目录滚动、搜索，对照 `docs/design/performance-budgets.md`。

@@ -71,10 +71,10 @@ lore/
 
 ## 搭建顺序
 
-0. 搭脚手架前：在独立的一次性工程里完成 Cordis 两天验证（ADR-0002），不放进主仓库；确认 npm 组织 `@loreapp` 已注册。
+0. 搭脚手架前：在独立的一次性工程里完成 Cordis 验证（ADR-0002），不放进主仓库。npm 组织 `@loreapp` 已注册。
 1. 根配置：`package.json`、`pnpm-workspace.yaml`、`tsconfig.base.json`、`Cargo.toml`、lint 和格式化。
 2. `apps/app`：Tauri 2 + Vue 3 + Vite 跑通空窗口（先 macOS），再跑通 Android。
-3. `host`、`editor-kernel`、`ui`：打通“打开并编辑一章”的最小流程，同时做输入法和性能自测（验证周）。
+3. `host`、`editor-kernel`、`ui`：打通“打开并编辑一章”的最小流程，同时做输入法和性能自测（首轮真机验证）。
 4. 接入已经验证过的 Cordis 内核，加上 `ui-slots` + `ui-renderer-vue`：一个官方 Mod 往状态栏和侧栏注册内容。
 5. 之后按 `architecture/` 的待写文档推进。
 

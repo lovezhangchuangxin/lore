@@ -34,7 +34,7 @@ Tauri 2（桌面 + 移动，优先 macOS + Android）· Vue 3 + TypeScript · Co
 
 ## 许可证
 
-待定（首个代码提交前确定）。
+MIT，见 [LICENSE](LICENSE)。
 
 ## 致谢
 

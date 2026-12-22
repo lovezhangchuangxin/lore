@@ -34,7 +34,7 @@
 | 编号 | 标题 | 状态 | 日期 | 结论 |
 |---|---|---|---|---|
 | [0001](0001-stack-tauri-vue-cm6.md) | 技术栈：Tauri 2 + Vue 3 + TypeScript + pnpm monorepo + CodeMirror 6 + Rust + Cordis 4 | accepted | 2026-12-22 | 不用 Electron / Flutter / Rune；桌面移动统一 Tauri 2；优先 macOS + Android |
-| [0002](0002-use-cordis.md) | 采用上游 Cordis 4 作为 Mod 运行时 | accepted | 2026-12-22 | 先用上游，两天验证不合适就自研薄内核 |
+| [0002](0002-use-cordis.md) | 采用上游 Cordis 4 作为 Mod 运行时 | accepted | 2026-12-22 | 先用上游，验证不合适就自研薄内核 |
 | [0003](0003-full-trust-mods.md) | Mod 信任模型：完整能力的可信 JS + 三档标签 | accepted | 2026-12-22 | 不做能力沙箱；用官方 / 认证 / 社区、签名、原版模式和回退来管理风险 |
 | [0004](0004-mod-naming-and-modpacks.md) | Mod 命名与整合包 | accepted | 2026-12-22 | 对外只叫 Mod；一组 Mod 叫整合包；不是游戏化 |
 | [0005](0005-ai-automation-mcp-cli.md) | AI 操作 App：内部自动化总线 + MCP + CLI | accepted | 2026-12-22 | MCP 对外主入口，CLI 补充，App 内 AI 走工具注册表；写入默认先审 diff |

@@ -6,7 +6,7 @@
 |---|---|---|
 | [editor-parity.md](editor-parity.md) | 编辑体验验收表：布局、排版、高亮、编辑行为、章节语法、手机预览 | 发版必过 |
 | [native-feel.md](native-feel.md) | 原生手感的维度、指标与必须使用的系统能力 | 发版必过 |
-| [ime-matrix.md](ime-matrix.md) | 中文输入法真机测试矩阵与已知风险 | **验证周判断 + 每次发版** |
+| [ime-matrix.md](ime-matrix.md) | 中文输入法真机测试矩阵与已知风险 | **首轮真机验证 + 每次发版** |
 | [performance-budgets.md](performance-budgets.md) | 启动、打字、切章、搜索、内存的预算 | 发版必过 |
 | `visual-language.md` | 设计变量、字体、主题规范 | 待写 |
 
