@@ -1,8 +1,8 @@
 [package]
 name = "lore-app"
-version = "0.1.0"
+version.workspace = true
 description = "Lore — local-first, mod-driven writing and knowledge app"
-authors = ["Lore contributors"]
+authors = ["lovekeqing"]
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true

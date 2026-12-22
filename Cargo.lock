@@ -1879,7 +1879,7 @@ dependencies = [
 
 [[package]]
 name = "lore-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -1891,7 +1891,7 @@ dependencies = [
 
 [[package]]
 name = "lore-vault"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lore-core",
  "serde",
