@@ -1,5 +1,6 @@
 # 本地工具配置
 .opencode/
+.zcode/
 
 node_modules/
 dist/
