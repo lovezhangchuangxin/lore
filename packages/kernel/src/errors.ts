@@ -8,6 +8,10 @@ export interface KernelErrorReport {
   readonly stage: KernelErrorStage;
   readonly error: unknown;
   readonly missing?: readonly string[];
+  /** Event name for isolated listener failures. */
+  readonly event?: string;
+  /** Command id for command handler failures. */
+  readonly commandId?: string;
 }
 
 export type ModLoadErrorCode =

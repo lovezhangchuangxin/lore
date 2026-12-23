@@ -7,9 +7,9 @@
 Phase 1：Mod 运行时与界面骨架。
 
 - 基础：Tauri 2 + Vue 3 + Vite 壳、`@loreapp/host`、`@loreapp/editor-kernel`、`@loreapp/ui`、`crates/lore-core`、`crates/lore-vault`；支持扫描书库、打开章节、所见即所得编辑、2 秒自动保存、编码转换提示。输入法首轮验证通过，技术栈固定 Tauri 2（[ADR-0010](../adr/0010-tauri2-fixed-and-perf-deferred.md)）；性能预算验证推迟到优化完成后。
-- 界面与 Mod：PC 三栏与移动端书架 / 书页面 / 章节页两套外壳（`useWorkbench` + slots）；`@loreapp/kernel` 提供 Cordis 封装、错误上报、共享模块表、注册脚本加载、热重载、原版模式和 slots 服务；`@loreapp/mod-api`、`@loreapp/ui-slots`、`@loreapp/ui-renderer-vue`、`@loreapp/mod-build` 就绪。官方 Mod `@loreapp/mod-word-count` 以构建产物动态加载（状态栏 + 面板）；Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/`，官方身份记录在 `mods/.official.json`；CSP `script-src 'self' blob:`。验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。
+- 界面与 Mod：PC 三栏与移动端书架 / 书页面 / 章节页两套外壳（`useWorkbench` + slots）；`@loreapp/kernel` 提供 Cordis 封装、错误上报、共享模块表、注册脚本加载、热重载、原版模式、`slots`、`commands` 与隔离事件分发；`@loreapp/mod-api` 提供 `defineEvents` / 命令契约并保留薄 API、`@loreapp/ui-slots`、`@loreapp/ui-renderer-vue`、`@loreapp/mod-build` 就绪。官方 Mod `@loreapp/mod-word-count` 以构建产物动态加载（状态栏 + 面板）；Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/`，官方身份记录在 `mods/.official.json`；CSP `script-src 'self' blob:`。验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。
 - 下一步：
-  1. `mod-api` 事件辅助与监听器异常隔离（`defineEvents`、`cascade`），编辑器扩展 API 与 IME-12；
+  1. 编辑器扩展 API 与 IME-12；
   2. 普通目录 / 文档与文档视图 → 新建 / 导入导出 → 冲突处理与恢复日志 → 高亮、快照、搜索、阅读模式；
   3. 性能优化与统一测量（虚拟列表、Rust 索引 / 字数等），恢复性能门禁。
 

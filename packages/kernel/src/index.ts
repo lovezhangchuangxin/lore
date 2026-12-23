@@ -1,5 +1,6 @@
 export {
   Kernel,
+  type KernelEventsOptions,
   type KernelModRecord,
   type KernelOptions,
   type LoadModFromScriptOptions,
@@ -7,6 +8,12 @@ export {
   type LoadModOptions,
   type ModScriptSource,
 } from "./kernel";
+export {
+  CommandsService,
+  type CommandErrorReporter,
+  type CommandExecutionError,
+  type CommandOwnerResolver,
+} from "./commands-service";
 export {
   ModLoadError,
   formatKernelError,

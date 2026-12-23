@@ -1,6 +1,8 @@
 import type { Context } from "cordis";
 
+export * from "./commands";
 export * from "./context";
+export * from "./events";
 export * from "./schemas";
 export * from "./slots";
 
@@ -17,7 +19,7 @@ export type {
 
 type ServiceKey = keyof Context & string;
 /** Services that Mods must declare in `inject` before using them. */
-type ModServiceKey = "slots";
+type ModServiceKey = "slots" | "commands";
 
 /**
  * Context passed to a Mod's `apply`: injected services are visible, other

@@ -5,21 +5,24 @@
 ## 1. 运行时分层
 
 - **`@loreapp/kernel`**：创建 Cordis 根 `Context`，装配宿主服务、内置功能、官方与第三方 Mod；封装 Cordis 的集成规则（ADR-0008），业务代码和 Mod 不直接依赖 Cordis 内部实现。
-- **`@loreapp/mod-api`**：Mod 作者使用的薄 API：`defineMod`、`SlotsApi` / 公开 slot 类型、Mod 清单 / 整合包 / 面板元数据的 Zod schema 与 JSON Schema 生成。事件辅助（`defineEvents`、`cascade` 封装与监听器异常隔离）按 ADR-0008 仍在计划中。
+- **`@loreapp/mod-api`**：Mod 作者使用的薄 API：`defineMod`、`SlotsApi` / 公开 slot 类型、`defineEvents` / `EventsApi` 事件辅助、`CommandsApi` 命令契约，以及 Mod 清单 / 整合包 / 面板元数据的 Zod schema 与 JSON Schema 生成。事件辅助同时提供类型化接口与隔离分发语义，不把 Cordis 的 `EventEmitter`、`Fiber` 或实验符号直接暴露给 Mod。
 - **`@loreapp/ui-slots`**：不依赖框架的 slot 核心；**`@loreapp/ui-renderer-vue`** 负责把 slot 条目渲染为 Vue 组件。
 - Mod 源码按标准 TypeScript / ESM 编写，经构建预设封装为普通注册脚本 + 工厂函数，在 WebView 中执行并物化导出，拥有完整能力、不是沙箱（ADR-0003、ADR-0011）；信任靠官方 / 认证 / 社区标签、签名、安装告知、原版模式与版本回退管理。
 
 ## 2. 内核服务与内置功能
 
-- 宿主服务通过 Cordis `Service` 提供并挂在 `ctx` 上；Mod 在 `inject` 中声明依赖，缺少依赖时保持 `PENDING`，不执行 `apply`。当前内核根服务（如 `slots`）直接注册在根上下文，运行时仍要求 Mod 声明 `inject: ["slots"]`，但 Cordis 对根服务不强制拦截未声明访问——迁入组件服务或补充检查是后续项。
-- 计划中的服务按职责划分（名称以代码中的 `declare module 'cordis'` 为准）：`slots`（界面 slot）、`commands`（命令注册与执行，是快捷键、菜单、更多菜单的共同来源）、`panels` 或 `app.panels` 条目（辅助面板，见 [frontend.md](frontend.md)）、`documents`（打开文档、保存、事务与脏状态）、`editor`（CM6 扩展、命令、装饰、选区）、`vault`（书库与文件操作）、`notifications`、`settings`、`locale`、`storage`。
+- 宿主服务通过 Cordis `Service` 提供并挂在 `ctx` 上；Mod 在 `inject` 中声明依赖，缺少依赖时保持 `PENDING`，不执行 `apply`。当前内核根服务（`slots`、`commands`）直接注册在根上下文，运行时仍要求 Mod 声明 `inject`，但 Cordis 对根服务不强制拦截未声明访问——迁入组件服务或补充检查是后续项。
+- 其余服务按职责划分（名称以代码中的 `declare module 'cordis'` 为准）：`documents`（打开文档、保存、事务与脏状态）、`editor`（CM6 扩展、命令、装饰、选区）、`vault`（书库与文件操作）、`notifications`、`settings`、`locale`、`storage`。
 - **内核功能也是 Mod**：书库、章节写作视图、普通文档视图、阅读、搜索、快照、设置等内置功能默认启用、不可卸载，但与第三方使用同一套注册 API；内核只保留外壳框架和必需服务。
 
 ## 3. 生命周期、错误与隔离
 
 - 挂载 Mod 使用 `ctx.use()`，结果是 `Fiber`；加载器用 `fiber.settle()` 检查状态，`PENDING` 或 `FAILED` 立即卸载并上报，不留残留 fiber。
 - 内核必须监听 `ctx[Context.components]` 的 `error` 事件，记录并展示加载、监听器、清理阶段的错误；错误报告带 Mod ID、fiber 名称和组件名，不依赖 WebKit 中不完整的错误栈拼接。加载器的脚本读取、工厂执行、未知共享模块与导出校验错误同样归属到对应 Mod。
-- **计划中（待实现）**：事件封装层捕获单个监听器抛错并按注册方上报，一个有 bug 的 Mod 不能拖垮宿主保存等流程；`cascade` 的短路与抛错语义在 `mod-api` 中统一约定。
+- **事件封装与监听器隔离**：`defineEvents()` 基于 Cordis `EventEmitter` 包装出类型化事件对象，监听器是注册方 fiber 上的 effect，Mod 卸载、热重载或原版模式挂起时自动移除。每个监听器独立捕获同步抛错与异步拒绝，按注册方归属上报到内核错误报告；一个有 bug 的 Mod 不能中断宿主 `emit` / `emitAsync` / `cascade` 流程，也不能影响其他 Mod 的监听器。
+  - `emit` 同步广播给所有监听器；`emitAsync` 并发执行并等待全部结束；单个监听器异常均被上报并隔离，调用方不会收到 `AggregateError`。`bail` / `bailAsync` 按注册顺序返回首个非空结果，抛错的监听器记为跳过。
+  - `cascade` 以末参终止回调运行洋葱链：监听器不调用 `next()` 是正常的短路，后续监听器与终止回调不执行；监听器抛错或拒绝时上报并隔离，若尚未调用 `next()` 则继续调用以保留宿主流程。来自 `next()` 下游（宿主终止回调）的错误原样传播，不归咎于该 Mod；同一个 `next()` 重复调用会在监听器内抛错，未捕获时按监听器异常上报隔离。
+- **命令服务**：`ctx.commands` 提供命令注册、查询与执行，接口契约在 `@loreapp/mod-api`，实现由 `@loreapp/kernel` 提供。注册挂在调用方 Mod 的 fiber effect 上，卸载、热重载、原版模式切换后自动撤销；Mod 注册的命令归属 Mod ID，调用方传入的 `owner` 不能冒充。重复 id、非法定义与未知命令直接抛错，重复注册不会覆盖已有命令。执行命令返回 `Promise` 并传递处理函数结果，处理函数抛错或拒绝时按命令归属的 Mod 上报运行时错误并继续向调用方抛出。
 - 所有注册都通过 `ctx.effect()` 或服务提供的可撤销注册完成；Mod 卸载、禁用、热重载时自动撤销 slot、命令、事件监听、CM6 扩展、样式和定时器，不留残留。
 - 渲染层为 slot 条目建立错误边界：Vue 组件异常按条目的注册方归属到对应 Mod，其余界面继续渲染。
 
@@ -63,7 +66,7 @@
 ## 9. 信任与错误提示
 
 - 不设能力沙箱；通过官方 / 认证 / 社区三档标签、签名、安装时的告知、原版模式和版本回退管理风险（ADR-0003）。
-- 加载、导入、运行时、清理失败都进入内核错误报告（有界缓冲 + `onError` 回调；回调抛错时回退到 `console.error`）；slot 渲染错误也记录在运行时错误列表。Mod 管理界面的错误展示待实现，不以控制台日志作为唯一出口。
+- 加载、导入、运行时（监听器、命令处理函数）、清理失败都进入内核错误报告（有界缓冲 + `onError` 回调；回调抛错时回退到 `console.error`）；监听器与命令错误附带 Mod ID，报告可带事件名或命令 id。slot 渲染错误也记录在运行时错误列表。Mod 管理界面的错误展示待实现，不以控制台日志作为唯一出口。
 - 签名、商店、撤销名单与自动更新属于可选的云端服务，离线不影响本地功能；分发细节在 `distribution.md` 中补充。
 
 ## 10. 参考

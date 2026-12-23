@@ -57,7 +57,7 @@ export default defineMod({
 
 ## 文档
 
-Mod 清单、整合包、面板元数据与公开 slot 定义在 `@loreapp/mod-api` 的 schema 和类型中，`getJsonSchemas()` 可生成 JSON Schema；完整接口参考与教程待 API 定稿后补齐。`commands`、`notifications` 等服务仍在计划中，示例里只使用当前已有的 `slots`。
+Mod 清单、整合包、面板元数据、公开 slot 定义与命令 / 事件类型在 `@loreapp/mod-api` 的 schema 和类型中，`getJsonSchemas()` 可生成 JSON Schema；完整接口参考与教程待 API 定稿后补齐。`commands` 服务、`defineEvents` 事件辅助与监听器隔离已可用，示例里只使用当前已有的 `slots`。
 
 计划中的教程：
 

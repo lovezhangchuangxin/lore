@@ -82,7 +82,7 @@ lore/
 1. 已完成（2026-12-22）：根配置（`package.json`、`pnpm-workspace.yaml`、`tsconfig.base.json`、`Cargo.toml`、oxlint / oxfmt、依赖边界检查）。
 2. 已完成空窗口验证（2026-12-22）：macOS `pnpm dev` 窗口；Android 工程已初始化，debug APK 在模拟器（Android 16 / System WebView 133）渲染欢迎页。Android 真机验证并入首轮真机验证。
 3. 已完成最小流程（2026-12-22）：`host`、`editor-kernel`、`ui` 打通“打开并编辑一章”（扫描、打开、编辑、2 秒自动保存、编码转换提示）；浏览器端用模拟 Tauri IPC 验证，记录见 [脚手架平台冒烟](../development/spikes/2026-12-22-scaffold.md)。首轮真机输入法验证见 [2026-12-23-ime.md](../development/spikes/2026-12-23-ime.md)，性能验证按 ADR-0010 推迟。
-4. 进行中：`kernel` / `mod-api` / `ui-slots` / `ui-renderer-vue` / `mod-build`、PC 与移动端外壳及首个官方 Mod `@loreapp/mod-word-count` 的动态加载已打通（[frontend.md](frontend.md)、[mod-system.md](mod-system.md)、[2026-12-23-mod-loader.md](../development/spikes/2026-12-23-mod-loader.md)）；下一步补事件封装与编辑器扩展 API。
+4. 进行中：`kernel` / `mod-api` / `ui-slots` / `ui-renderer-vue` / `mod-build`、PC 与移动端外壳、首个官方 Mod `@loreapp/mod-word-count` 的动态加载，以及事件辅助 / 监听器隔离 / `commands` 服务已打通（[frontend.md](frontend.md)、[mod-system.md](mod-system.md)、[2026-12-23-mod-loader.md](../development/spikes/2026-12-23-mod-loader.md)）；下一步补编辑器扩展 API。
 5. 未开始：之后按 `architecture/` 的待写文档推进。
 
 ## 接口契约

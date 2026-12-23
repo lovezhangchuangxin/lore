@@ -1,13 +1,26 @@
 import { Context, type Component, type Fiber } from "cordis";
 
-import type { ModDefinition, ModManifest } from "@loreapp/mod-api";
+import {
+  defineEvents,
+  type EventDefinitions,
+  type EventListenerErrorInfo,
+  type EventsEmitter,
+  type ModDefinition,
+  type ModManifest,
+} from "@loreapp/mod-api";
 
+import { CommandsService, type CommandExecutionError } from "./commands-service";
 import { ModLoadError, type KernelErrorReport, type KernelErrorStage } from "./errors";
 import { executeBlobScript, prepareModScript } from "./loader/blob-script";
 import { KERNEL_SHARED_MODULES } from "./shared-modules";
 import { SlotsService } from "./slots-service";
 
 const MOD_LOADER_GLOBAL = "__LORE_MOD_LOADER__";
+
+export interface KernelEventsOptions {
+  /** Prefix for listener effect labels. */
+  readonly label?: string;
+}
 
 export interface KernelOptions {
   readonly onError?: (report: KernelErrorReport) => void;
@@ -122,6 +135,7 @@ interface RegisteredModFactory {
 export class Kernel {
   readonly ctx: Context;
   readonly slots: SlotsService;
+  readonly commands: CommandsService;
 
   private readonly onError: ((report: KernelErrorReport) => void) | undefined;
   private readonly sharedModules: Readonly<Record<string, unknown>>;
@@ -145,6 +159,11 @@ export class Kernel {
     this.vanilla = options.vanilla ?? false;
     this.ctx = new Context();
     this.slots = new SlotsService(this.ctx, (callerCtx) => this.modIdForFiber(callerCtx.fiber));
+    this.commands = new CommandsService(
+      this.ctx,
+      (callerCtx) => this.modIdForFiber(callerCtx.fiber),
+      (info) => this.reportCommandError(info),
+    );
 
     this.errorListenerDisposer = this.ctx[Context.components].on("error", (fiber, error) => {
       const modId = this.modIdForFiber(fiber);
@@ -165,6 +184,20 @@ export class Kernel {
 
   get isVanilla(): boolean {
     return this.vanilla;
+  }
+
+  /**
+   * Create a typed event emitter whose listener failures are isolated and
+   * reported through the kernel with the owning Mod attribution.
+   */
+  createEvents<Events extends EventDefinitions<Events>>(
+    ctx: Context = this.ctx,
+    options: KernelEventsOptions = {},
+  ): EventsEmitter<Events> {
+    return defineEvents<Events>(ctx, {
+      label: options.label ?? "events",
+      onListenerError: (info) => this.reportListenerError(info),
+    });
   }
 
   /** Active, suspended (vanilla mode) and failed Mod records. */
@@ -482,6 +515,7 @@ export class Kernel {
     } finally {
       this.errorListenerDisposer();
       this.slots.getRegistry().dispose();
+      this.commands.disposeRegistry();
     }
   }
 
@@ -834,6 +868,36 @@ export class Kernel {
       current = parentFiber;
     }
     return null;
+  }
+
+  private reportListenerError(info: EventListenerErrorInfo): void {
+    const fiber = info.owner.fiber;
+    this.report({
+      modId: this.modIdForFiber(fiber),
+      fiberName: fiber.name || null,
+      componentName: fiber.runtime?.name ?? null,
+      stage: "runtime",
+      error: info.error,
+      event: info.event,
+    });
+  }
+
+  private reportCommandError(info: CommandExecutionError): void {
+    const record =
+      info.owner === null
+        ? undefined
+        : (this.records.get(info.owner) ??
+          this.suspended.get(info.owner) ??
+          this.failed.get(info.owner));
+    const fiber = record?.fiber ?? null;
+    this.report({
+      modId: info.owner,
+      fiberName: fiber?.name || null,
+      componentName: fiber?.runtime?.name ?? null,
+      stage: "runtime",
+      error: info.error,
+      commandId: info.commandId,
+    });
   }
 
   private stageForFiber(fiber: Fiber): KernelErrorStage {

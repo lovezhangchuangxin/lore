@@ -99,7 +99,7 @@ pnpm lint:rust      # cargo clippy --workspace --all-targets -- -D warnings
 - `mods/word-count`：官方 Mod `@loreapp/mod-word-count`，通过 `statusbar.items` 与 `app.panels` 注册字数状态项和面板。
 - `scripts/gen-fixtures.mjs`：生成开发 / 性能测试书库；`scripts/sync-mod-resources.mjs`：原子同步官方 Mod 到 `apps/app/src-tauri/bundled-mods/` 并清理过期文件。
 
-尚未实现：`defineEvents` / 监听器异常隔离、编辑器扩展 API；普通文档视图与普通目录 UI、虚拟列表、SQLite 索引与搜索、快照 / 高亮 / 恢复日志、SAF 移动端书库访问。
+尚未实现：编辑器扩展 API；普通文档视图与普通目录 UI、虚拟列表、SQLite 索引与搜索、快照 / 高亮 / 恢复日志、SAF 移动端书库访问。
 
 - Android 文件夹选择（开发期临时方案）：`tauri-plugin-dialog` 移动端不支持目录选择，`HostBridge` 捕获 `Folder picker is not implemented on mobile` 后改用 `dev_vault_dir` 返回的应用私有目录 `/data/user/0/app.lore.desktop/vault`。调试 APK 可用 `adb shell "run-as app.lore.desktop sh -c '...'"` 写入测试书库；正式方案是 SAF，见 `docs/architecture/mobile.md`（待写）。
 
