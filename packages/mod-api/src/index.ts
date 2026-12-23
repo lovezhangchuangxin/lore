@@ -4,6 +4,8 @@ type CordisContext = InstanceType<typeof Context> & Context;
 
 export * from "./commands";
 export * from "./context";
+export * from "./documents";
+export * from "./editor";
 export * from "./events";
 export * from "./schemas";
 export * from "./slots";
@@ -21,7 +23,7 @@ export type {
 
 type ServiceKey = keyof Context & string;
 /** Services that Mods must declare in `inject` before using them. */
-type ModServiceKey = "slots" | "commands";
+type ModServiceKey = "slots" | "commands" | "documents" | "editor";
 
 /**
  * Context passed to a Mod's `apply`: injected services are visible, other

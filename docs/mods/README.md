@@ -47,17 +47,56 @@ export default defineMod({
       "engines": { "lore": "^0.1.0" },
       "platforms": ["macos", "windows", "android", "ios", "linux"],
       "permissions": ["ui:slots", "commands", "notifications"],
-      "external": ["vue"], // 由宿主共享模块表提供的依赖，不打进 Mod 包
+      "external": ["vue", "@loreapp/mod-api"], // 产物运行时需要宿主提供的共享模块，不打进 Mod 包；只用于安装告知
     },
   },
 }
 ```
 
+读文档状态和扩展编辑器（节选自 `mods/dialogue`，找对话的 `dialogueRanges` 省略）：
+
+```ts
+// src/index.ts
+import { EditorView } from "@codemirror/view";
+import { shallowRef } from "vue";
+import { defineMod } from "@loreapp/mod-api";
+
+export default defineMod({
+  name: "dialogue-mod",
+  inject: ["documents", "editor"],
+  apply(ctx) {
+    const enabled = shallowRef(true);
+
+    // 文档状态只在内核里有一份：读快照、订阅事件，不要自己再存
+    const count = shallowRef(0);
+    const sync = () => {
+      const { tabs, activeId } = ctx.documents.snapshot();
+      count.value = tabs.find((tab) => tab.id === activeId)?.wordCount ?? 0;
+    };
+    ctx.documents.events.on("activate", sync);
+    ctx.documents.events.on("change", (id) => {
+      if (id === ctx.documents.getActiveId()) sync();
+    });
+    sync();
+
+    // 样式随扩展一起卸载
+    ctx.editor.registerExtension(
+      EditorView.theme({ ".cm-dialogue": { color: "var(--lore-accent)" } }),
+    );
+    // 装饰来源只看可见行；组字期间宿主不重建，Mod 不用自己处理
+    ctx.editor.registerDecoration(({ view }) => (enabled.value ? dialogueRanges(view) : []));
+    // 装饰依赖的自身状态变了就请求重建：ctx.editor.invalidateDecorations()
+  },
+});
+```
+
+用到的服务要同时写进 `inject` 和清单的 `permissions`（这里是 `documents`、`editor`）。`external` 列出产物运行时需要宿主提供的共享模块（这里是 `vue`、`@loreapp/mod-api`、`@codemirror/view`）：目前它只用于安装告知，构建预设不读它，而是固定外置共享模块表里的全部模块。
+
 用 `@loreapp/mod-build` 的 `createModConfig()` 构建，产物是 `dist/index.js` 注册脚本（CSS / 资源注入随后续能力补齐）；`exports` 指向构建产物。共享模块只支持宿主表中的精确模块名（`vue`、`cordis`、`@loreapp/mod-api`、`@codemirror/state`、`@codemirror/view`、`@codemirror/language`），子路径导入会在构建期报错。
 
 ## 文档
 
-Mod 清单、整合包、面板元数据、公开 slot 定义与命令 / 事件类型在 `@loreapp/mod-api` 的 schema 和类型中，`getJsonSchemas()` 可生成 JSON Schema；完整接口参考与教程待 API 定稿后补齐。`commands` 服务、`defineEvents` 事件辅助与监听器隔离已可用；事件对象由宿主 Service 暴露并经 `ctx.<service>.events` 访问，监听器才会随当前 Mod 的 fiber 清理。示例里只使用当前已有的 `slots`。
+Mod 清单、整合包、面板元数据、公开 slot 定义、命令 / 事件类型以及 `documents` / `editor` 的接口都在 `@loreapp/mod-api` 的 schema 和类型中（`documents.ts`、`editor.ts`），`getJsonSchemas()` 可生成 JSON Schema；完整接口参考与教程待 API 定稿后补齐。根服务 `slots`、`commands`、`documents`、`editor` 均已可用；事件对象由宿主 Service 暴露并经 `ctx.<service>.events` 访问，监听器才会随当前 Mod 的 fiber 清理。可运行的例子是官方 Mod `mods/word-count` 和 `mods/dialogue`。
 
 计划中的教程：
 

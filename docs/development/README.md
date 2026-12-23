@@ -7,11 +7,14 @@
 Phase 1：Mod 运行时与界面骨架。
 
 - 基础：Tauri 2 + Vue 3 + Vite 壳、`@loreapp/host`、`@loreapp/editor-kernel`、`@loreapp/ui`、`crates/lore-core`、`crates/lore-vault`；支持扫描书库、打开章节、所见即所得编辑、2 秒自动保存、编码转换提示。输入法首轮验证通过，技术栈固定 Tauri 2（[ADR-0010](../adr/0010-tauri2-fixed-and-perf-deferred.md)）；性能预算验证推迟到优化完成后。
-- 界面与 Mod：PC 三栏与移动端书架 / 书页面 / 章节页两套外壳（`useWorkbench` + slots）；`@loreapp/kernel` 提供 Cordis 封装、错误上报、共享模块表、注册脚本加载、热重载、原版模式、`slots`、`commands` 与隔离事件分发；`@loreapp/mod-api` 提供 `defineEvents` / 命令契约并保留薄 API、`@loreapp/ui-slots`、`@loreapp/ui-renderer-vue`、`@loreapp/mod-build` 就绪。官方 Mod `@loreapp/mod-word-count` 以构建产物动态加载（状态栏 + 面板）；Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/`，官方身份记录在 `mods/.official.json`；CSP `script-src 'self' blob:`。验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。
+- 界面与 Mod：PC 三栏与移动端书架 / 书页面 / 章节页两套外壳（`useWorkbench` 只管书库状态和快照绑定，其余走 slots）；`@loreapp/kernel` 提供 Cordis 封装、错误上报、共享模块表、注册脚本加载、热重载、原版模式、`slots`、`commands`、`documents`、`editor` 与隔离事件分发；`@loreapp/mod-api` 提供 `defineEvents` / 命令契约并保留薄 API、`@loreapp/ui-slots`、`@loreapp/ui-renderer-vue`、`@loreapp/mod-build` 就绪。官方 Mod `@loreapp/mod-word-count` 以构建产物动态加载（状态栏 + 面板）；Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/`，官方身份记录在 `mods/.official.json`；CSP `script-src 'self' blob:`。验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。
+- 文档与编辑器服务（[ADR-0012](../adr/0012-kernel-document-editor-services.md)）：打开文档的状态在内核 `documents` 服务里，编辑器是单 `EditorView` + 每文档 `EditorState`，切标签保留撤销记录和滚动位置；保存冲突可选“覆盖磁盘 / 加载磁盘版本”；恢复上次打开的标签；移动端可关标签。官方 Mod `@loreapp/mod-dialogue`（对话分色）经 `ctx.editor` 加装饰、经 `ctx.documents` 读状态，是首个从共享模块表取 `@codemirror/view` 的 Mod。验证见 [spikes/2026-12-23-editor-services.md](spikes/2026-12-23-editor-services.md)。
 - 下一步：
-  1. 编辑器扩展 API 与 IME-12；
-  2. 普通目录 / 文档与文档视图 → 新建 / 导入导出 → 冲突处理与恢复日志 → 高亮、快照、搜索、阅读模式；
-  3. 性能优化与统一测量（虚拟列表、Rust 索引 / 字数等），恢复性能门禁。
+  1. 真机回归输入法（IME-12 与 IME-08 / 09 / 10 / 15，清单见 editor-services 验证记录）；
+  2. 内核高亮（先内存，再 `.lore/highlights/` 持久化）；
+  3. Rust 写操作：新建书 / 章 / 目录 / 文档、TXT 拆章导入；普通目录 / 文档与文档视图（可与上一项并行）；
+  4. 冲突合并、文件监听、恢复日志、快照 → 搜索、阅读模式（留到这一步的两个已知缺口：冲突检测只比 mtime、没有比 hash；退出前不落盘，维护者确认目前可以接受）；
+  5. 性能优化与统一测量（虚拟列表、Rust 索引 / 字数等），恢复性能门禁。
 
 已确定：许可证 MIT；npm 组织 `@loreapp` 已注册；工具链见 ADR-0009。
 
@@ -32,13 +35,14 @@ Phase 1：Mod 运行时与界面骨架。
 
 ## 验证记录
 
-| 文档                                                               | 内容                                                                 | 结果                                           |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------- | ---------------------------------------------- |
-| [spikes/README.md](spikes/README.md)                               | 验证记录索引                                                         | —                                              |
-| [spikes/2026-12-22-cordis.md](spikes/2026-12-22-cordis.md)         | Cordis 4 运行时验证（上游 `cordis@4.0.0-rc.16`）                     | 通过，采用                                     |
-| [spikes/2026-12-22-scaffold.md](spikes/2026-12-22-scaffold.md)     | 脚手架平台冒烟（静态检查、浏览器端流程、macOS 窗口、Android 模拟器） | 通过；输入法见 2026-12-23-ime.md，性能验证推迟 |
-| [spikes/2026-12-23-ime.md](spikes/2026-12-23-ime.md)               | 首轮中文输入法真机验证（macOS + Android）                            | 通过（无阻断问题；环境与逐项记录待补）         |
-| [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md) | Mod 共享模块表、工厂脚本动态加载、热重载、原版模式与平台验证         | 通过（macOS + Android 模拟器；限制见报告）     |
+| 文档                                                                         | 内容                                                                        | 结果                                           |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------- |
+| [spikes/README.md](spikes/README.md)                                         | 验证记录索引                                                                | —                                              |
+| [spikes/2026-12-22-cordis.md](spikes/2026-12-22-cordis.md)                   | Cordis 4 运行时验证（上游 `cordis@4.0.0-rc.16`）                            | 通过，采用                                     |
+| [spikes/2026-12-22-scaffold.md](spikes/2026-12-22-scaffold.md)               | 脚手架平台冒烟（静态检查、浏览器端流程、macOS 窗口、Android 模拟器）        | 通过；输入法见 2026-12-23-ime.md，性能验证推迟 |
+| [spikes/2026-12-23-ime.md](spikes/2026-12-23-ime.md)                         | 首轮中文输入法真机验证（macOS + Android）                                   | 通过（无阻断问题；环境与逐项记录待补）         |
+| [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)           | Mod 共享模块表、工厂脚本动态加载、热重载、原版模式与平台验证                | 通过（macOS + Android 模拟器；限制见报告）     |
+| [spikes/2026-12-23-editor-services.md](spikes/2026-12-23-editor-services.md) | `documents` / `editor` 内核服务、每文档撤销与滚动、Mod 装饰聚合（ADR-0012） | 单测 / e2e 通过；真机输入法待回归              |
 
 ## 现在就要遵守的流程
 
@@ -65,12 +69,12 @@ Phase 1：Mod 运行时与界面骨架。
 
 **脚手架之后**
 
-4. **Mod 流程**：状态栏 slot 与侧栏 / 面板已由 `@loreapp/mod-word-count` 以构建产物动态加载打通；Kernel 单测与 e2e 覆盖共享模块表、热重载换 revision 无残留、原版模式挂起 / 恢复第三方 Mod；macOS 与 Android 模拟器验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。**待做**：编辑器装饰扩展（`ctx.editor`）与 IME-12。
+4. **Mod 流程**：状态栏 slot 与侧栏 / 面板已由 `@loreapp/mod-word-count` 以构建产物动态加载打通；Kernel 单测与 e2e 覆盖共享模块表、热重载换 revision 无残留、原版模式挂起 / 恢复第三方 Mod；macOS 与 Android 模拟器验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。**待做**：`ctx.editor` 装饰扩展和 `ctx.documents` 已由 `@loreapp/mod-dialogue` 打通，e2e 覆盖了在着色对话内组字（[spikes/2026-12-23-editor-services.md](spikes/2026-12-23-editor-services.md)）；真机回归 IME-12 和切标签路径（IME-08 / 09 / 10 / 15），清单在该记录末尾。
 5. **移动端原生功能**（Android 应用跑通后）：用 SAF（Storage Access Framework）选书库文件夹、接收分享的 TXT、朗读（按需）。
 
 每次验证写成 `docs/development/spikes/YYYY-MM-DD-<name>.md`：假设、步骤、环境（系统 / WebView / 输入法版本）、结果、结论和后续事项。
 
-> 首轮输入法验证已完成，不再冻结编辑器改动；涉及编辑器、焦点、窗口、菜单或 Mod 装饰的改动按 `docs/design/ime-matrix.md` 回归并写明。IME-11 的高亮部分待高亮实现后补测。
+> 首轮输入法验证已完成，不再冻结编辑器改动；涉及编辑器、焦点、窗口、菜单或 Mod 装饰的改动按 `docs/design/ime-matrix.md` 回归并写明。IME-11 的高亮部分待高亮实现后补测；`documents` / `editor` 服务（2026-12-23）之后的真机回归也还没做。
 
 ## 环境
 

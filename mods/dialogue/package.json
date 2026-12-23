@@ -1,0 +1,50 @@
+{
+  "name": "@loreapp/mod-dialogue",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsdown --config tsdown.config.ts",
+    "watch": "tsdown --watch --config tsdown.config.ts"
+  },
+  "dependencies": {
+    "@codemirror/state": "catalog:",
+    "@codemirror/view": "catalog:",
+    "@loreapp/mod-api": "workspace:*",
+    "vue": "catalog:"
+  },
+  "devDependencies": {
+    "@loreapp/mod-build": "workspace:*",
+    "tsdown": "catalog:",
+    "typescript": "catalog:"
+  },
+  "lore": {
+    "mod": {
+      "displayName": {
+        "zh-CN": "对话分色",
+        "en": "Dialogue Colouring"
+      },
+      "description": {
+        "zh-CN": "把“ ”、「 」、『 』里的对话着色，一眼分清对话和叙述。",
+        "en": "Colours quoted dialogue (“ ”, 「 」, 『 』) so speech stands out from narration."
+      },
+      "engines": {
+        "lore": "^0.1.0"
+      },
+      "permissions": [
+        "ui:slots",
+        "commands",
+        "editor"
+      ],
+      "external": [
+        "vue",
+        "@loreapp/mod-api",
+        "@codemirror/view"
+      ]
+    }
+  }
+}

@@ -1,28 +1,21 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
-import { createChapterEditor, type EditorHandle } from "@loreapp/editor-kernel";
+import { getWorkbenchRuntime } from "../runtime";
 
-const props = withDefaults(defineProps<{ doc: string; autofocus?: boolean }>(), {
+const props = withDefaults(defineProps<{ activeId: string; autofocus?: boolean }>(), {
   autofocus: true,
 });
 
-const emit = defineEmits<{ (event: "change", content: string): void }>();
-
 const mountEl = ref<HTMLElement | null>(null);
-// EditorView must never live inside Vue's deep reactivity.
-let handle: EditorHandle | null = null;
+// The editor core owns the single EditorView; it must never live inside Vue's
+// deep reactivity. Switching documents reuses the view, so undo history and
+// scroll position survive (ADR-0012).
+const editorCore = getWorkbenchRuntime().editorCore;
 let restoreFocusOnWindowFocus = false;
 
 function editorOwnsFocus(): boolean {
-  if (!handle) {
-    return false;
-  }
-  if (handle.view.hasFocus) {
-    return true;
-  }
-  const active = document.activeElement;
-  return active !== null && handle.view.dom.contains(active);
+  return editorCore.hasFocus();
 }
 
 /**
@@ -36,7 +29,7 @@ function onWindowBlur(): void {
     return;
   }
   restoreFocusOnWindowFocus = true;
-  handle?.view.contentDOM.blur();
+  editorCore.blurContent();
 }
 
 function onWindowFocus(): void {
@@ -45,7 +38,7 @@ function onWindowFocus(): void {
   }
   restoreFocusOnWindowFocus = false;
   window.requestAnimationFrame(() => {
-    handle?.focus();
+    editorCore.focus();
   });
 }
 
@@ -65,18 +58,25 @@ onMounted(() => {
   if (!mountEl.value) {
     return;
   }
-  handle = createChapterEditor({
-    parent: mountEl.value,
-    doc: props.doc,
-    onChange: (text) => emit("change", text),
-  });
-  if (props.autofocus !== false) {
-    handle.focus();
+  editorCore.mount(mountEl.value);
+  if (props.autofocus) {
+    editorCore.focus();
   }
 });
 
+watch(
+  () => props.activeId,
+  async () => {
+    // The core has already switched to the new document; keep typing where it left off.
+    if (props.autofocus) {
+      await nextTick();
+      editorCore.focus();
+    }
+  },
+);
+
 function focus(): void {
-  handle?.focus();
+  editorCore.focus();
 }
 
 defineExpose({ focus });
@@ -85,8 +85,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("blur", onWindowBlur);
   window.removeEventListener("focus", onWindowFocus);
   document.removeEventListener("visibilitychange", onVisibilityChange);
-  handle?.destroy();
-  handle = null;
+  // Document states stay in the core for the next mount.
+  editorCore.unmount();
 });
 </script>
 

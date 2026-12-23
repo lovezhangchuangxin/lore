@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 import { useSlotSnapshot } from "@loreapp/ui-renderer-vue";
 import { PanelMetaSchema, localizeText, type PanelMeta, type SlotEntry } from "@loreapp/mod-api";
 
-import ChapterEditor from "./ChapterEditor.vue";
+import EditorMount from "./EditorMount.vue";
 import { getWorkbenchRuntime } from "../runtime";
 import { useWorkbench } from "../workbench/useWorkbench";
 
@@ -24,16 +24,18 @@ const {
   activateTab,
   closeTab,
   activeTab,
-  docFor,
-  onActiveEditorChange,
   newlineLabel,
   saveStateLabel,
+  retryTab,
+  overwriteTab,
+  reloadTab,
   discardPrompt,
   cancelDiscardClose,
   confirmDiscardClose,
   normalizePrompt,
   cancelNormalize,
   confirmNormalize,
+  discardNormalizeClose,
 } = useWorkbench();
 
 const runtime = getWorkbenchRuntime();
@@ -43,17 +45,11 @@ const activePanel = ref<string | null>(null);
 const activePanelEntry = computed(
   () => panelEntries.value.find((entry) => entry.id === activePanel.value) ?? null,
 );
-const statusSlotProps = computed(() => ({
+// Slots only learn which document is on screen; Mods read document data from
+// `ctx.documents` (ADR-0012).
+const documentSlotProps = computed(() => ({
   shell: "desktop" as const,
   tabId: activeTab.value?.id ?? null,
-  wordCount: activeTab.value?.wordCount ?? 0,
-  saveState: activeTab.value?.saveState ?? null,
-}));
-const panelSlotProps = computed(() => ({
-  shell: "desktop" as const,
-  activeTabId: activeTab.value?.id ?? null,
-  wordCount: activeTab.value?.wordCount ?? 0,
-  saveState: activeTab.value?.saveState ?? null,
 }));
 
 function panelMeta(entry: SlotEntry): PanelMeta | null {
@@ -186,12 +182,7 @@ function togglePanel(id: string): void {
           </div>
 
           <div class="lore-editor-area">
-            <ChapterEditor
-              v-if="activeTab"
-              :key="activeTab.id"
-              :doc="docFor(activeTab.id)"
-              @change="onActiveEditorChange"
-            />
+            <EditorMount v-if="activeTab" :active-id="activeTab.id" />
             <div v-else class="lore-placeholder">
               <p>从左侧选择一章开始写作。</p>
             </div>
@@ -222,11 +213,40 @@ function togglePanel(id: string): void {
                 <span
                   v-if="activeTab.saveState === 'error' && activeTab.saveError"
                   class="lore-status-save-error"
+                  :title="activeTab.saveError"
                 >
                   {{ activeTab.saveError }}
                 </span>
+                <span v-if="activeTab.saveState === 'error'" class="lore-status-actions">
+                  <template v-if="activeTab.conflict">
+                    <button
+                      type="button"
+                      class="lore-link-button"
+                      title="用当前内容替换磁盘上的文件"
+                      @click="overwriteTab(activeTab.id)"
+                    >
+                      覆盖磁盘
+                    </button>
+                    <button
+                      type="button"
+                      class="lore-link-button"
+                      title="放弃本地修改，重新读取磁盘上的文件"
+                      @click="reloadTab(activeTab.id)"
+                    >
+                      加载磁盘版本
+                    </button>
+                  </template>
+                  <button
+                    v-else
+                    type="button"
+                    class="lore-link-button"
+                    @click="retryTab(activeTab.id)"
+                  >
+                    重试
+                  </button>
+                </span>
               </template>
-              <SlotKeyed name="statusbar.items" :slot-props="statusSlotProps" />
+              <SlotKeyed name="statusbar.items" :slot-props="documentSlotProps" />
             </div>
           </footer>
         </main>
@@ -240,7 +260,7 @@ function togglePanel(id: string): void {
             <SlotKeyed
               name="app.panels"
               :entry-key="activePanelEntry.id"
-              :slot-props="panelSlotProps"
+              :slot-props="documentSlotProps"
             />
           </section>
           <nav class="lore-right-toolbar">
@@ -295,7 +315,15 @@ function togglePanel(id: string): void {
           文件中有无法可靠解码的字节，转换后会以替代字符保存，请先备份原文件。
         </p>
         <p class="lore-modal-note">原编码无法保留；正文内容不会改变。</p>
+        <p class="lore-modal-note">“不保存并关闭”会丢弃本次修改，磁盘上的文件保持原样。</p>
         <div class="lore-modal-actions">
+          <button
+            type="button"
+            class="lore-ghost-button lore-modal-action-aside"
+            @click="discardNormalizeClose"
+          >
+            不保存并关闭
+          </button>
           <button type="button" class="lore-ghost-button" @click="cancelNormalize">取消</button>
           <button type="button" class="lore-primary-button" @click="confirmNormalize">
             转换并保存

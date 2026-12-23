@@ -10,6 +10,8 @@ import {
 } from "@loreapp/mod-api";
 
 import { CommandsService, type CommandExecutionError } from "./commands-service";
+import { DocumentsService } from "./documents-service";
+import { EditorService, type EditorServiceError } from "./editor-service";
 import {
   ModLoadError,
   formatKernelError,
@@ -141,6 +143,8 @@ export class Kernel {
   readonly ctx: Context;
   readonly slots: SlotsService;
   readonly commands: CommandsService;
+  readonly documents: DocumentsService;
+  readonly editor: EditorService;
 
   private readonly onError: ((report: KernelErrorReport) => void) | undefined;
   private readonly sharedModules: Readonly<Record<string, unknown>>;
@@ -170,6 +174,13 @@ export class Kernel {
       this.ctx,
       (callerCtx) => this.modIdForFiber(callerCtx.fiber),
       (info) => this.reportCommandError(info),
+    );
+    this.documents = new DocumentsService(this.ctx, this);
+    this.editor = new EditorService(
+      this.ctx,
+      this,
+      (callerCtx) => this.modIdForFiber(callerCtx.fiber),
+      (info) => this.reportEditorError(info),
     );
 
     this.errorListenerDisposer = this.ctx[Context.components].on("error", (fiber, error) => {
@@ -523,6 +534,8 @@ export class Kernel {
       this.errorListenerDisposer();
       this.slots.getRegistry().dispose();
       this.commands.disposeRegistry();
+      this.editor.clear();
+      this.documents.clear();
     }
   }
 
@@ -905,6 +918,24 @@ export class Kernel {
       stage: "runtime",
       error: info.error,
       commandId: info.commandId,
+    });
+  }
+
+  private reportEditorError(info: EditorServiceError): void {
+    const record =
+      info.owner === null
+        ? undefined
+        : (this.records.get(info.owner) ??
+          this.suspended.get(info.owner) ??
+          this.failed.get(info.owner));
+    const fiber = record?.fiber ?? null;
+    this.report({
+      modId: info.owner,
+      fiberName: fiber?.name || null,
+      componentName: fiber?.runtime?.name ?? null,
+      stage: "runtime",
+      error: info.error,
+      event: info.event,
     });
   }
 

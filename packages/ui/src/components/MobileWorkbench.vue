@@ -6,7 +6,7 @@ import { PanelMetaSchema, localizeText, type PanelMeta, type SlotEntry } from "@
 
 import type { BookSummary, ChapterSummary } from "@loreapp/host";
 
-import ChapterEditor from "./ChapterEditor.vue";
+import EditorMount from "./EditorMount.vue";
 import { getWorkbenchRuntime } from "../runtime";
 import { useWorkbench } from "../workbench/useWorkbench";
 
@@ -19,11 +19,15 @@ const {
   activeId,
   selectChapter,
   activeTab,
+  tabs,
+  activateTab,
+  closeTab,
   contentRevision,
   docFor,
-  onActiveEditorChange,
   newlineLabel,
   retryTab,
+  overwriteTab,
+  reloadTab,
   saveStateLabel,
   discardPrompt,
   cancelDiscardClose,
@@ -31,6 +35,7 @@ const {
   normalizePrompt,
   cancelNormalize,
   confirmNormalize,
+  discardNormalizeClose,
 } = useWorkbench();
 
 type MobileScreen =
@@ -48,7 +53,7 @@ const { SlotKeyed, SlotList } = runtime.slots;
 const panelEntries = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.panels");
 const activePanel = ref<string | null>(null);
 const panelSheetOpen = ref(false);
-const editorRef = ref<InstanceType<typeof ChapterEditor> | null>(null);
+const editorRef = ref<InstanceType<typeof EditorMount> | null>(null);
 
 watch(panelEntries, (entries) => {
   if (entries.length === 0) {
@@ -65,19 +70,15 @@ const screen = ref<MobileScreen>({ name: "library" });
 const bookRelPath = ref<string | null>(null);
 // Remember the last writing/reading choice across chapters (default: writing).
 const readMode = ref(false);
+const readRevision = ref(0);
 const tocOpen = ref(false);
+// The sheet has a table of contents and a list of open tabs; tabs are only
+// closed from the latter, since switching chapters never closes one.
+const tocSection = ref<"toc" | "open">("toc");
 
-const statusSlotProps = computed(() => ({
+const documentSlotProps = computed(() => ({
   shell: "mobile" as const,
   tabId: activeTab.value?.id ?? null,
-  wordCount: activeTab.value?.wordCount ?? 0,
-  saveState: activeTab.value?.saveState ?? null,
-}));
-const panelSlotProps = computed(() => ({
-  shell: "mobile" as const,
-  activeTabId: activeTab.value?.id ?? null,
-  wordCount: activeTab.value?.wordCount ?? 0,
-  saveState: activeTab.value?.saveState ?? null,
 }));
 
 function panelMeta(entry: SlotEntry): PanelMeta | null {
@@ -127,6 +128,7 @@ const flatChapters = computed<ChapterSummary[]>(() => {
 const readBlocks = computed<ReadBlock[]>(() => {
   // Depend on the throttled live-text revision so reading mode is not stale.
   void contentRevision.value;
+  void readRevision.value;
   const id = activeTab.value?.id;
   const text = id ? docFor(id) : "";
   const blocks: ReadBlock[] = [];
@@ -200,7 +202,8 @@ function backToBook(): void {
 function toggleReadMode(): void {
   readMode.value = !readMode.value;
   if (readMode.value) {
-    contentRevision.value += 1;
+    // The kernel syncs status at most every 150 ms; re-read the live text now.
+    readRevision.value += 1;
   } else {
     void nextTick(() => {
       editorRef.value?.focus();
@@ -210,6 +213,22 @@ function toggleReadMode(): void {
 
 function toggleToc(): void {
   tocOpen.value = !tocOpen.value;
+  if (tocOpen.value) {
+    // Opening the sheet right after closing the last tab would show an empty list.
+    if (tabs.value.length === 0) {
+      tocSection.value = "toc";
+    }
+  }
+}
+
+function switchToTab(id: string): void {
+  activateTab(id);
+  tocOpen.value = false;
+}
+
+function closeOpenTab(id: string): void {
+  closeTab(id);
+  tocOpen.value = false;
 }
 </script>
 
@@ -410,13 +429,11 @@ function toggleToc(): void {
       </header>
 
       <main class="lore-mobile-editor-area">
-        <ChapterEditor
+        <EditorMount
           v-show="!readMode"
           ref="editorRef"
-          :key="activeTab.id"
-          :doc="docFor(activeTab.id)"
+          :active-id="activeTab.id"
           :autofocus="!readMode"
-          @change="onActiveEditorChange"
         />
         <article v-show="readMode" class="lore-mobile-read" aria-label="阅读模式">
           <template v-for="(block, index) in readBlocks" :key="index">
@@ -433,8 +450,26 @@ function toggleToc(): void {
         class="lore-mobile-save-error"
         role="alert"
       >
-        <span>{{ activeTab.saveError }}</span>
-        <button type="button" class="lore-mobile-bar-button" @click="retryTab(activeTab.id)">
+        <span class="lore-mobile-save-error-text">{{ activeTab.saveError }}</span>
+        <span v-if="activeTab.conflict" class="lore-mobile-save-error-actions">
+          <button
+            type="button"
+            class="lore-mobile-bar-button"
+            aria-label="用当前内容替换磁盘上的文件"
+            @click="overwriteTab(activeTab.id)"
+          >
+            覆盖磁盘
+          </button>
+          <button
+            type="button"
+            class="lore-mobile-bar-button"
+            aria-label="放弃本地修改，重新读取磁盘上的文件"
+            @click="reloadTab(activeTab.id)"
+          >
+            加载磁盘
+          </button>
+        </span>
+        <button v-else type="button" class="lore-mobile-bar-button" @click="retryTab(activeTab.id)">
           重试
         </button>
       </div>
@@ -453,14 +488,38 @@ function toggleToc(): void {
           <span class="lore-status-save" :class="activeTab.saveState">
             {{ saveStateLabel(activeTab) }}
           </span>
-          <SlotKeyed name="statusbar.items" :slot-props="statusSlotProps" />
+          <SlotKeyed name="statusbar.items" :slot-props="documentSlotProps" />
         </div>
       </footer>
 
       <div v-if="tocOpen" class="lore-mobile-sheet-backdrop" @click.self="toggleToc">
-        <div class="lore-mobile-sheet" role="dialog" aria-modal="true" aria-label="章节目录">
+        <div
+          class="lore-mobile-sheet"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="tocSection === 'toc' ? '章节目录' : '已打开章节'"
+        >
           <div class="lore-mobile-sheet-header">
-            <strong>目录</strong>
+            <div class="lore-mobile-sheet-tabs">
+              <button
+                type="button"
+                class="lore-mobile-panel-tab"
+                :class="{ active: tocSection === 'toc' }"
+                :aria-pressed="tocSection === 'toc'"
+                @click="tocSection = 'toc'"
+              >
+                目录
+              </button>
+              <button
+                type="button"
+                class="lore-mobile-panel-tab"
+                :class="{ active: tocSection === 'open' }"
+                :aria-pressed="tocSection === 'open'"
+                @click="tocSection = 'open'"
+              >
+                已打开 {{ tabs.length }}
+              </button>
+            </div>
             <button
               type="button"
               class="lore-mobile-icon-button"
@@ -470,7 +529,7 @@ function toggleToc(): void {
               ×
             </button>
           </div>
-          <ul class="lore-mobile-chapter-list">
+          <ul v-if="tocSection === 'toc'" class="lore-mobile-chapter-list">
             <li v-for="chapter in flatChapters" :key="chapter.relPath">
               <button
                 type="button"
@@ -482,6 +541,29 @@ function toggleToc(): void {
               </button>
             </li>
           </ul>
+          <template v-else>
+            <p v-if="tabs.length === 0" class="lore-mobile-empty">还没有打开的章节。</p>
+            <ul v-else class="lore-mobile-chapter-list" aria-label="已打开章节">
+              <li v-for="tab in tabs" :key="tab.id" class="lore-mobile-open-item">
+                <button
+                  type="button"
+                  class="lore-mobile-chapter-item"
+                  :class="{ active: tab.id === activeId }"
+                  @click="switchToTab(tab.id)"
+                >
+                  {{ tab.title }}
+                </button>
+                <button
+                  type="button"
+                  class="lore-mobile-icon-button"
+                  :aria-label="`关闭 ${tab.title}`"
+                  @click="closeOpenTab(tab.id)"
+                >
+                  ×
+                </button>
+              </li>
+            </ul>
+          </template>
         </div>
       </div>
     </template>
@@ -519,7 +601,7 @@ function toggleToc(): void {
           </button>
         </div>
         <div v-if="activePanel" class="lore-mobile-panel-content">
-          <SlotKeyed name="app.panels" :entry-key="activePanel" :slot-props="panelSlotProps" />
+          <SlotKeyed name="app.panels" :entry-key="activePanel" :slot-props="documentSlotProps" />
         </div>
       </div>
     </div>
@@ -557,7 +639,15 @@ function toggleToc(): void {
           文件中有无法可靠解码的字节，转换后会以替代字符保存，请先备份原文件。
         </p>
         <p class="lore-modal-note">原编码无法保留；正文内容不会改变。</p>
+        <p class="lore-modal-note">“不保存并关闭”会丢弃本次修改，磁盘上的文件保持原样。</p>
         <div class="lore-modal-actions">
+          <button
+            type="button"
+            class="lore-ghost-button lore-modal-action-aside"
+            @click="discardNormalizeClose"
+          >
+            不保存并关闭
+          </button>
           <button type="button" class="lore-ghost-button" @click="cancelNormalize">取消</button>
           <button type="button" class="lore-primary-button" @click="confirmNormalize">
             转换并保存

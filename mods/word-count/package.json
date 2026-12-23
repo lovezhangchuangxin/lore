@@ -34,10 +34,12 @@
         "lore": "^0.1.0"
       },
       "permissions": [
-        "ui:slots"
+        "ui:slots",
+        "documents"
       ],
       "external": [
-        "vue"
+        "vue",
+        "@loreapp/mod-api"
       ]
     }
   }

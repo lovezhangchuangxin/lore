@@ -142,11 +142,12 @@ pub async fn save_chapter(
     vault_path: String,
     rel_path: String,
     content: String,
-    expected_mtime_ms: i64,
+    // mtime (ms) the file had when opened; `None` skips the change check and overwrites.
+    expected_mtime_ms: Option<i64>,
 ) -> Result<SaveResult, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = resolve_chapter_path(&vault_path, &rel_path)?;
-        write_text_atomic(&path, &content, Some(expected_mtime_ms)).map_err(CommandError::from)
+        write_text_atomic(&path, &content, expected_mtime_ms).map_err(CommandError::from)
     })
     .await
     .map_err(join_error)?

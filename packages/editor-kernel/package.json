@@ -13,7 +13,8 @@
     "@codemirror/commands": "catalog:",
     "@codemirror/language": "catalog:",
     "@codemirror/state": "catalog:",
-    "@codemirror/view": "catalog:"
+    "@codemirror/view": "catalog:",
+    "@loreapp/mod-api": "workspace:*"
   },
   "devDependencies": {
     "happy-dom": "catalog:",

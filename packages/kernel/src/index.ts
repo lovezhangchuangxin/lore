@@ -15,6 +15,21 @@ export {
   type CommandOwnerResolver,
 } from "./commands-service";
 export {
+  DocumentsService,
+  type DocumentsSession,
+  type DocumentStore,
+  type FlushResult,
+  type SaveDocumentInput,
+  type StoredDocument,
+} from "./documents-service";
+export {
+  EditorService,
+  type EditorErrorEvent,
+  type EditorErrorReporter,
+  type EditorOwnerResolver,
+  type EditorServiceError,
+} from "./editor-service";
+export {
   ModLoadError,
   formatKernelError,
   type KernelErrorReport,

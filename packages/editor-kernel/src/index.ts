@@ -1,5 +1,6 @@
-export { createChapterEditor } from "./chapter";
-export type { ChapterEditorOptions, EditorHandle } from "./chapter";
+export { createEditorCore } from "./core";
+export type { EditorCore, EditorCoreOptions } from "./core";
+export { chapterExtensions, chapterSyntaxProvider } from "./chapter";
 export { CODEMIRROR_SHARED_MODULES } from "./shared";
 export {
   parseChapterDocument,

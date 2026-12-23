@@ -37,6 +37,43 @@ fn open_chapter_returns_binary_frame() {
 }
 
 #[test]
+fn save_chapter_skips_the_change_check_without_an_expected_mtime() {
+    let vault = temp_dir("save");
+    let chapter_dir = vault.join("示例书/正文");
+    std::fs::create_dir_all(&chapter_dir).unwrap();
+    std::fs::create_dir_all(vault.join("示例书/.lore")).unwrap();
+    std::fs::write(vault.join("示例书/.lore/book.json"), "{}").unwrap();
+    let rel = "示例书/正文/第1章 初入.md";
+    let file = vault.join(rel);
+    std::fs::write(&file, "旧内容").unwrap();
+    let vault_path = vault.to_str().unwrap().to_string();
+
+    // A stale mtime is refused so local edits never silently replace newer disk content.
+    let stale = tauri::async_runtime::block_on(save_chapter(
+        vault_path.clone(),
+        rel.to_string(),
+        "本地修改".to_string(),
+        Some(1),
+    ))
+    .unwrap_err();
+    assert_eq!(stale.code, "conflict");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "旧内容");
+
+    // `None` is the explicit "keep mine" choice: write without the check.
+    let saved = tauri::async_runtime::block_on(save_chapter(
+        vault_path,
+        rel.to_string(),
+        "本地修改".to_string(),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "本地修改");
+    assert_eq!(saved.mtime_ms, lore_core::mtime_ms(&file).unwrap());
+
+    std::fs::remove_dir_all(vault).unwrap();
+}
+
+#[test]
 fn rejects_paths_outside_chapter_rules() {
     assert!(validate_chapter_rel_path("示例书/正文/第1章.md").is_ok());
     assert!(validate_chapter_rel_path("示例书/设定/人物.md").is_err());

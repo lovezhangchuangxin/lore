@@ -487,6 +487,13 @@ code {
   white-space: nowrap;
 }
 
+.lore-status-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 10px;
+  color: var(--lore-danger);
+}
+
 /* ---------- Modal ---------- */
 
 .lore-modal-backdrop {
@@ -526,9 +533,15 @@ code {
 
 .lore-modal-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 18px;
+}
+
+/* A choice that loses work sits apart from the usual pair on the right. */
+.lore-modal-actions .lore-modal-action-aside {
+  margin-right: auto;
 }
 
 /* ---------- Narrow screens (Android phone) ---------- */
@@ -956,4 +969,32 @@ code {
   color: var(--lore-danger);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.lore-mobile-save-error-text {
+  min-width: 0;
+}
+
+.lore-mobile-save-error-actions {
+  display: flex;
+  flex-shrink: 0;
+}
+
+/* ---------- Mobile open-tabs list ---------- */
+
+.lore-mobile-sheet-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.lore-mobile-open-item {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--lore-border);
+}
+
+.lore-mobile-open-item .lore-mobile-chapter-item {
+  flex: 1;
+  min-width: 0;
+  border-bottom: none;
 }

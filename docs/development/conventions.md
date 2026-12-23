@@ -29,8 +29,13 @@ apps/app/
 packages/kernel/src/
   loader/               注册脚本 Blob 执行器
   __tests__/            单元测试与 fixtures
+packages/editor-kernel/src/
+                        core.ts（EditorCore）、chapter.ts（章节语法）、decorations.ts（装饰聚合）
+  __tests__/            单元测试
 packages/ui/src/
-  components/           外壳与编辑器组件
-  workbench/            useWorkbench 状态逻辑
+  components/           外壳与 EditorMount 等组件
+  workbench/            useWorkbench（书库状态、快照绑定）、document-store（host 适配）
   __tests__/            运行时单元测试
+mods/<name>/src/        官方 Mod 源码
+  __tests__/            单元测试
 ```

@@ -1,6 +1,6 @@
 # 仓库结构
 
-脚手架已建立（2026-12-22），见 [ADR-0009](../adr/0009-scaffold-toolchain.md)。下面是目标结构，改动要同步更新本文件。npm 组织：**`@loreapp`**。当前已建：`apps/app`、`packages/host`、`packages/editor-kernel`、`packages/ui`、`packages/kernel`、`packages/mod-api`、`packages/ui-slots`、`packages/ui-renderer-vue`、`packages/mod-build`、`mods/word-count`、`crates/lore-core`、`crates/lore-vault`；其余包在对应阶段接入时创建。
+脚手架已建立（2026-12-22），见 [ADR-0009](../adr/0009-scaffold-toolchain.md)。下面是目标结构，改动要同步更新本文件。npm 组织：**`@loreapp`**。当前已建：`apps/app`、`packages/host`、`packages/editor-kernel`、`packages/ui`、`packages/kernel`、`packages/mod-api`、`packages/ui-slots`、`packages/ui-renderer-vue`、`packages/mod-build`、`mods/word-count`、`mods/dialogue`、`crates/lore-core`、`crates/lore-vault`；其余包在对应阶段接入时创建。
 
 ## 目录
 
@@ -17,11 +17,11 @@ lore/
 │   ├── ui-renderer-vue/        @loreapp/ui-renderer-vue — slot 的 Vue 3 渲染层
 │   ├── ui/                     @loreapp/ui — 界面外壳、组件、设计变量、主题、图标与运行时装配
 │   ├── mod-build/              @loreapp/mod-build — 统一的 Mod 构建预设（tsdown）
-│   ├── editor-kernel/          @loreapp/editor-kernel — CM6 封装（纯 TS；章节写作视图 / 普通文档视图）
+│   ├── editor-kernel/          @loreapp/editor-kernel — CM6 封装（纯 TS；单视图 + 每文档 EditorState，章节 / 普通文档视图）
 │   ├── reading/                @loreapp/reading — 阅读模式渲染与分页
 │   ├── host/                   @loreapp/host — HostBridge；唯一引用 Tauri API 的包
 │   └── i18n/                   @loreapp/i18n — 多语言
-├── mods/                       官方 Mod（@loreapp/mod-*），和第三方用同一套清单与构建；已有 word-count
+├── mods/                       官方 Mod（@loreapp/mod-*），和第三方用同一套清单与构建；已有 word-count、dialogue
 ├── crates/
 │   ├── lore-core/              书库内容模型、md / txt 编解码、导入导出转换、`.lore/` 管理、原子写、快照
 │   ├── lore-vault/             扫描、书籍标记与普通目录识别、章节解析、文件监听、冲突处理
@@ -43,8 +43,8 @@ lore/
 | 只有 `@loreapp/host` 可以引用 `@tauri-apps/api` 和 Tauri 插件                                                                                                                                     | 界面层与 Tauri 解耦，方便测试和以后替换                                                                                                                                                   |
 | 编辑器内核                                                                                                                                                                                        | `editor-kernel` 不依赖 Vue 和 host，只用 `@codemirror/*`、Markdown 解析器（章节语法由自带逐行解析器实现；普通文档视图已定 `@lezer/markdown`，接入时启用，见 ADR-0009）与 `mod-api` 的类型 | 纯 TS 内核，可单测、可复用 |
 | `ui-slots` 不依赖任何框架；Vue 相关只在 `ui-renderer-vue`                                                                                                                                         | 核心可测试，渲染层可替换                                                                                                                                                                  |
-| `mod-api` 只放 schema、类型与薄辅助，不依赖 Vue、host、kernel、ui                                                                                                                                 | Mod 作者的最小公开面，内核作为实现细节                                                                                                                                                    |
-| `kernel` 不直接引用 Vue 组件、host、ui、ui-renderer-vue，界面通过服务和事件与内核交互                                                                                                             | 内核管生命周期和状态，Vue 管渲染                                                                                                                                                          |
+| `mod-api` 只放 schema、类型与薄辅助，不依赖 Vue、host、kernel、ui；`editor` 契约只用 `import type` 引 `@codemirror/state` / `@codemirror/view`（它们本就是共享模块）                              | Mod 作者的最小公开面，内核作为实现细节                                                                                                                                                    |
+| `kernel` 不直接引用 Vue 组件、host、ui、ui-renderer-vue，界面通过服务和事件与内核交互；也不引用 `@codemirror/*`——CodeMirror 视图在 `editor-kernel`，`kernel` 只经 `EditorBackend` 接口驱动它      | 内核管生命周期和状态，Vue 管渲染                                                                                                                                                          |
 | `ui-renderer-vue` 只依赖 `vue` 与 `ui-slots`，不引用 host / kernel / 编辑器内核                                                                                                                   | 渲染层保持可替换、可单测                                                                                                                                                                  |
 | 官方 Mod 不依赖 `kernel` / `host` / `ui` / `ui-slots` / `ui-renderer-vue` / `cordis`，只用 `mod-api`、`vue` 与共享的 `@codemirror/*`（构建预设 `mod-build` 仅作开发工具）                         | 与第三方用同一套 API，顺便检验 API；避免多份 Vue / Cordis 导致响应式或生命周期异常                                                                                                        |
 | 官方 Mod 只能引用 `mod-api` 和共享模块（`vue`、`@codemirror/state`、`@codemirror/view`、`@codemirror/language`）；`cordis` 也由宿主共享模块表提供，但 Mod 通过 `mod-api` 使用，不直接依赖内部符号 | 与第三方用同一套 API，顺便检验 API；避免多份 Vue / Cordis 导致响应式或生命周期异常                                                                                                        |
@@ -82,8 +82,8 @@ lore/
 1. 已完成（2026-12-22）：根配置（`package.json`、`pnpm-workspace.yaml`、`tsconfig.base.json`、`Cargo.toml`、oxlint / oxfmt、依赖边界检查）。
 2. 已完成空窗口验证（2026-12-22）：macOS `pnpm dev` 窗口；Android 工程已初始化，debug APK 在模拟器（Android 16 / System WebView 133）渲染欢迎页。Android 真机验证并入首轮真机验证。
 3. 已完成最小流程（2026-12-22）：`host`、`editor-kernel`、`ui` 打通“打开并编辑一章”（扫描、打开、编辑、2 秒自动保存、编码转换提示）；浏览器端用模拟 Tauri IPC 验证，记录见 [脚手架平台冒烟](../development/spikes/2026-12-22-scaffold.md)。首轮真机输入法验证见 [2026-12-23-ime.md](../development/spikes/2026-12-23-ime.md)，性能验证按 ADR-0010 推迟。
-4. 进行中：`kernel` / `mod-api` / `ui-slots` / `ui-renderer-vue` / `mod-build`、PC 与移动端外壳、首个官方 Mod `@loreapp/mod-word-count` 的动态加载，以及事件辅助 / 监听器隔离 / `commands` 服务已打通（[frontend.md](frontend.md)、[mod-system.md](mod-system.md)、[2026-12-23-mod-loader.md](../development/spikes/2026-12-23-mod-loader.md)）；下一步补编辑器扩展 API。
-5. 未开始：之后按 `architecture/` 的待写文档推进。
+4. 已完成（2026-12-23，真机输入法回归待做）：`kernel` / `mod-api` / `ui-slots` / `ui-renderer-vue` / `mod-build`、PC 与移动端外壳、官方 Mod `@loreapp/mod-word-count` 的动态加载，事件辅助 / 监听器隔离 / `commands` 服务（[frontend.md](frontend.md)、[mod-system.md](mod-system.md)、[2026-12-23-mod-loader.md](../development/spikes/2026-12-23-mod-loader.md)）；`documents` / `editor` 内核服务、单视图 + 每文档 `EditorState`、`@loreapp/mod-dialogue`（[ADR-0012](../adr/0012-kernel-document-editor-services.md)、[2026-12-23-editor-services.md](../development/spikes/2026-12-23-editor-services.md)）。
+5. 未开始：下一步见 [development/README.md](../development/README.md) 的“下一步”，之后按 `architecture/` 的待写文档推进。
 
 ## 接口契约
 

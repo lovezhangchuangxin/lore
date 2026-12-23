@@ -1,39 +1,9 @@
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import {
-  Annotation,
-  EditorState,
-  StateEffect,
-  Transaction,
-  type Extension,
-  type Range,
-} from "@codemirror/state";
-import {
-  Decoration,
-  EditorView,
-  ViewPlugin,
-  drawSelection,
-  keymap,
-  type DecorationSet,
-  type ViewUpdate,
-} from "@codemirror/view";
+import type { Extension, Range } from "@codemirror/state";
+import { Decoration, EditorView } from "@codemirror/view";
+
+import type { EditorDecorationContext } from "@loreapp/mod-api";
 
 import { parseChapterLine, type HeadingKind, type InlineKind } from "./syntax";
-
-const externalContent = Annotation.define<boolean>();
-
-export interface ChapterEditorOptions {
-  parent: HTMLElement;
-  doc: string;
-  onChange?: (text: string) => void;
-}
-
-export interface EditorHandle {
-  readonly view: EditorView;
-  getContent(): string;
-  setContent(text: string): void;
-  focus(): void;
-  destroy(): void;
-}
 
 function headingLineDecoration(kind: HeadingKind): Decoration {
   const className =
@@ -46,9 +16,8 @@ function markDecoration(kind: InlineKind): Decoration {
   return Decoration.mark({ class: className });
 }
 
-function selectionTouches(view: ViewUpdate["view"], from: number, to: number): boolean {
-  const { selection } = view.state;
-  for (const range of selection.ranges) {
+function selectionTouches(view: EditorView["state"], from: number, to: number): boolean {
+  for (const range of view.selection.ranges) {
     if (range.from <= to && range.to >= from) {
       return true;
     }
@@ -56,7 +25,12 @@ function selectionTouches(view: ViewUpdate["view"], from: number, to: number): b
   return false;
 }
 
-function buildDecorations(view: EditorView): DecorationSet {
+/**
+ * Chapter syntax as the built-in decoration source of the writing view
+ * (ADR-0006): headings, bold, italic, and hiding the markers when the
+ * selection does not touch them. Visible lines only.
+ */
+export function chapterSyntaxProvider({ view }: EditorDecorationContext): Range<Decoration>[] {
   const ranges: Range<Decoration>[] = [];
   const { doc } = view.state;
   const seenLines = new Set<number>();
@@ -73,7 +47,7 @@ function buildDecorations(view: EditorView): DecorationSet {
           ranges.push(headingLineDecoration(parsed.heading).range(line.from));
         }
         for (const marker of parsed.markers) {
-          if (selectionTouches(view, marker.from, marker.to)) {
+          if (selectionTouches(view.state, marker.from, marker.to)) {
             ranges.push(
               Decoration.mark({ class: "cm-syntax-marker" }).range(marker.from, marker.to),
             );
@@ -89,63 +63,11 @@ function buildDecorations(view: EditorView): DecorationSet {
     }
   }
 
-  return Decoration.set(ranges, true);
+  return ranges;
 }
 
-const forceDecorationRebuild = StateEffect.define<null>();
-
-const chapterSyntaxPlugin = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet;
-    private stale = false;
-
-    constructor(view: EditorView) {
-      this.decorations = buildDecorations(view);
-    }
-
-    update(update: ViewUpdate) {
-      // Do not re-parse while an IME composition is in progress, but keep the
-      // existing decorations mapped through document changes. Leaving them
-      // unmapped makes CodeMirror read the composed text against stale offsets
-      // and corrupts the document.
-      if (update.view.composing) {
-        this.decorations = this.decorations.map(update.changes);
-        this.stale = true;
-        return;
-      }
-      const forced = update.transactions.some((tr) =>
-        tr.effects.some((effect) => effect.is(forceDecorationRebuild)),
-      );
-      if (
-        this.stale ||
-        forced ||
-        update.docChanged ||
-        update.selectionSet ||
-        update.viewportChanged
-      ) {
-        this.stale = false;
-        this.decorations = buildDecorations(update.view);
-      }
-    }
-  },
-  { decorations: (plugin) => plugin.decorations },
-);
-
-// Composition can end without a following document change (for example when
-// an IME commits its preedit text as-is). Nudge the plugin once composition is
-// finished so any deferred decoration rebuild happens.
-const compositionEndRebuild = EditorView.domEventHandlers({
-  compositionend(_event, view) {
-    window.setTimeout(() => {
-      if (view.dom.isConnected) {
-        view.dispatch({ effects: forceDecorationRebuild.of(null) });
-      }
-    }, 0);
-    return false;
-  },
-});
-
-const editorTheme = EditorView.theme({
+/** Writing-view theme. Typography is driven by CSS variables so it can be re-laid-out without touching CodeMirror. */
+export const chapterExtensions: Extension = EditorView.theme({
   "&": {
     height: "100%",
     fontSize: "var(--lore-editor-font-size, 18px)",
@@ -189,53 +111,3 @@ const editorTheme = EditorView.theme({
     },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--lore-accent, #7c3aed)" },
 });
-
-const chapterExtensions: Extension[] = [
-  history({ minDepth: 200 }),
-  drawSelection(),
-  EditorView.lineWrapping,
-  keymap.of([...defaultKeymap, ...historyKeymap]),
-  chapterSyntaxPlugin,
-  compositionEndRebuild,
-  editorTheme,
-];
-
-/**
- * Mount the chapter writing view (chapter syntax, WYSIWYG decorations).
- *
- * The returned handle owns an `EditorView`; callers must keep it outside Vue's
- * deep reactivity and call `destroy()` when done.
- */
-export function createChapterEditor(options: ChapterEditorOptions): EditorHandle {
-  const state = EditorState.create({
-    doc: options.doc,
-    // Start at the end of the chapter, where the author continues writing;
-    // this also keeps the first-line title marker hidden.
-    selection: { anchor: options.doc.length },
-    extensions: [
-      ...chapterExtensions,
-      EditorView.updateListener.of((update) => {
-        if (
-          update.docChanged &&
-          !update.transactions.some((transaction) => transaction.annotation(externalContent))
-        ) {
-          options.onChange?.(update.state.doc.toString());
-        }
-      }),
-    ],
-  });
-  const view = new EditorView({ state, parent: options.parent });
-
-  return {
-    view,
-    getContent: () => view.state.doc.toString(),
-    setContent: (text: string) => {
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: text },
-        annotations: [externalContent.of(true), Transaction.addToHistory.of(false)],
-      });
-    },
-    focus: () => view.focus(),
-    destroy: () => view.destroy(),
-  };
-}

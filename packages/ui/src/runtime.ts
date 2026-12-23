@@ -1,3 +1,4 @@
+import { createEditorCore, type EditorCore } from "@loreapp/editor-kernel";
 import {
   Kernel,
   formatKernelError,
@@ -32,6 +33,8 @@ export interface WorkbenchRuntimeOptions extends SlotRendererOptions {
 
 export interface WorkbenchRuntime {
   readonly kernel: Kernel;
+  /** The single CodeMirror view; the shell mounts it inside the editor area. */
+  readonly editorCore: EditorCore;
   readonly slots: ReturnType<typeof createSlotRenderer>;
   readonly errors: KernelErrorReport[];
   readonly slotErrors: SlotRenderError[];
@@ -42,6 +45,9 @@ export interface WorkbenchRuntime {
 type SlotDeclarable = {
   declare(name: SlotName, kind: SlotKind): () => void;
 };
+
+/** Mirrors the kernel's own bound so a misbehaving Mod cannot grow this list forever. */
+const MAX_ERRORS = 200;
 
 function declarePublicSlots(kernel: Kernel): void {
   const declarable = kernel.ctx.slots as unknown as SlotDeclarable;
@@ -81,11 +87,21 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
     vanilla: options.vanilla,
     executeModScript: options.executeModScript,
     onError: (report) => {
+      // Bounded like the kernel's own list: a Mod failing on every keystroke
+      // must not grow this array for the whole session.
       errors.push(report);
+      if (errors.length > MAX_ERRORS) {
+        errors.splice(0, errors.length - MAX_ERRORS);
+      }
       console.error(formatKernelError(report));
     },
   });
   declarePublicSlots(kernel);
+  const editorCore = createEditorCore({
+    // Keystrokes stay inside CodeMirror; only the resulting text reaches the kernel.
+    onDocumentChange: (id, text) => kernel.documents.updateContent(id, text),
+  });
+  kernel.editor.attach(editorCore);
   const slots = createSlotRenderer(kernel.slots.getRegistry(), {
     onError: (report) => {
       slotErrors.push(report);
@@ -99,7 +115,7 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
 
   const ready = loadConfiguredMods(kernel, options.mods);
 
-  return { kernel, slots, errors, slotErrors, ready };
+  return { kernel, editorCore, slots, errors, slotErrors, ready };
 }
 
 let runtimeOptions: WorkbenchRuntimeOptions = {};
@@ -111,6 +127,7 @@ export function configureWorkbenchRuntime(options: WorkbenchRuntimeOptions): voi
   const previous = runtime;
   runtime = null;
   if (previous !== null) {
+    previous.editorCore.unmount();
     void previous.kernel.dispose().catch((error: unknown) => {
       console.error("[lore:ui] failed to dispose previous runtime", error);
     });

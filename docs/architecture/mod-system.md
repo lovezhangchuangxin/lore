@@ -11,9 +11,10 @@
 
 ## 2. 内核服务与内置功能
 
-- 宿主服务通过 Cordis `Service` 提供并挂在 `ctx` 上；Mod 在 `inject` 中声明依赖，缺少依赖时保持 `PENDING`，不执行 `apply`。当前内核根服务（`slots`、`commands`）直接注册在根上下文，运行时仍要求 Mod 声明 `inject`，但 Cordis 对根服务不强制拦截未声明访问——迁入组件服务或补充检查是后续项。
-- 其余服务按职责划分（名称以代码中的 `declare module 'cordis'` 为准）：`documents`（打开文档、保存、事务与脏状态）、`editor`（CM6 扩展、命令、装饰、选区）、`vault`（书库与文件操作）、`notifications`、`settings`、`locale`、`storage`。
+- 宿主服务通过 Cordis `Service` 提供并挂在 `ctx` 上；Mod 在 `inject` 中声明依赖，缺少依赖时保持 `PENDING`，不执行 `apply`。当前内核根服务（`slots`、`commands`、`documents`、`editor`）直接注册在根上下文，运行时仍要求 Mod 声明 `inject`，但 Cordis 对根服务不强制拦截未声明访问——迁入组件服务或补充检查是后续项。
+- 其余服务按职责划分（名称以代码中的 `declare module 'cordis'` 为准）：`vault`（书库与文件操作）、`notifications`、`settings`、`locale`、`storage`。
 - **内核功能也是 Mod**：书库、章节写作视图、普通文档视图、阅读、搜索、快照、设置等内置功能默认启用、不可卸载，但与第三方使用同一套注册 API；内核只保留外壳框架和必需服务。
+- **`documents`**（ADR-0012）：打开文档的状态全部在内核的 `DocumentsService` 里——内容、已保存内容、mtime、编码、自动保存与状态同步定时器、保存状态、待用户决定的事项。文件读写走注入的 `DocumentStore`（界面层用 `@loreapp/host` 适配），`save` 的 `expectedMtimeMs` 为 `null` 表示不核对磁盘修改。服务只发布不可变快照；界面把快照绑定到 Vue，自己不保存文档状态。停止输入约 2 秒自动保存，状态按 150 ms 节流同步。编码转换确认和放弃未保存修改是文档状态上的 `pending`，两个外壳照着渲染，两者都有“不保存并关闭”（此时磁盘上的文件没有被写过，只丢内存里的修改）。`open()` 对不同路径各开一个标签、按请求顺序排列，只有当前标签取最后一次要求激活的请求；`activate: false` 在后台打开，会话恢复用它，恢复期间用户选了别的标签就不抢。保存被磁盘变更拒绝时文档带 `conflict`，出口是覆盖磁盘或加载磁盘版本，“合并”待冲突处理完整实现时补。离开书库时（`detachVault`）服务先忘掉书库，再对每个文档发 `close`、最后发 `activate(null)`，编辑器后端和 Mod 据此释放每文档状态；这期间发布的空快照不属于任何书库，界面不把它记进会话。
 
 ## 3. 生命周期、错误与隔离
 
@@ -37,8 +38,11 @@
 
 ## 5. 编辑器扩展
 
-- Mod 通过 `ctx.editor` 注册 CM6 扩展、命令和装饰数据，不直接操作编辑器 DOM；章节写作视图和普通文档视图分开配置，互不影响。
-- 编辑器装饰与高亮通过事务映射更新；输入法组字期间冻结装饰更新，提交后再重建（IME-11、IME-12）。
+- Mod 通过 `ctx.editor` 注册 CM6 扩展和装饰来源，不直接操作编辑器 DOM。`editor` 是 `@loreapp/kernel` 里的薄服务，CodeMirror 视图由 `@loreapp/editor-kernel` 的 `EditorCore` 持有（实现 `mod-api` 定义的 `EditorBackend`），两者在界面层装配：界面层创建运行时就把后端 `attach` 给服务（早于 Mod 加载），后端未挂载期间的注册先记下、挂载时一次转发。扩展由后端逐条校验（`checkExtension`），CodeMirror 加载不了的（例如对着另一份 `@codemirror/state` 构建的扩展）按归属 Mod 上报并丢弃，不影响该 Mod 的其他注册和之后打开的文档。同一视图类型下组合后的扩展集也校验（例如同一个 `Compartment` 出现两次），组合非法时丢弃最新的那条并按归属上报。
+- 注册和装饰来源都挂在调用方 Mod 的 fiber effect 上，卸载、热重载、原版模式挂起时自动撤销。注册可以指定 `kind`（`chapter` / `document`）只作用于一种视图；章节写作视图和普通文档视图分开配置，互不影响。
+- **一个视图，每文档一个 `EditorState`**：切标签用 `setState`，撤销历史随文档保留，滚动位置用 `scrollSnapshot()` 恢复。视图正在组字时切换，走销毁再重建视图的路径；首次显示的文档没有滚动快照，同样重建视图，从顶部开始。
+- Mod 扩展放在所有文档共用的一个 `Compartment` 里；注册或撤销时对每个已打开文档重新配置。
+- **装饰聚合**：内核只有一个聚合 ViewPlugin，按 `order` 依次调用所有装饰来源（只给可见行），合并成一份 `DecorationSet`；章节语法是第一个内置来源。组字期间只映射已有装饰、不重建，提交后再重建（IME-11、IME-12）。某个来源抛错或返回不合法的值时跳过它并按归属 Mod 上报（同一文档上的同一失败只报一次），不影响其他来源和宿主流程；不合法的值包括不是宿主 CodeMirror 的 `Decoration` 和超出文档范围的范围。CodeMirror 会停用抛错的插件，聚合插件因此对每个来源单独隔离。装饰依赖外部状态时由 Mod 调用 `invalidateDecorations()`。
 - 扩展随 Mod 卸载自动移除；装饰较多的 Mod 不能每次击键全量重建。
 - 选区、命令、快捷键统一经 `commands` / `editor` 服务，原生菜单和移动端工具条从同一份命令注册表取入口。
 
@@ -71,7 +75,8 @@
 
 ## 10. 参考
 
-- [ADR-0002](../adr/0002-use-cordis.md)、[ADR-0003](../adr/0003-full-trust-mods.md)、[ADR-0004](../adr/0004-mod-naming-and-modpacks.md)、[ADR-0008](../adr/0008-cordis-integration.md)、[ADR-0011](../adr/0011-mod-module-system.md)
+- [ADR-0002](../adr/0002-use-cordis.md)、[ADR-0003](../adr/0003-full-trust-mods.md)、[ADR-0004](../adr/0004-mod-naming-and-modpacks.md)、[ADR-0008](../adr/0008-cordis-integration.md)、[ADR-0011](../adr/0011-mod-module-system.md)、[ADR-0012](../adr/0012-kernel-document-editor-services.md)
 - Cordis 验证报告：[docs/development/spikes/2026-12-22-cordis.md](../development/spikes/2026-12-22-cordis.md)
+- 内核服务与编辑器扩展验证报告：[docs/development/spikes/2026-12-23-editor-services.md](../development/spikes/2026-12-23-editor-services.md)
 - 界面骨架与 slot 清单：[frontend.md](frontend.md)
 - Mod 作者文档：[docs/mods/README.md](../mods/README.md)

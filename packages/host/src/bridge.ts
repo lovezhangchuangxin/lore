@@ -16,7 +16,8 @@ export interface SaveChapterInput {
   vaultPath: string;
   relPath: string;
   content: string;
-  expectedMtimeMs: number;
+  /** mtime the file had when opened; `null` skips the on-disk change check. */
+  expectedMtimeMs: number | null;
 }
 
 /** One Mod package discovered under the app data `mods/` directory. */

@@ -12,7 +12,12 @@ export const PanelMetaSchema = z.object({
 export type PanelMeta = z.infer<typeof PanelMetaSchema>;
 
 export type ShellLayoutKind = "desktop" | "mobile";
-export type SlotSaveState = "saved" | "dirty" | "saving" | "error";
+
+/** Identity of the document a slot instance is shown for; document data comes from `ctx.documents`. */
+export interface DocumentSlotProps {
+  readonly shell: ShellLayoutKind;
+  readonly tabId: string | null;
+}
 
 /**
  * Public slots shared by the PC and mobile shells. Shells decide where an
@@ -43,23 +48,13 @@ declare module "@loreapp/ui-slots" {
     };
     "app.panels": {
       kind: "keyed";
-      props: {
-        shell: ShellLayoutKind;
-        activeTabId: string | null;
-        wordCount: number;
-        saveState: SlotSaveState | null;
-      };
+      props: DocumentSlotProps;
       value: SlotComponent;
       meta: PanelMeta;
     };
     "statusbar.items": {
       kind: "keyed";
-      props: {
-        shell: ShellLayoutKind;
-        tabId: string | null;
-        wordCount: number;
-        saveState: SlotSaveState | null;
-      };
+      props: DocumentSlotProps;
       value: SlotComponent;
       meta: PanelMeta;
     };
