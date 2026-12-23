@@ -14,7 +14,7 @@
 - **fixture**：放在使用它的 `__tests__/fixtures/` 下。
 - **跨模块集成测试**：需要时放包级 `tests/`。
 - **端到端测试**：根目录 `e2e/`。
-- **Rust**：单元测试用 `#[cfg(test)] mod tests;`，测试代码放同模块目录的 `tests.rs`（如 `commands/mods/tests.rs`）；跨 crate 集成测试放 `crates/*/tests/`。
+- **Rust**：单元测试用模块内 `#[cfg(test)] mod tests`（默认内联；测试多时用 `mod tests;` 拆到同模块目录 `tests.rs`，如 `commands/mods/tests.rs`）；集成测试放 crate 根 `tests/`，只测公开 API（如 `crates/lore-core/tests/*.rs`）。
 - `vitest.config.ts` 的 `include` 覆盖 `packages/*/src`、`apps/*/src`、`apps/*/scripts`、`mods/*/src`；新增测试目录时同步更新。
 
 ## 当前布局
