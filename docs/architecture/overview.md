@@ -47,10 +47,10 @@
 **打开并编辑一章**
 
 ```
-点章节 → 界面 → host.openChapter() → Rust 读文件（探测编码、核对 mtime）
-→ EditorKernel 建立 EditorState 并挂载章节写作视图
+点章节 → 界面 → ctx.documents.open() → DocumentStore → host.openChapter() → Rust 读文件（探测编码、返回 mtime）
+→ editor 服务把 open 事件转给 EditorKernel，由它建立 EditorState 并挂载章节写作视图
 → 打字在 CM6 内部完成（不走 IPC，不触发 Vue 重渲染）
-→ 停止输入后，documents 服务触发 host.saveChapter() → Rust 原子写 → 状态栏显示“已保存”
+→ 停止输入后，documents 服务经 DocumentStore 调 host.saveChapter() → Rust 原子写并核对 mtime → 状态栏显示“已保存”
 ```
 
 普通文档走同样的 HostBridge / EditorKernel 流程，只是挂载文档视图配置和完整 Markdown 解析。
@@ -62,6 +62,8 @@
 → Rust 文件监听收到变化，防抖后通知界面
 → 该章没有未保存修改：自动重载；有修改：提示冲突（保留本地 / 加载磁盘 / 合并）
 ```
+
+当前只做到在保存时发现冲突（Rust 核对 mtime）：界面提供“覆盖磁盘”和“加载磁盘版本”两个出口；文件监听、自动重载和合并是后续项。
 
 **AI 或外部 Agent 修改**
 

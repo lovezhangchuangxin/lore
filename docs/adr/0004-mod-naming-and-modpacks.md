@@ -70,4 +70,4 @@
 
 ## 参考
 
-`docs/product/glossary.md`、`docs/architecture/mod-system.md`（待写）、`docs/architecture/distribution.md`（待写）、`docs/research/dsh-plugin-design.md`
+`docs/product/glossary.md`、`docs/architecture/mod-system.md`、`docs/architecture/distribution.md`（待写）、`docs/research/dsh-plugin-design.md`

@@ -12,7 +12,7 @@
 ## 2. 内核服务与内置功能
 
 - 宿主服务通过 Cordis `Service` 提供并挂在 `ctx` 上；Mod 在 `inject` 中声明依赖，缺少依赖时保持 `PENDING`，不执行 `apply`。当前内核根服务（`slots`、`commands`、`documents`、`editor`）直接注册在根上下文，运行时仍要求 Mod 声明 `inject`，但 Cordis 对根服务不强制拦截未声明访问——迁入组件服务或补充检查是后续项。
-- 其余服务按职责划分（名称以代码中的 `declare module 'cordis'` 为准）：`vault`（书库与文件操作）、`notifications`、`settings`、`locale`、`storage`。
+- 计划中的其余服务按职责划分（尚未实现，落地时名称以代码中的 `declare module 'cordis'` 为准）：`vault`（书库与文件操作）、`notifications`、`settings`、`locale`、`storage`。
 - **内核功能也是 Mod**：书库、章节写作视图、普通文档视图、阅读、搜索、快照、设置等内置功能默认启用、不可卸载，但与第三方使用同一套注册 API；内核只保留外壳框架和必需服务。
 - **`documents`**（ADR-0012）：打开文档的状态全部在内核的 `DocumentsService` 里——内容、已保存内容、mtime、编码、自动保存与状态同步定时器、保存状态、待用户决定的事项。文件读写走注入的 `DocumentStore`（界面层用 `@loreapp/host` 适配），`save` 的 `expectedMtimeMs` 为 `null` 表示不核对磁盘修改。服务只发布不可变快照；界面把快照绑定到 Vue，自己不保存文档状态。停止输入约 2 秒自动保存，状态按 150 ms 节流同步。编码转换确认和放弃未保存修改是文档状态上的 `pending`，两个外壳照着渲染，两者都有“不保存并关闭”（此时磁盘上的文件没有被写过，只丢内存里的修改）。`open()` 对不同路径各开一个标签、按请求顺序排列，只有当前标签取最后一次要求激活的请求；`activate: false` 在后台打开，会话恢复用它，恢复期间用户选了别的标签就不抢。保存被磁盘变更拒绝时文档带 `conflict`，出口是覆盖磁盘或加载磁盘版本，“合并”待冲突处理完整实现时补。离开书库时（`detachVault`）服务先忘掉书库，再对每个文档发 `close`、最后发 `activate(null)`，编辑器后端和 Mod 据此释放每文档状态；这期间发布的空快照不属于任何书库，界面不把它记进会话。
 

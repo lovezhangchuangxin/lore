@@ -53,7 +53,7 @@ export default defineMod({
 }
 ```
 
-读文档状态和扩展编辑器（节选自 `mods/dialogue`，找对话的 `dialogueRanges` 省略）：
+读文档状态和扩展编辑器（把 `mods/word-count` 读文档、`mods/dialogue` 扩展编辑器两处的写法合在一个例子里；找对话范围的 `findDialogueRanges` 省略）：
 
 ```ts
 // src/index.ts
@@ -112,6 +112,6 @@ Mod 清单、整合包、面板元数据、公开 slot 定义、命令 / 事件�
 
 ## 三条规则
 
-1. **所有注册都要能撤销**：用 `ctx.effect()`、`ctx.slots.inject()` 等可撤销方式，不要留下清不掉的副作用；事件注册使用 `mod-api` 封装的事件 API（见 ADR-0008）。
-2. **通过宿主提供的服务操作**：编辑器用 `ctx.editor`，文档用 `ctx.documents`，文件用 `ctx.vault`。直接改 DOM 会破坏输入法和热重载。
+1. **所有注册都要能撤销**：用 `ctx.effect()`、`ctx.slots.register()` 等可撤销方式，不要留下清不掉的副作用；事件注册使用 `mod-api` 封装的事件 API（见 ADR-0008）。
+2. **通过宿主提供的服务操作**：编辑器用 `ctx.editor`，文档用 `ctx.documents`；文件能力将由 `ctx.vault` 提供（尚未实现）。直接改 DOM 会破坏输入法和热重载。
 3. **输入法组字期间编辑器装饰会暂停更新**：不要让关键逻辑依赖“每次击键都立刻刷新”。

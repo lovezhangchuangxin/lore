@@ -43,8 +43,8 @@ L2–L4 都要经过自动化网关（`lore-automation` 在 Rust 侧的组件）
 
 ### 4. 权限与连接
 
-- 外部 AI 访问默认关闭。开启后为每个客户端生成一个配对令牌，绑定权限（只读 / 界面 / 写入 / 只能提议 / 运行工具）和书库路径范围，工具可单独授权。`lore mcp` 作为 stdio 子进程时，令牌来自用户在 App 内为该客户端生成的配对信息（写入 MCP 配置或环境变量），具体流程在 `docs/architecture/ai-automation.md` 确定。
-- 默认只开本地连接（Unix socket 或 Windows 命名管道），不开网络端口；可选的本地 HTTP 只绑定 `127.0.0.1` 并要求令牌。具体细节由 `docs/architecture/security.md`、`docs/architecture/ai-automation.md` 规定。
+- 外部 AI 访问默认关闭。开启后为每个客户端生成一个配对令牌，绑定权限（只读 / 界面 / 写入 / 只能提议 / 运行工具）和书库路径范围，工具可单独授权。`lore mcp` 作为 stdio 子进程时，令牌来自用户在 App 内为该客户端生成的配对信息（写入 MCP 配置或环境变量），具体流程在 `docs/architecture/ai-automation.md`（待写）确定。
+- 默认只开本地连接（Unix socket 或 Windows 命名管道），不开网络端口；可选的本地 HTTP 只绑定 `127.0.0.1` 并要求令牌。具体细节由 `docs/architecture/security.md`、`docs/architecture/ai-automation.md`（均待写）规定。
 - MCP 不暴露任意 shell 或任意路径读写，只暴露白名单工具；删除、清空、超出范围的覆盖等操作要二次确认。
 - 权限绑定在客户端令牌上，而不看模型说了什么，防止文档里的文字诱导越权。
 - 所有调用写入审计日志，可查询，并据此回滚改动。

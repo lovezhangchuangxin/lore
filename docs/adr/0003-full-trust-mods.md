@@ -72,4 +72,4 @@ Mod 的卖点是高度可定制：改功能、改界面、改编辑器、接 AI�
 
 ## 参考
 
-`docs/research/dsh-plugin-design.md`、`docs/research/oss-novel-software.md`、`docs/product/glossary.md`、`docs/architecture/mod-system.md`（待写）、`docs/architecture/distribution.md`（待写）
+`docs/research/dsh-plugin-design.md`、`docs/research/oss-novel-software.md`、`docs/product/glossary.md`、`docs/architecture/mod-system.md`、`docs/architecture/distribution.md`（待写）

@@ -62,7 +62,7 @@ pnpm build:mods            # 仅构建 mods/* 下的官方 Mod
 pnpm tauri android dev     # Android 真机 / 模拟器
 ```
 
-`dev:web` / `build:web` 先运行 `build:mods`，再原子同步官方 Mod 到 `apps/app/src-tauri/bundled-mods/`（生成物不提交，`.gitkeep` 除外）。WebView 通过 Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/<包名>/<版本>/`；官方 Mod 首次同步时写入 `mods/.official.json`，清理旧版本，同一 id 只保留最高 semver。官方与第三方共用加载路径（ADR-0011）。macOS 数据目录为 `~/Library/Application Support/app.lore.desktop/mods/`，Android 为应用私有数据目录下的 `mods/`。
+`dev:web` / `build:web` 先运行 `build:mods`，再原子同步官方 Mod 到 `apps/app/src-tauri/bundled-mods/`（生成物不提交，`.gitkeep` 除外）。`build:web` 只在 `apps/app` 里，根目录用 `pnpm --filter @loreapp/app build:web`。WebView 通过 Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/<包名>/<版本>/`；官方 Mod 首次同步时写入 `mods/.official.json`，清理旧版本，同一 id 只保留最高 semver。官方与第三方共用加载路径（ADR-0011）。macOS 数据目录为 `~/Library/Application Support/app.lore.desktop/mods/`，Android 为应用私有数据目录下的 `mods/`。
 
 `apps/app/src-tauri/.taurignore` 忽略 `bundled-mods/`，桌面 debug 构建优先读取源码树副本；`pnpm dev:mods` 重建产物后走 HMR 热重载，不触发 Tauri dev 重启。
 
@@ -87,19 +87,20 @@ pnpm lint:rust      # cargo clippy --workspace --all-targets -- -D warnings
 
 ## 5. 当前脚手架包含什么
 
-- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_chapter`（二进制帧）、`save_chapter`（原子写 + mtime 校验）、`list_mods` / `read_mod_file`（Mod 同步、路径校验，Android 用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
+- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_chapter`（二进制帧）、`save_chapter`（原子写 + 可选 mtime 校验，不核对即覆盖写）、`list_mods` / `read_mod_file`（Mod 同步、路径校验，Android 用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
 - `crates/lore-core` / `crates/lore-vault`：章节路径与编码规则、原子写、书库扫描（`.lore/book.json`、`正文/` 卷章）。
 - `packages/host`：`HostBridge`，唯一引用 `@tauri-apps/*`；生成类型在 `src/generated/`。
-- `packages/editor-kernel`：CM6 编辑器封装（章节语法装饰、组字冻结），导出 `CODEMIRROR_SHARED_MODULES`。
-- `packages/ui`：`useWorkbench` 状态、PC 三栏 / 移动端页面栈外壳、侧栏、状态栏、自动保存；`runtime.ts` 接收共享模块表并异步加载 Mod。
-- `packages/kernel`：Cordis 封装、错误上报、共享模块表、脚本加载（Blob 执行、同步 factory、导出规范化）、热重载、原版模式、`ctx.slots`。
-- `packages/mod-api`：清单 / 整合包 / 面板 schema、公开 slot 声明、`defineMod`、`SlotsApi`。
+- `packages/editor-kernel`：`EditorCore`（单个 `EditorView` + 每文档一个 `EditorState`，实现 `EditorBackend`；章节语法装饰、组字冻结），导出 `CODEMIRROR_SHARED_MODULES`。
+- `packages/ui`：PC 三栏 / 移动端页面栈外壳、侧栏、状态栏、确认弹窗；`useWorkbench` 只管书库状态并把 `documents` 快照绑定到 Vue；`runtime.ts` 创建 `EditorCore` 并 `attach` 给 `ctx.editor`，接收共享模块表后异步加载 Mod。
+- `packages/kernel`：Cordis 封装、错误上报、共享模块表、脚本加载（Blob 执行、同步 factory、导出规范化）、热重载、原版模式，以及根服务 `ctx.slots` / `ctx.commands` / `ctx.documents` / `ctx.editor`。
+- `packages/mod-api`：清单 / 整合包 / 面板 schema、公开 slot 声明、`defineMod`、`defineEvents`、命令契约、`documents` / `editor` 接口、`SlotsApi`。
 - `packages/ui-slots` / `packages/ui-renderer-vue`：框架无关 slot 核心与 Vue 渲染 / 错误边界。
 - `packages/mod-build`：tsdown 构建预设（注册脚本 + CJS 工厂、精确共享模块 external、子路径构建期报错、`keepNames`、sourcemap、`onlyImport`）。
-- `mods/word-count`：官方 Mod `@loreapp/mod-word-count`，通过 `statusbar.items` 与 `app.panels` 注册字数状态项和面板。
+- `mods/word-count`：官方 Mod `@loreapp/mod-word-count`，经 `ctx.documents` 读当前章字数，通过 `statusbar.items` 与 `app.panels` 注册字数状态项和面板。
+- `mods/dialogue`：官方 Mod `@loreapp/mod-dialogue`（对话分色），经 `ctx.editor` 注册装饰来源和主题扩展，带一条切换命令。
 - `scripts/gen-fixtures.mjs`：生成开发 / 性能测试书库；`scripts/sync-mod-resources.mjs`：原子同步官方 Mod 到 `apps/app/src-tauri/bundled-mods/` 并清理过期文件。
 
-尚未实现：编辑器扩展 API；普通文档视图与普通目录 UI、虚拟列表、SQLite 索引与搜索、快照 / 高亮 / 恢复日志、SAF 移动端书库访问。
+尚未实现：普通文档视图（`kind: "document"` 的配置还是空的）与普通目录 UI、虚拟列表、SQLite 索引与搜索、快照 / 高亮 / 恢复日志、冲突合并与文件监听、SAF 移动端书库访问。
 
 - Android 文件夹选择（开发期临时方案）：`tauri-plugin-dialog` 移动端不支持目录选择，`HostBridge` 捕获 `Folder picker is not implemented on mobile` 后改用 `dev_vault_dir` 返回的应用私有目录 `/data/user/0/app.lore.desktop/vault`。调试 APK 可用 `adb shell "run-as app.lore.desktop sh -c '...'"` 写入测试书库；正式方案是 SAF，见 `docs/architecture/mobile.md`（待写）。
 
