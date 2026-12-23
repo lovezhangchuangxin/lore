@@ -40,7 +40,7 @@
 
 - Mod 通过 `ctx.editor` 注册 CM6 扩展和装饰来源，不直接操作编辑器 DOM。`editor` 是 `@loreapp/kernel` 里的薄服务，CodeMirror 视图由 `@loreapp/editor-kernel` 的 `EditorCore` 持有（实现 `mod-api` 定义的 `EditorBackend`），两者在界面层装配：界面层创建运行时就把后端 `attach` 给服务（早于 Mod 加载），后端未挂载期间的注册先记下、挂载时一次转发。扩展由后端逐条校验（`checkExtension`），CodeMirror 加载不了的（例如对着另一份 `@codemirror/state` 构建的扩展）按归属 Mod 上报并丢弃，不影响该 Mod 的其他注册和之后打开的文档。同一视图类型下组合后的扩展集也校验（例如同一个 `Compartment` 出现两次），组合非法时丢弃最新的那条并按归属上报。
 - 注册和装饰来源都挂在调用方 Mod 的 fiber effect 上，卸载、热重载、原版模式挂起时自动撤销。注册可以指定 `kind`（`chapter` / `document`）只作用于一种视图；章节写作视图和普通文档视图分开配置，互不影响。
-- **一个视图，每文档一个 `EditorState`**：切标签用 `setState`，撤销历史随文档保留，滚动位置用 `scrollSnapshot()` 恢复。视图正在组字时切换，走销毁再重建视图的路径；首次显示的文档没有滚动快照，同样重建视图，从顶部开始。
+- **一个视图，每文档一个 `EditorState`**：切标签保留撤销历史；滚动位置用 `scrollSnapshot()` 加精确像素偏移恢复；视图聚焦或正在组字时销毁重建视图，避免 Android WebView 的原生 `InputConnection` 残留组字，其余情况用 `setState`。首次显示的长章节保持顶部并把光标放到首个正文行；失焦、切标签或关闭章节时丢弃未提交的 preedit，不写入文档。
 - Mod 扩展放在所有文档共用的一个 `Compartment` 里；注册或撤销时对每个已打开文档重新配置。
 - **装饰聚合**：内核只有一个聚合 ViewPlugin，按 `order` 依次调用所有装饰来源（只给可见行），合并成一份 `DecorationSet`；章节语法是第一个内置来源。组字期间只映射已有装饰、不重建，提交后再重建（IME-11、IME-12）。某个来源抛错或返回不合法的值时跳过它并按归属 Mod 上报（同一文档上的同一失败只报一次），不影响其他来源和宿主流程；不合法的值包括不是宿主 CodeMirror 的 `Decoration` 和超出文档范围的范围。CodeMirror 会停用抛错的插件，聚合插件因此对每个来源单独隔离。装饰依赖外部状态时由 Mod 调用 `invalidateDecorations()`。
 - 扩展随 Mod 卸载自动移除；装饰较多的 Mod 不能每次击键全量重建。

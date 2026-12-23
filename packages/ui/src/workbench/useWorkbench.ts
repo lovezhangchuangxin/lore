@@ -237,6 +237,8 @@ function createWorkbenchStore() {
     tree,
     errorMessage,
     chooseVault,
+    onBackButtonPress: bridge.onBackButtonPress,
+    exitApp: bridge.exitApp,
     isBookExpanded,
     toggleBook,
     bookChapterCount,

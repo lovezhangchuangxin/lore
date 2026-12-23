@@ -225,6 +225,9 @@ export async function installTauriMock(
               return state.nextVaultPath ?? firstVault;
             case "plugin:window|show":
             case "plugin:window|set_focus":
+            case "plugin:app|register_listener":
+            case "plugin:app|remove_listener":
+            case "plugin:app|exit":
               return undefined;
             case "scan_vault":
               return vaultTree;

@@ -69,12 +69,12 @@ Phase 1：Mod 运行时与界面骨架。
 
 **脚手架之后**
 
-4. **Mod 流程**：状态栏 slot 与侧栏 / 面板已由 `@loreapp/mod-word-count` 以构建产物动态加载打通；Kernel 单测与 e2e 覆盖共享模块表、热重载换 revision 无残留、原版模式挂起 / 恢复第三方 Mod；macOS 与 Android 模拟器验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。**待做**：`ctx.editor` 装饰扩展和 `ctx.documents` 已由 `@loreapp/mod-dialogue` 打通，e2e 覆盖了在着色对话内组字（[spikes/2026-12-23-editor-services.md](spikes/2026-12-23-editor-services.md)）；真机回归 IME-12 和切标签路径（IME-08 / 09 / 10 / 15），清单在该记录末尾。
+4. **Mod 流程**：状态栏 slot 与侧栏 / 面板已由 `@loreapp/mod-word-count` 以构建产物动态加载打通；Kernel 单测与 e2e 覆盖共享模块表、热重载换 revision 无残留、原版模式挂起 / 恢复第三方 Mod；macOS 与 Android 模拟器验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。`ctx.editor` 装饰扩展和 `ctx.documents` 已由 `@loreapp/mod-dialogue` 打通，e2e 覆盖了在着色对话内组字（[spikes/2026-12-23-editor-services.md](spikes/2026-12-23-editor-services.md)）；真机回归已通过 IME-12、切标签路径（IME-08 / 09 / 10 / 15）与 EP-25，结果见该记录末尾。
 5. **移动端原生功能**（Android 应用跑通后）：用 SAF（Storage Access Framework）选书库文件夹、接收分享的 TXT、朗读（按需）。
 
 每次验证写成 `docs/development/spikes/YYYY-MM-DD-<name>.md`：假设、步骤、环境（系统 / WebView / 输入法版本）、结果、结论和后续事项。
 
-> 首轮输入法验证已完成，不再冻结编辑器改动；涉及编辑器、焦点、窗口、菜单或 Mod 装饰的改动按 `docs/design/ime-matrix.md` 回归并写明。IME-11 的高亮部分待高亮实现后补测；`documents` / `editor` 服务（2026-12-23）之后的真机回归也还没做。
+> 首轮输入法验证已完成，不再冻结编辑器改动；涉及编辑器、焦点、窗口、菜单或 Mod 装饰的改动按 `docs/design/ime-matrix.md` 回归并写明。IME-11 的高亮部分待高亮实现后补测；`documents` / `editor` 服务（2026-12-23）之后的真机回归已完成（见 [spikes/2026-12-23-editor-services.md](spikes/2026-12-23-editor-services.md)）。
 
 ## 环境
 

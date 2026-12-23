@@ -51,6 +51,9 @@ test("切换标签后各章保留自己的撤销记录和滚动位置", async ({
   await page.keyboard.type("甲");
   await page.getByRole("button", { name: "第5章 长夜" }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第5章 长夜");
+  // A long chapter first opens at the top with its caret on the first body
+  // line; jump to the end to continue writing there for this scenario.
+  await page.keyboard.press(DOCUMENT_END_KEY);
   await page.keyboard.type("乙");
   // Let CodeMirror finish its scroll-to-cursor, then park mid-document.
   await page.waitForTimeout(300);
@@ -108,4 +111,22 @@ test("首次打开的章节从顶部开始显示", async ({ page }) => {
   await expect(page.locator(".cm-chapter-title")).toHaveText("第6章 再长");
   await expect.poll(() => scrollTop(page)).toBe(0);
   await expect(page.locator(".cm-content")).toContainText("再长第1段");
+  // The caret starts on the first visible body line, not off-screen at the end.
+  const caretInView = await page.evaluate(() => {
+    const scroller = document.querySelector(".cm-scroller")?.getBoundingClientRect();
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    if (!scroller || !range) {
+      return false;
+    }
+    const caret = range.getBoundingClientRect();
+    return (
+      range.startContainer.parentElement
+        ?.closest(".cm-line")
+        ?.textContent?.startsWith("再长第1段") === true &&
+      caret.top >= scroller.top &&
+      caret.bottom <= scroller.bottom
+    );
+  });
+  expect(caretInView).toBe(true);
 });

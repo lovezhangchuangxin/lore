@@ -126,6 +126,57 @@ describe("createEditorCore", () => {
     expect(core.getText(A)).toBe("甲");
   });
 
+  it("discards uncommitted preedit when the window loses key", () => {
+    const { parent, core, changes } = setup();
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    const view = viewOf(parent);
+    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    view.dispatch({
+      changes: { from: 1, insert: "zhong" },
+      selection: { anchor: 6 },
+      userEvent: "input.type.compose",
+    });
+    expect(core.getText(A)).toBe("甲");
+    expect(changes).toEqual([]);
+
+    core.blurContent();
+
+    expect(view.dom.isConnected).toBe(false);
+    const recreated = viewOf(parent);
+    expect(recreated.state.doc.toString()).toBe("甲");
+    expect(core.getText(A)).toBe("甲");
+    // Pinyin from the abandoned composition never reached the kernel.
+    expect(changes).toEqual([]);
+  });
+
+  it("discards preedit when switching tabs mid-composition", () => {
+    const { parent, core, changes } = setup();
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    core.openDocument(B, "乙");
+    const view = viewOf(parent);
+    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    view.dispatch({
+      changes: { from: 1, insert: "zhong" },
+      selection: { anchor: 6 },
+      userEvent: "input.type.compose",
+    });
+    expect(core.getText(A)).toBe("甲");
+
+    core.showDocument(B);
+
+    expect(core.getText(A)).toBe("甲");
+    expect(core.getText(B)).toBe("乙");
+    expect(viewOf(parent).state.doc.toString()).toBe("乙");
+    expect(changes).toEqual([]);
+
+    // Returning to A must not resurrect the abandoned pinyin.
+    core.showDocument(A);
+    expect(core.getText(A)).toBe("甲");
+    expect(viewOf(parent).state.doc.toString()).toBe("甲");
+  });
+
   it("shows a document for the first time in a fresh view, then switches in place", () => {
     const { parent, core } = setup();
     core.openDocument(A, "甲");

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { useSlotSnapshot } from "@loreapp/ui-renderer-vue";
 import { PanelMetaSchema, localizeText, type PanelMeta, type SlotEntry } from "@loreapp/mod-api";
@@ -16,6 +16,8 @@ const {
   loading,
   tree,
   chooseVault,
+  onBackButtonPress,
+  exitApp,
   activeId,
   selectChapter,
   activeTab,
@@ -95,9 +97,27 @@ function panelIcon(entry: SlotEntry): string {
   return panelMeta(entry)?.icon ?? "◆";
 }
 
+function hideKeyboard(): void {
+  runtime.editorCore.blurContent();
+  const active = document.activeElement;
+  if (
+    active instanceof HTMLElement &&
+    (active.isContentEditable || active.tagName === "INPUT" || active.tagName === "TEXTAREA")
+  ) {
+    active.blur();
+  }
+  // Make a quick second Back navigate while the IME hide animation runs.
+  if (document.documentElement.dataset.imeVisible === "true") {
+    document.documentElement.dataset.imeVisible = "false";
+  }
+}
+
 function togglePanelSheet(): void {
   if (panelEntries.value.length === 0) {
     return;
+  }
+  if (!panelSheetOpen.value) {
+    hideKeyboard();
   }
   if (activePanel.value === null) {
     activePanel.value = panelEntries.value[0]?.id ?? null;
@@ -186,11 +206,13 @@ async function continueBook(book: BookSummary): Promise<void> {
 }
 
 function backToLibrary(): void {
+  hideKeyboard();
   screen.value = { name: "library" };
   tocOpen.value = false;
 }
 
 function backToBook(): void {
+  hideKeyboard();
   if (bookRelPath.value !== null) {
     screen.value = { name: "book", bookRelPath: bookRelPath.value };
   } else {
@@ -202,6 +224,7 @@ function backToBook(): void {
 function toggleReadMode(): void {
   readMode.value = !readMode.value;
   if (readMode.value) {
+    hideKeyboard();
     // The kernel syncs status at most every 150 ms; re-read the live text now.
     readRevision.value += 1;
   } else {
@@ -212,6 +235,9 @@ function toggleReadMode(): void {
 }
 
 function toggleToc(): void {
+  if (!tocOpen.value) {
+    hideKeyboard();
+  }
   tocOpen.value = !tocOpen.value;
   if (tocOpen.value) {
     // Opening the sheet right after closing the last tab would show an empty list.
@@ -230,6 +256,54 @@ function closeOpenTab(id: string): void {
   closeTab(id);
   tocOpen.value = false;
 }
+
+let disposeBackButton: (() => void) | null = null;
+
+/** Android back walks the page stack; a focused editor first gives up the keyboard. */
+function handleBack(): void {
+  if (normalizePrompt.value) {
+    cancelNormalize();
+    return;
+  }
+  if (discardPrompt.value) {
+    cancelDiscardClose();
+    return;
+  }
+  if (panelSheetOpen.value) {
+    panelSheetOpen.value = false;
+    return;
+  }
+  if (tocOpen.value) {
+    tocOpen.value = false;
+    return;
+  }
+  if (screen.value.name === "chapter" && activeTab.value !== null) {
+    if (!readMode.value && document.documentElement.dataset.imeVisible === "true") {
+      hideKeyboard();
+      return;
+    }
+    backToBook();
+    return;
+  }
+  if (screen.value.name === "book" && selectedBook.value !== undefined) {
+    backToLibrary();
+    return;
+  }
+  void exitApp().catch((error: unknown) => {
+    console.warn("[lore:mobile] failed to exit on back", error);
+  });
+}
+
+onMounted(() => {
+  if (/Android/i.test(navigator.userAgent)) {
+    disposeBackButton = onBackButtonPress(handleBack);
+  }
+});
+
+onBeforeUnmount(() => {
+  disposeBackButton?.();
+  disposeBackButton = null;
+});
 </script>
 
 <template>

@@ -1,3 +1,4 @@
+import { onBackButtonPress, exit as exitApp } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -37,6 +38,10 @@ export interface HostBridge {
   listMods(): Promise<HostModEntry[]>;
   readModFile(modId: string, version: string, relativePath: string): Promise<string>;
   showMainWindow(): Promise<void>;
+  /** Listen for the Android back button; returns a disposer that restores default handling. */
+  onBackButtonPress(handler: () => void): () => void;
+  /** Exit the app (finishes the Android activity when the root page is left). */
+  exitApp(): Promise<void>;
 }
 
 function frameBytes(data: ArrayBuffer | Uint8Array | number[]): ArrayBuffer {
@@ -152,6 +157,37 @@ export function createHostBridge(): HostBridge {
       const window = getCurrentWindow();
       await window.show();
       await window.setFocus();
+    },
+
+    onBackButtonPress(handler) {
+      let disposed = false;
+      let unlisten: (() => void) | null = null;
+      onBackButtonPress(() => {
+        if (!disposed) {
+          handler();
+        }
+      })
+        .then((listener) => {
+          if (disposed) {
+            void listener.unregister();
+            return;
+          }
+          unlisten = () => {
+            void listener.unregister();
+          };
+        })
+        .catch((error: unknown) => {
+          console.warn("[lore:host] back button listener unavailable", error);
+        });
+      return () => {
+        disposed = true;
+        unlisten?.();
+        unlisten = null;
+      };
+    },
+
+    async exitApp() {
+      await exitApp(0);
     },
   };
 }

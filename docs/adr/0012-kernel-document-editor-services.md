@@ -28,8 +28,9 @@
 ### 3. 单视图 + 每文档 `EditorState`
 
 - `EditorCore` 只持有一个 `EditorView`；每个打开的文档保留自己的 `EditorState`，撤销历史是 state 字段，所以随文档保留。
-- 切标签用 `view.setState()`，切走时保存 `scrollSnapshot()`，切回后恢复。首次显示的文档没有快照，走销毁重建视图：`setState` 会保留滚动容器的偏移，并让浏览器把光标滚进视野，落点不可控；新视图从顶部开始，与原实现一致。
-- CodeMirror 6.44.4 的 `setState` 对进行中的输入法组字没有保护：切换时如果视图正在组字，改走销毁再重建视图的路径（即原实现每次切标签的做法，首轮 IME-10 验证通过）。
+- 切走时保存 `scrollSnapshot()` 和精确像素偏移，切回后先用快照定位；只有视口尺寸未变化时在下一帧恢复精确偏移，旋转或键盘尺寸变化后以快照按行定位。视图有焦点或正在组字时切标签销毁重建视图，否则用 `view.setState()`：CodeMirror 6.44.4 的 `setState` 对进行中的组字没有保护，且 Android / 百度输入法会把未提交的拼音留在 WebView 的 `InputConnection` 里而不发 DOM 组字事件，重建视图才能拿到干净的输入连接（首轮 IME-10 与真机回归验证通过）。
+- 首次显示或重新挂载的文档没有滚动快照：新视图从顶部开始，长章节若光标在视口外，把光标移到首个正文行，保证首次打开时光标可见、可直接输入。
+- 组字用 `compositionstart` / `compositionend` 跟踪；组字中的 preedit 不向内核上报。失焦、切标签、关闭章节、进入阅读模式或卸载时丢弃未提交的 preedit 并恢复组字前状态，重建成干净视图后不保存任何半截拼音。
 
 ### 4. 装饰聚合
 
@@ -65,7 +66,7 @@ Rust `save_chapter` 的 `expected_mtime_ms` 改为可选：`None` 表示不核�
 | `kernel` 直接依赖 `@codemirror/*` 并创建视图 | kernel 变成依赖 DOM，无法保持“只管生命周期和状态”                                                         |
 | `editor-kernel` 直接做成 Cordis `Service`    | 违反“`editor-kernel` 只用 CodeMirror 与 `mod-api` 类型”的依赖规则，渲染层无法替换                         |
 | 继续由外壳通过 slot 属性传文档数据           | 契约里出现两套数据通路，Mod 无法订阅变化，后续难以收回                                                    |
-| 组字中切标签先 blur 强制提交组字             | 行为随平台和输入法而异；销毁重建是已在真机验证过的路径                                                    |
+| 组字中切标签先 blur 强制提交组字             | 行为随平台和输入法而异；丢弃未提交 preedit 并销毁重建是已在真机验证过的路径                               |
 
 ## 重评触发条件
 

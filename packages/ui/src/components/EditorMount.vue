@@ -13,6 +13,8 @@ const mountEl = ref<HTMLElement | null>(null);
 // scroll position survive (ADR-0012).
 const editorCore = getWorkbenchRuntime().editorCore;
 let restoreFocusOnWindowFocus = false;
+let resizeObserver: ResizeObserver | null = null;
+let lastEditorSize = "";
 
 function editorOwnsFocus(): boolean {
   return editorCore.hasFocus();
@@ -21,8 +23,8 @@ function editorOwnsFocus(): boolean {
 /**
  * WKWebView can keep an IME composition alive when the window loses key
  * (minimize / app switch), leaving the input method stuck after returning.
- * Blurring the content DOM ends/cancels the composition while the window is
- * inactive, then we restore editor focus when the window becomes active again.
+ * The core discards the uncommitted preedit, rebuilds the view and blurs the
+ * content DOM while the window is inactive; focus is restored when it returns.
  */
 function onWindowBlur(): void {
   if (!editorOwnsFocus()) {
@@ -62,6 +64,26 @@ onMounted(() => {
   if (props.autofocus) {
     editorCore.focus();
   }
+
+  // Opening or closing the soft keyboard and rotating the device resize the
+  // editor area. Keep a focused caret visible after the new frame settles.
+  if (typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver((entries) => {
+      const box = entries[0]?.contentRect;
+      if (!box) {
+        return;
+      }
+      const size = `${Math.round(box.width)}x${Math.round(box.height)}`;
+      if (size === lastEditorSize) {
+        return;
+      }
+      lastEditorSize = size;
+      if (props.autofocus && editorCore.hasFocus()) {
+        editorCore.revealSelection();
+      }
+    });
+    resizeObserver.observe(mountEl.value);
+  }
 });
 
 watch(
@@ -82,6 +104,8 @@ function focus(): void {
 defineExpose({ focus });
 
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
   window.removeEventListener("blur", onWindowBlur);
   window.removeEventListener("focus", onWindowFocus);
   document.removeEventListener("visibilitychange", onVisibilityChange);

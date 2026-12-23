@@ -23,8 +23,18 @@ import type { DecorationSource } from "./decorations";
 
 const externalContent = Annotation.define<boolean>();
 
-/** `view.scrollSnapshot()` result: a scroll position to restore for the same document. */
+/** `view.scrollSnapshot()` result: a line-anchored scroll position. */
 type ScrollSnapshot = ReturnType<EditorView["scrollSnapshot"]>;
+
+interface SavedScroll {
+  /** Line-anchored position for layout changes while the document was away. */
+  readonly snapshot: ScrollSnapshot;
+  /** Exact pixel offset at stash time, applied after the snapshot measures. */
+  readonly top: number;
+  /** Viewport size when the offset was captured; a different layout uses the snapshot. */
+  readonly height: number;
+  readonly width: number;
+}
 
 export interface EditorCoreOptions {
   /** A transaction changed a document's text (not for `setContent`). */
@@ -43,20 +53,36 @@ export interface EditorCore extends EditorBackend {
   /** Current text of an open document, or `""`. */
   getText(id: string): string;
   hasFocus(): boolean;
-  /** End an in-progress IME composition, e.g. when the window loses key. */
+  /**
+   * Drop an in-progress IME composition and release input focus, e.g. when the
+   * window loses key. The uncommitted preedit is discarded, never saved.
+   */
   blurContent(): void;
+  /** Scroll the active selection into view, e.g. after the editor area was resized. */
+  revealSelection(): void;
 }
 
 interface DocEntry {
   state: EditorState;
   kind: EditorViewKind;
   /** Scroll position to restore when the document is shown again. */
-  scroll: ScrollSnapshot | null;
+  scroll: SavedScroll | null;
 }
 
 interface ViewConfig {
   readonly extensions: readonly Extension[];
   readonly providers: readonly EditorDecorationProvider[];
+}
+
+interface CompositionSnapshot {
+  readonly documentId: string | null;
+  /** State before the input method wrote its first preedit change. */
+  readonly state: EditorState;
+}
+
+interface DiscardedComposition {
+  readonly state: EditorState;
+  readonly scroll: SavedScroll;
 }
 
 /** Per-kind editor configuration; the document view plugs in here. */
@@ -73,6 +99,30 @@ function checkExtension(extension: Extension): void {
   EditorState.create({ extensions: [extension] });
 }
 
+function caretVisible(view: EditorView): boolean {
+  const scroller = view.scrollDOM.getBoundingClientRect();
+  if (scroller.height <= 0) {
+    return true;
+  }
+  const coords = view.coordsAtPos(view.state.selection.main.head);
+  return coords !== null && coords.top >= scroller.top && coords.bottom <= scroller.bottom;
+}
+
+/** Where the caret goes when a long chapter opens at the top for the first time. */
+function firstBodyPosition(doc: EditorState["doc"]): number {
+  if (doc.length === 0) {
+    return 0;
+  }
+  let lineNumber = 1;
+  if (doc.line(1).text.startsWith("# ")) {
+    lineNumber = 2;
+    while (lineNumber <= doc.lines && doc.line(lineNumber).text.trim() === "") {
+      lineNumber += 1;
+    }
+  }
+  return lineNumber <= doc.lines ? doc.line(lineNumber).from : 0;
+}
+
 export function createEditorCore(options: EditorCoreOptions): EditorCore {
   const modCompartment = new Compartment();
   const docs = new Map<string, DocEntry>();
@@ -81,6 +131,8 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   let modProviders: readonly EditorDecorationProvider[] = [];
   let view: EditorView | null = null;
   let activeId: string | null = null;
+  let composition: CompositionSnapshot | null = null;
+  let restoreFrame: number | null = null;
 
   const source: DecorationSource = {
     providers: () => {
@@ -98,6 +150,50 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     keymap.of([...defaultKeymap, ...historyKeymap]),
     createDecorationAggregator(source),
     EditorView.updateListener.of(handleUpdate),
+    EditorView.domEventHandlers({
+      compositionstart(_event, targetView) {
+        // A duplicate start while a composition is already live keeps the
+        // original snapshot; a stale snapshot left without compositionend is
+        // replaced by the current clean state.
+        if (targetView !== view || (composition !== null && targetView.composing)) {
+          return false;
+        }
+        // CodeMirror has not applied the preedit yet, so this is the clean
+        // document to restore if the composition has to be discarded.
+        composition = { documentId: activeId, state: targetView.state };
+        return false;
+      },
+      compositionend(_event, targetView) {
+        if (targetView !== view) {
+          return false;
+        }
+        const documentId = activeId;
+        composition = null;
+        // The confirmed text may reach CodeMirror on the next frame (Chrome
+        // Android batches DOM mutations after compositionend); reconcile the
+        // kernel once that flush has happened.
+        window.requestAnimationFrame(() => {
+          window.setTimeout(() => {
+            if (
+              view !== targetView ||
+              activeId !== documentId ||
+              documentId === null ||
+              composition !== null ||
+              targetView.composing
+            ) {
+              return;
+            }
+            const entry = docs.get(documentId);
+            if (entry === undefined) {
+              return;
+            }
+            entry.state = targetView.state;
+            options.onDocumentChange(documentId, targetView.state.doc.toString());
+          }, 0);
+        });
+        return false;
+      },
+    }),
   ];
 
   function modExtensionsFor(kind: EditorViewKind): Extension {
@@ -138,8 +234,21 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     if (activeId === null || entry === undefined) {
       return;
     }
-    entry.state = update.state;
-    if (update.docChanged && !update.transactions.some((tr) => tr.annotation(externalContent))) {
+    // If a platform drops compositionend, do not let a stale snapshot suppress
+    // saving every later edit; CodeMirror's own composing flag has already
+    // recovered by the time this update arrives.
+    if (composition !== null && !update.view.composing && !update.view.compositionStarted) {
+      composition = null;
+    }
+    const preedit = composition !== null || update.view.composing;
+    if (!preedit) {
+      entry.state = update.state;
+    }
+    if (
+      update.docChanged &&
+      !preedit &&
+      !update.transactions.some((tr) => tr.annotation(externalContent))
+    ) {
       options.onDocumentChange(activeId, update.state.doc.toString());
     }
     if (update.selectionSet || update.docChanged) {
@@ -154,6 +263,51 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     }
   }
 
+  function editorHasFocus(): boolean {
+    return view !== null && (view.hasFocus || view.dom.contains(document.activeElement));
+  }
+
+  function saveScroll(target: EditorView): SavedScroll {
+    return {
+      snapshot: target.scrollSnapshot(),
+      top: target.scrollDOM.scrollTop,
+      height: target.scrollDOM.clientHeight,
+      width: target.scrollDOM.clientWidth,
+    };
+  }
+
+  function cancelPendingRestore(): void {
+    if (restoreFrame !== null) {
+      window.cancelAnimationFrame(restoreFrame);
+      restoreFrame = null;
+    }
+  }
+
+  function sameViewport(target: EditorView, saved: SavedScroll): boolean {
+    return (
+      target.scrollDOM.clientHeight === saved.height && target.scrollDOM.clientWidth === saved.width
+    );
+  }
+
+  function restoreScroll(target: EditorView, saved: SavedScroll): void {
+    cancelPendingRestore();
+    const documentId = activeId;
+    target.dispatch({ effects: saved.snapshot });
+    // Off-screen decorations (like the larger title line) are only measured
+    // when visible, so the line-anchored snapshot can be a few pixels off after
+    // a restore. Re-apply the exact offset once that measure has run, but only
+    // when the viewport has not changed (rotation / keyboard) since saving.
+    if (!sameViewport(target, saved)) {
+      return;
+    }
+    restoreFrame = window.requestAnimationFrame(() => {
+      restoreFrame = null;
+      if (view === target && activeId === documentId && sameViewport(target, saved)) {
+        target.scrollDOM.scrollTop = saved.top;
+      }
+    });
+  }
+
   /** Remember the on-screen state of `id` before another document is shown or the view goes away. */
   function stash(id: string | null): void {
     const entry = id === null ? undefined : docs.get(id);
@@ -161,7 +315,47 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       return;
     }
     entry.state = view.state;
-    entry.scroll = view.scrollSnapshot();
+    entry.scroll = saveScroll(view);
+  }
+
+  /**
+   * Discard an in-progress composition and restore the state before its preedit.
+   * Returns the clean state and scroll snapshot when the DOM must be rebuilt.
+   */
+  function discardComposition(): DiscardedComposition | null {
+    if (view === null) {
+      composition = null;
+      return null;
+    }
+    if (composition === null && !view.composing && !view.compositionStarted) {
+      return null;
+    }
+    const snapshot = composition;
+    const entry = activeId === null ? undefined : docs.get(activeId);
+    // The entry keeps the last committed state: handleUpdate does not store
+    // preedit, so it is also the clean fallback when no snapshot was captured.
+    const base =
+      snapshot !== null && snapshot.documentId === activeId
+        ? snapshot.state
+        : (entry?.state ?? view.state);
+    const scroll = saveScroll(view);
+    composition = null;
+    if (entry !== undefined) {
+      // Preedit was never reported to the kernel; restoring the entry is all
+      // that is needed and the document stays clean.
+      entry.state = base;
+      entry.scroll = scroll;
+    }
+    return { state: base, scroll };
+  }
+
+  /** Keep a freshly opened long document at the top with a visible caret. */
+  function revealInitialCaret(target: EditorView): void {
+    if (caretVisible(target)) {
+      return;
+    }
+    target.dispatch({ selection: { anchor: firstBodyPosition(target.state.doc) } });
+    target.scrollDOM.scrollTop = 0;
   }
 
   function mount(parent: HTMLElement): void {
@@ -176,7 +370,9 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     view = new EditorView({ state: entry?.state ?? createState("", "chapter"), parent });
     if (entry?.scroll) {
       // Back after an unmount: the scroll position stashed then is still valid.
-      view.dispatch({ effects: entry.scroll });
+      restoreScroll(view, entry.scroll);
+    } else {
+      revealInitialCaret(view);
     }
   }
 
@@ -184,15 +380,29 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     if (view === null) {
       return;
     }
-    stash(activeId);
+    cancelPendingRestore();
+    const discarded = discardComposition();
+    if (discarded === null) {
+      stash(activeId);
+    }
+    composition = null;
+    view.contentDOM.blur();
     view.destroy();
     view = null;
   }
 
   /** Replace the view with a fresh one showing `state`, wherever `setState` is not safe. */
   function recreateView(state: EditorState): void {
+    cancelPendingRestore();
     const parent = view?.dom.parentElement ?? null;
-    view?.destroy();
+    const oldView = view;
+    composition = null;
+    if (oldView !== null) {
+      // Release the input method before the DOM disappears so an abandoned
+      // composition cannot be delivered to the replacement view.
+      oldView.contentDOM.blur();
+      oldView.destroy();
+    }
     view = parent === null ? null : new EditorView({ state, parent });
   }
 
@@ -202,13 +412,22 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     // never be shown or edited again.
     const wasEmpty = activeId === null;
     const wasShowing = activeId === id;
+    const activeComposition = wasShowing && view !== null && composition !== null;
+    // The old entry is being replaced, so its preedit must not be restored or
+    // reported to the kernel: the file just read is the new truth.
+    if (wasShowing) {
+      composition = null;
+    }
     docs.set(id, { state: createState(text, kind), kind, scroll: null });
     if (view !== null && (wasEmpty || wasShowing)) {
       activeId = id;
       const state = docs.get(id)?.state ?? view.state;
       // Same guard as `showDocument`: `setState` has none for a composition.
-      if (view.composing) {
+      if (wasEmpty || activeComposition || view.composing || view.compositionStarted) {
         recreateView(state);
+        if (view !== null) {
+          revealInitialCaret(view);
+        }
       } else {
         view.setState(state);
       }
@@ -221,30 +440,56 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       return;
     }
     const previous = activeId;
-    activeId = id;
     if (view === null || previous === id) {
+      activeId = id;
       return;
     }
-    stash(previous);
+    // On Android the IME may hold preedit text in the WebView input connection
+    // without DOM composition events, so a focused view is never reused across
+    // documents; the fresh view gets a fresh input connection.
+    const focused = editorHasFocus();
+    const discarded = discardComposition();
+    if (discarded === null) {
+      stash(previous);
+    }
+    activeId = id;
     // The snapshot records where the document left off; restore it afterwards.
     const scroll = entry.scroll;
-    if (view.composing || scroll === null) {
+    if (
+      discarded !== null ||
+      focused ||
+      view.composing ||
+      view.compositionStarted ||
+      scroll === null
+    ) {
       // `setState` has no guard for an in-progress IME composition. It also
       // keeps the scroller's offset and lets the browser reveal the caret, so
       // a document shown for the first time would land anywhere but its start.
-      // Recreate the view instead: the tab-switch path verified on devices so
-      // far, and a fresh view opens at the top.
+      // Recreate the view instead: a fresh view opens at the top.
       recreateView(entry.state);
-      if (view !== null && scroll !== null) {
-        view.dispatch({ effects: scroll });
+      if (view !== null) {
+        if (scroll !== null) {
+          restoreScroll(view, scroll);
+        } else {
+          revealInitialCaret(view);
+        }
       }
       return;
     }
     view.setState(entry.state);
-    view.dispatch({ effects: scroll });
+    restoreScroll(view, scroll);
   }
 
   function closeDocument(id: string): void {
+    if (activeId === id && view !== null) {
+      const discarded = discardComposition();
+      if (discarded !== null) {
+        recreateView(discarded.state);
+        if (view !== null) {
+          restoreScroll(view, discarded.scroll);
+        }
+      }
+    }
     docs.delete(id);
     if (activeId === id) {
       activeId = null;
@@ -323,10 +568,36 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       return docs.get(id)?.state.doc.toString() ?? "";
     },
     hasFocus() {
-      return view !== null && (view.hasFocus || view.dom.contains(document.activeElement));
+      return editorHasFocus();
     },
     blurContent() {
+      if (view === null) {
+        return;
+      }
+      const discarded = discardComposition();
+      if (discarded !== null) {
+        recreateView(discarded.state);
+        if (view !== null) {
+          restoreScroll(view, discarded.scroll);
+        }
+      }
       view?.contentDOM.blur();
+    },
+    revealSelection() {
+      // Dispatching a scroll transaction while the IME is composing can
+      // restart the input connection and drop the preedit (e.g. on rotation).
+      if (
+        view === null ||
+        composition !== null ||
+        view.composing ||
+        view.compositionStarted ||
+        caretVisible(view)
+      ) {
+        return;
+      }
+      view.dispatch({
+        effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "nearest" }),
+      });
     },
     openDocument,
     showDocument,
