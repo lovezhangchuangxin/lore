@@ -18,6 +18,7 @@ export {
   DocumentsService,
   type DocumentsSession,
   type DocumentStore,
+  type FlushPurpose,
   type FlushResult,
   type SaveDocumentInput,
   type StoredDocument,

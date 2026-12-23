@@ -601,12 +601,219 @@ describe("DocumentsService", () => {
     expect(refused.ok).toBe(false);
     if (!refused.ok) {
       expect(refused.reason).toContain("保存失败");
+      expect(refused.reason).toContain("切换书库");
     }
 
     expect(() => documents.attachVault("/other", store)).toThrow(/close all documents/);
     documents.detachVault();
     expect(documents.getVaultPath()).toBeNull();
     expect(documents.snapshot().tabs).toHaveLength(0);
+    await kernel.dispose();
+  });
+
+  it("flushes before exiting and refuses while a decision or failed save remains", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({
+      [CHAPTER_A]: { content: "A" },
+      [CHAPTER_B]: { content: "B", encoding: "GBK", newline: "crlf" },
+    });
+    documents.attachVault("/vault", store);
+
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "A 改");
+    expect(await documents.flushAll("exit")).toEqual({ ok: true });
+    expect(store.saved.at(-1)).toMatchObject({ relPath: CHAPTER_A, content: "A 改" });
+
+    await documents.open(CHAPTER_B);
+    documents.updateContent(CHAPTER_B, "B 改");
+    const needsDecision = await documents.flushAll("exit");
+    expect(needsDecision.ok).toBe(false);
+    if (!needsDecision.ok) {
+      expect(needsDecision.reason).toContain("确认");
+      expect(needsDecision.reason).toContain("退出");
+    }
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_B).pending).toBe("normalize");
+    expect(await documents.acceptNormalization(CHAPTER_B)).toBe(true);
+
+    store.conflictNext = true;
+    documents.updateContent(CHAPTER_B, "B 再改");
+    const failed = await documents.flushAll("exit");
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.reason).toContain("未能写入");
+      expect(failed.reason).toContain("外部修改");
+      expect(failed.reason).toContain("退出");
+    }
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_B).saveState).toBe("error");
+
+    const savesBefore = store.saved.length;
+    const stillFailed = await documents.flushAll("exit");
+    expect(stillFailed.ok).toBe(false);
+    if (!stillFailed.ok) {
+      expect(stillFailed.reason).toContain("保存失败");
+      expect(stillFailed.reason).toContain("退出");
+    }
+    expect(store.saved).toHaveLength(savesBefore);
+    await kernel.dispose();
+  });
+
+  it("re-checks earlier tabs when their text changes while a later tab saves", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "A" }, [CHAPTER_B]: { content: "B" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    await documents.open(CHAPTER_B);
+    documents.updateContent(CHAPTER_B, "B 改");
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const save = store.save.bind(store);
+    store.save = async (input) => {
+      if (input.relPath === CHAPTER_B) {
+        await held;
+      }
+      return save(input);
+    };
+
+    const flushing = documents.flushAll("exit");
+    // B's save is in progress; A was already checked clean before this edit.
+    documents.updateContent(CHAPTER_A, "A 改");
+    release();
+
+    expect(await flushing).toEqual({ ok: true });
+    expect(store.saved.map((input) => [input.relPath, input.content])).toEqual([
+      [CHAPTER_B, "B 改"],
+      [CHAPTER_A, "A 改"],
+    ]);
+    expect(documents.getText(CHAPTER_A)).toBe("A 改");
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "saved",
+      hasUnsaved: false,
+    });
+    await kernel.dispose();
+  });
+
+  it("writes text changed during its own save before reporting success", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "A" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "A1");
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const save = store.save.bind(store);
+    store.save = async (input) => {
+      if (input.content === "A1") {
+        await held;
+      }
+      return save(input);
+    };
+
+    const flushing = documents.flushAll("exit");
+    documents.updateContent(CHAPTER_A, "A2");
+    release();
+
+    expect(await flushing).toEqual({ ok: true });
+    expect(store.saved.map((input) => input.content)).toEqual(["A1", "A2"]);
+    expect(documents.getText(CHAPTER_A)).toBe("A2");
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "saved",
+      hasUnsaved: false,
+    });
+    await kernel.dispose();
+  });
+
+  it("does not start another write when joining an in-flight save that fails", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "A" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "A 改");
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const writes: string[] = [];
+    store.save = async (input) => {
+      writes.push(input.content);
+      await held;
+      throw { code: "conflict", message: "file changed on disk" };
+    };
+
+    const firstSave = documents.save(CHAPTER_A);
+    const flushing = documents.flushAll("exit");
+    release();
+
+    expect(await firstSave).toBe(false);
+    const result = await flushing;
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toContain("未能写入");
+      expect(result.reason).toContain("外部修改");
+      expect(result.reason).toContain("退出");
+    }
+    expect(writes).toEqual(["A 改"]);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).saveState).toBe("error");
+    await kernel.dispose();
+  });
+
+  it("refuses a pending confirmation even when the text was reverted to saved", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({
+      [CHAPTER_B]: { content: "B", encoding: "GBK", newline: "crlf" },
+    });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_B);
+
+    documents.updateContent(CHAPTER_B, "B 改");
+    expect(await documents.save(CHAPTER_B)).toBe(false);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_B).pending).toBe("normalize");
+    documents.updateContent(CHAPTER_B, "B");
+
+    const refused = await documents.flushAll("exit");
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.reason).toContain("未完成的确认");
+      expect(refused.reason).toContain("退出");
+    }
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_B).pending).toBe("normalize");
+    expect(store.saved).toHaveLength(0);
+    await kernel.dispose();
+  });
+
+  it("refuses to exit while a discard confirmation is open", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "A" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A, { title: "第1章 初入" });
+    store.conflictNext = true;
+    documents.updateContent(CHAPTER_A, "A 改");
+
+    await documents.close(CHAPTER_A);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).pending).toBe("discard");
+    const savesBefore = store.saved.length;
+
+    const refused = await documents.flushAll("exit");
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.reason).toContain("第1章 初入");
+      expect(refused.reason).toContain("确认");
+      expect(refused.reason).toContain("退出");
+    }
+    expect(store.saved).toHaveLength(savesBefore);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).pending).toBe("discard");
     await kernel.dispose();
   });
 

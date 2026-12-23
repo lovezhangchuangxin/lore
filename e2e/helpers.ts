@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 
 import type { WorkbenchRuntime } from "../packages/ui/src/runtime";
 import type { SlotName } from "../packages/ui-slots/src/index";
-import { DEFAULT_BOOK_NAME, type MockState } from "./fixtures/tauri-mock";
+import { DEFAULT_BOOK_NAME, type MockEmitter, type MockState } from "./fixtures/tauri-mock";
 
 export const UNDO_KEY = process.platform === "darwin" ? "Meta+z" : "Control+z";
 export const DOCUMENT_END_KEY = process.platform === "darwin" ? "Meta+End" : "Control+End";
@@ -11,6 +11,16 @@ type TestRuntime = Pick<WorkbenchRuntime, "errors" | "kernel">;
 
 export function mockState(page: Page): Promise<MockState> {
   return page.evaluate(() => (window as unknown as { __loreMock: MockState }).__loreMock);
+}
+
+export function mockEmit(page: Page, event: keyof MockEmitter, times = 1): Promise<void> {
+  return page.evaluate(
+    ({ event: name, times: count }) => {
+      const emitter = (window as unknown as { __loreMockEmit: MockEmitter }).__loreMockEmit;
+      emitter[name](count);
+    },
+    { event, times },
+  );
 }
 
 export async function setConflictNext(page: Page, value = true): Promise<void> {

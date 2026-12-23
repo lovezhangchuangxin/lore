@@ -289,9 +289,8 @@ function handleBack(): void {
     backToLibrary();
     return;
   }
-  void exitApp().catch((error: unknown) => {
-    console.warn("[lore:mobile] failed to exit on back", error);
-  });
+  // Exiting flushes every open edit first and stays in the app on failure.
+  void exitApp();
 }
 
 onMounted(() => {

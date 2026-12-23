@@ -6,6 +6,7 @@ import type { DocumentId, DocumentsSnapshot, DocumentStatus } from "@loreapp/mod
 
 import { getWorkbenchRuntime } from "../runtime";
 import { createDocumentStore } from "./document-store";
+import { createExitGate } from "./exit-gate";
 import { createSessionStore } from "./sessions";
 
 const VAULT_STORAGE_KEY = "lore.vaultPath";
@@ -55,7 +56,9 @@ function createWorkbenchStore() {
   const bridge = createHostBridge();
   // Document state lives in the kernel; this store only binds its snapshots to
   // Vue and keeps vault-level state (ADR-0012).
-  const documents = getWorkbenchRuntime().kernel.documents;
+  const runtime = getWorkbenchRuntime();
+  const documents = runtime.kernel.documents;
+  const editorCore = runtime.editorCore;
   const sessionStore = createSessionStore();
   // While a stored session is reopened, every opened tab publishes a snapshot;
   // none of them may replace the stored session yet.
@@ -119,12 +122,39 @@ function createWorkbenchStore() {
 
   /** Flush every edit before leaving the vault; refuses when one cannot be written. */
   async function leaveCurrentVault(): Promise<boolean> {
+    await editorCore.flushPendingChanges();
     const result = await documents.flushAll();
     if (!result.ok) {
       errorMessage.value = result.reason;
       return false;
     }
     return true;
+  }
+
+  const exitGate = createExitGate({
+    flush: async () => {
+      await editorCore.flushPendingChanges();
+      return documents.flushAll("exit");
+    },
+    onStart: () => {
+      errorMessage.value = null;
+    },
+    onRefused: (reason) => {
+      errorMessage.value = reason;
+    },
+    onError: (message, error) => {
+      errorMessage.value = `${message}：${errorText(error)}`;
+    },
+  });
+
+  /** Flush all edits, then destroy the desktop window when nothing is left unsaved. */
+  function closeWindow(): Promise<boolean> {
+    return exitGate.request(() => bridge.destroyWindow(), "关闭窗口失败");
+  }
+
+  /** Flush all edits before exiting the app (Android root page back, desktop Quit). */
+  function exitApp(): Promise<boolean> {
+    return exitGate.request(() => bridge.exitApp(), "退出应用失败");
   }
 
   async function loadVault(path: string): Promise<void> {
@@ -238,7 +268,10 @@ function createWorkbenchStore() {
     errorMessage,
     chooseVault,
     onBackButtonPress: bridge.onBackButtonPress,
-    exitApp: bridge.exitApp,
+    onCloseRequested: bridge.onCloseRequested,
+    onQuitRequested: bridge.onQuitRequested,
+    closeWindow,
+    exitApp,
     isBookExpanded,
     toggleBook,
     bookChapterCount,

@@ -19,6 +19,8 @@ const AUTOSAVE_DELAY_MS = 2000;
 const STATUS_SYNC_DELAY_MS = 150;
 /** Upper bound on tabs reopened from a stored session. */
 const MAX_RESTORED_TABS = 20;
+/** Re-check passes so edits made while a later tab saves are also written. */
+const MAX_FLUSH_PASSES = 4;
 const CONFLICT_MESSAGE = "文件已在外部修改。为保护你的内容，本次没有写入磁盘。";
 const SAVED_ENCODING: DocumentEncoding = {
   encoding: "UTF-8",
@@ -55,6 +57,9 @@ export interface DocumentsSession {
 }
 
 export type FlushResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+/** Why the shell is flushing: wording tells the user what was cancelled. */
+export type FlushPurpose = "switch-vault" | "exit";
 
 interface SaveOptions {
   readonly overwrite: boolean;
@@ -412,27 +417,73 @@ export class DocumentsService extends Service implements DocumentsApi {
     }
   }
 
-  /** Save everything before leaving the vault; refuses when any edit cannot be written. */
-  async flushAll(): Promise<FlushResult> {
-    // Copy: awaits inside the loop let the tab list change underneath it.
-    for (const id of Array.from(this.order)) {
-      const doc = this.docs.get(id);
-      if (!doc || doc.content === doc.savedContent) {
-        continue;
+  /** Save everything before leaving the vault or exiting; refuses when any edit cannot be written. */
+  async flushAll(purpose: FlushPurpose = "switch-vault"): Promise<FlushResult> {
+    const action = purpose === "exit" ? "退出" : "切换书库";
+    const pendingRefusal = (doc: DocRecord): FlushResult => ({
+      ok: false,
+      reason:
+        doc.content !== doc.savedContent
+          ? `“${doc.title}”有未保存的修改需要你先确认，已取消${action}。`
+          : `“${doc.title}”有未完成的确认需要你先回应，已取消${action}。`,
+    });
+    for (let pass = 0; pass < MAX_FLUSH_PASSES; pass += 1) {
+      // An open confirmation owns the user's decision; never discard or
+      // accept it on their behalf just because the shell is leaving.
+      for (const id of Array.from(this.order)) {
+        const doc = this.docs.get(id);
+        if (doc?.pending != null) {
+          return pendingRefusal(doc);
+        }
       }
-      if (doc.saveState === "error") {
-        return { ok: false, reason: "当前书库有保存失败的标签，已取消切换书库。请先处理该标签。" };
+      let dirty = false;
+      // Copy: awaits inside the loop let the tab list change underneath it.
+      for (const id of Array.from(this.order)) {
+        const doc = this.docs.get(id);
+        if (!doc) {
+          continue;
+        }
+        if (doc.pending !== null) {
+          return pendingRefusal(doc);
+        }
+        if (doc.content === doc.savedContent) {
+          continue;
+        }
+        dirty = true;
+        if (doc.saveState === "error") {
+          return {
+            ok: false,
+            reason: `当前书库有保存失败的标签：“${doc.title}”，已取消${action}。请先处理该标签。`,
+          };
+        }
+        await this.saveRecord(id, { overwrite: false, bypassNormalization: false });
+        const current = this.docs.get(id);
+        if (!current) {
+          continue;
+        }
+        if (current.pending !== null) {
+          return pendingRefusal(current);
+        }
+        if (current.saveState === "error") {
+          const detail = current.saveError?.replace(/[。.!！\s]+$/u, "");
+          return {
+            ok: false,
+            reason: detail
+              ? `“${current.title}”的修改未能写入磁盘：${detail}。已取消${action}。`
+              : `“${current.title}”的修改未能写入磁盘，已取消${action}。`,
+          };
+        }
+        // Still dirty means the text changed while saving; the next pass
+        // saves (or joins the in-flight save of) the newer text.
       }
-      await this.saveRecord(id, { overwrite: false, bypassNormalization: false });
-      const current = this.docs.get(id);
-      if (current?.pending != null) {
-        return { ok: false, reason: "有未保存的修改需要你先确认，已取消切换书库。" };
-      }
-      if (current && current.content !== current.savedContent) {
-        return { ok: false, reason: "有未保存的修改未能写入磁盘，已取消切换书库。" };
+      if (!dirty) {
+        return { ok: true };
       }
     }
-    return { ok: true };
+    return {
+      ok: false,
+      reason: `保存期间正文仍在变化，已取消${action}。请稍后再试。`,
+    };
   }
 
   closeAll(): void {
@@ -730,7 +781,9 @@ export class DocumentsService extends Service implements DocumentsApi {
     if (doc.saving !== null) {
       await doc.saving;
       const again = this.docs.get(id);
-      if (again && again.content !== again.savedContent) {
+      // A failed save needs an explicit user decision; retrying here would
+      // hammer the disk again (and a conflict would fail with the same mtime).
+      if (again && again.saveState !== "error" && again.content !== again.savedContent) {
         return this.saveRecord(id, options);
       }
       return this.isSettled(again);

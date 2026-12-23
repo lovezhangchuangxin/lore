@@ -26,6 +26,17 @@ export interface MockState {
   nextVaultPath: string | null;
   /** Chapter paths `open_chapter` reports as missing, as if deleted outside the app. */
   deleted: string[];
+  /** Native window destroy requests received through `plugin:window|destroy`. */
+  windowDestroyed: number;
+  /** App exit requests received through `plugin:app|exit`. */
+  appExited: number;
+}
+
+/** Simulate native events delivered to the WebView. */
+export interface MockEmitter {
+  windowClose(times?: number): void;
+  appQuit(times?: number): void;
+  backButton(times?: number): void;
 }
 
 export interface MockChapterSummary {
@@ -200,8 +211,74 @@ export async function installTauriMock(
         conflictNext: false,
         nextVaultPath: null,
         deleted: [],
+        windowDestroyed: 0,
+        appExited: 0,
       };
       (window as unknown as { __loreMock: MockState }).__loreMock = state;
+
+      const callbacks = new Map<number, (payload: unknown) => void>();
+      let nextCallback = 1;
+      const eventListeners = new Map<number, { event: string; handler: number }>();
+      let nextEventId = 1;
+      const appListeners = new Map<string, Set<number>>();
+      const channelIndices = new Map<number, number>();
+
+      const emitPluginEvent = (event: string, payload: unknown = null): void => {
+        for (const [id, listener] of Array.from(eventListeners)) {
+          if (listener.event !== event) {
+            continue;
+          }
+          callbacks.get(listener.handler)?.({ event, id, payload });
+        }
+      };
+
+      const emitBackButton = (): void => {
+        for (const channelId of Array.from(appListeners.get("back-button") ?? [])) {
+          const index = channelIndices.get(channelId) ?? 0;
+          channelIndices.set(channelId, index + 1);
+          callbacks.get(channelId)?.({ index, message: { canGoBack: false } });
+        }
+      };
+
+      const emitter: MockEmitter = {
+        windowClose(times = 1) {
+          for (let index = 0; index < times; index += 1) {
+            emitPluginEvent("tauri://close-requested");
+          }
+        },
+        appQuit(times = 1) {
+          for (let index = 0; index < times; index += 1) {
+            emitPluginEvent("lore://quit-requested");
+          }
+        },
+        backButton(times = 1) {
+          for (let index = 0; index < times; index += 1) {
+            emitBackButton();
+          }
+        },
+      };
+
+      const removeEventListener = (eventId: number): void => {
+        const listener = eventListeners.get(eventId);
+        if (!listener) {
+          return;
+        }
+        eventListeners.delete(eventId);
+        callbacks.delete(listener.handler);
+      };
+
+      const windowMocks = window as unknown as {
+        __loreMockEmit: MockEmitter;
+        __TAURI_EVENT_PLUGIN_INTERNALS__: {
+          unregisterListener(event: string, eventId: number): void;
+        };
+      };
+      windowMocks.__loreMockEmit = emitter;
+      windowMocks.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+        unregisterListener(_event: string, eventId: number) {
+          removeEventListener(eventId);
+        },
+      };
 
       const encoder = new TextEncoder();
       const frame = (meta: Record<string, unknown>, content: string): ArrayBuffer => {
@@ -216,8 +293,20 @@ export async function installTauriMock(
 
       const internals = {
         metadata: { currentWindow: { label: "main" } },
-        transformCallback: () => 0,
-        unregisterCallback: () => undefined,
+        transformCallback: (callback: (payload: unknown) => void, once = false) => {
+          const id = nextCallback;
+          nextCallback += 1;
+          callbacks.set(id, (payload) => {
+            if (once) {
+              callbacks.delete(id);
+            }
+            callback(payload);
+          });
+          return id;
+        },
+        unregisterCallback: (id: number) => {
+          callbacks.delete(id);
+        },
         convertFileSrc: (path: string) => path,
         invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
           switch (cmd) {
@@ -225,9 +314,43 @@ export async function installTauriMock(
               return state.nextVaultPath ?? firstVault;
             case "plugin:window|show":
             case "plugin:window|set_focus":
-            case "plugin:app|register_listener":
-            case "plugin:app|remove_listener":
+              return undefined;
+            case "plugin:window|destroy":
+              state.windowDestroyed += 1;
+              return undefined;
+            case "plugin:event|listen": {
+              const eventId = nextEventId;
+              nextEventId += 1;
+              eventListeners.set(eventId, {
+                event: String(args.event),
+                handler: Number(args.handler),
+              });
+              return eventId;
+            }
+            case "plugin:event|unlisten":
+              removeEventListener(Number(args.eventId));
+              return undefined;
+            case "plugin:app|register_listener": {
+              const event = String(args.event);
+              const handler = args.handler as { id?: unknown } | undefined;
+              const channelId = Number(handler?.id);
+              if (Number.isFinite(channelId)) {
+                const ids = appListeners.get(event) ?? new Set<number>();
+                ids.add(channelId);
+                appListeners.set(event, ids);
+              }
+              return undefined;
+            }
+            case "plugin:app|remove_listener": {
+              const event = String(args.event);
+              const channelId = Number(args.channelId);
+              appListeners.get(event)?.delete(channelId);
+              channelIndices.delete(channelId);
+              callbacks.delete(channelId);
+              return undefined;
+            }
             case "plugin:app|exit":
+              state.appExited += 1;
               return undefined;
             case "scan_vault":
               return vaultTree;

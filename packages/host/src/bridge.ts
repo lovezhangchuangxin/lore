@@ -1,5 +1,6 @@
 import { onBackButtonPress, exit as exitApp } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 
@@ -38,6 +39,15 @@ export interface HostBridge {
   listMods(): Promise<HostModEntry[]>;
   readModFile(modId: string, version: string, relativePath: string): Promise<string>;
   showMainWindow(): Promise<void>;
+  /**
+   * Listen for native window close requests. The request is kept pending until
+   * the shell flushes edits and explicitly calls `destroyWindow()`.
+   */
+  onCloseRequested(handler: () => void): () => void;
+  /** Close the current window after its close request was accepted. */
+  destroyWindow(): Promise<void>;
+  /** Listen for the desktop app menu / macOS Quit shortcut. */
+  onQuitRequested(handler: () => void): () => void;
   /** Listen for the Android back button; returns a disposer that restores default handling. */
   onBackButtonPress(handler: () => void): () => void;
   /** Exit the app (finishes the Android activity when the root page is left). */
@@ -92,6 +102,18 @@ export function decodeOpenChapterFrame(data: ArrayBuffer | Uint8Array | number[]
   const meta = header as unknown as OpenChapterMeta;
   const contentBytes = new Uint8Array(buffer, 4 + headerLength);
   return { meta, content: decoder.decode(contentBytes) };
+}
+
+function runDisposer(dispose: () => unknown): void {
+  try {
+    // Tauri's unlisten functions are actually async even though the public
+    // type is `() => void`; a rejected cleanup must not go unhandled.
+    void Promise.resolve(dispose()).catch((error: unknown) => {
+      console.warn("[lore:host] listener cleanup failed", error);
+    });
+  } catch (error) {
+    console.warn("[lore:host] listener cleanup failed", error);
+  }
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -159,30 +181,99 @@ export function createHostBridge(): HostBridge {
       await window.setFocus();
     },
 
+    onCloseRequested(handler) {
+      let disposed = false;
+      let unlisten: (() => void) | null = null;
+      void (async () => {
+        try {
+          const dispose = await getCurrentWindow().onCloseRequested((event) => {
+            if (disposed) {
+              return;
+            }
+            // Keep the window alive until the shell has flushed every edit and
+            // called destroyWindow(); destroying here would skip the flush.
+            event.preventDefault();
+            handler();
+          });
+          if (disposed) {
+            runDisposer(dispose);
+            return;
+          }
+          unlisten = dispose;
+        } catch (error) {
+          // Also catches getCurrentWindow() throwing outside Tauri (browser dev).
+          console.warn("[lore:host] close-requested listener unavailable", error);
+        }
+      })();
+      return () => {
+        disposed = true;
+        const dispose = unlisten;
+        unlisten = null;
+        if (dispose !== null) {
+          runDisposer(dispose);
+        }
+      };
+    },
+
+    async destroyWindow() {
+      await getCurrentWindow().destroy();
+    },
+
+    onQuitRequested(handler) {
+      let disposed = false;
+      let unlisten: (() => void) | null = null;
+      void (async () => {
+        try {
+          const dispose = await listen("lore://quit-requested", () => {
+            if (!disposed) {
+              handler();
+            }
+          });
+          if (disposed) {
+            runDisposer(dispose);
+            return;
+          }
+          unlisten = dispose;
+        } catch (error) {
+          console.warn("[lore:host] quit-requested listener unavailable", error);
+        }
+      })();
+      return () => {
+        disposed = true;
+        const dispose = unlisten;
+        unlisten = null;
+        if (dispose !== null) {
+          runDisposer(dispose);
+        }
+      };
+    },
+
     onBackButtonPress(handler) {
       let disposed = false;
       let unlisten: (() => void) | null = null;
-      onBackButtonPress(() => {
-        if (!disposed) {
-          handler();
-        }
-      })
-        .then((listener) => {
+      void (async () => {
+        try {
+          const listener = await onBackButtonPress(() => {
+            if (!disposed) {
+              handler();
+            }
+          });
           if (disposed) {
-            void listener.unregister();
+            runDisposer(() => listener.unregister());
             return;
           }
-          unlisten = () => {
-            void listener.unregister();
-          };
-        })
-        .catch((error: unknown) => {
+          unlisten = () => runDisposer(() => listener.unregister());
+        } catch (error) {
           console.warn("[lore:host] back button listener unavailable", error);
-        });
+        }
+      })();
       return () => {
         disposed = true;
-        unlisten?.();
+        const dispose = unlisten;
         unlisten = null;
+        if (dispose !== null) {
+          dispose();
+        }
       };
     },
 

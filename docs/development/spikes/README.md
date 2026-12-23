@@ -9,3 +9,4 @@
 | 2026-12-23 | [2026-12-23-ime.md](2026-12-23-ime.md)                         | 首轮中文输入法真机验证（macOS + Android）                                   | 通过（无阻断问题；已记录环境与回归结果，Android 旋转取消未提交组字为已接受差异） |
 | 2026-12-23 | [2026-12-23-mod-loader.md](2026-12-23-mod-loader.md)           | Mod 共享模块表、工厂脚本动态加载、热重载、原版模式与平台验证                | 通过（macOS + Android 模拟器；限制见报告）                                       |
 | 2026-12-23 | [2026-12-23-editor-services.md](2026-12-23-editor-services.md) | `documents` / `editor` 内核服务、每文档撤销与滚动、Mod 装饰聚合（ADR-0012） | 单测 / e2e 通过；macOS 与 Android 真机输入法回归通过（限制见报告）               |
+| 2026-12-23 | [2026-12-23-exit-flush.md](2026-12-23-exit-flush.md)           | 关闭窗口 / 桌面退出 / Android 根页返回前 flush 与保存失败保护               | 单测 / e2e 通过；桌面与 Android 真机人工走查待补                                 |

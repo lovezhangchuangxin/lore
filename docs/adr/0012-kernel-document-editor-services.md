@@ -17,6 +17,7 @@
 - Mod 面向 `DocumentsApi`：`events`、`snapshot()`、`getText()`、`getActiveId()`、`open()`、`activate()`、`close()`、`save(id, { overwrite? })`。事件为 `open` / `activate` / `change`（打字触发的状态同步按 150 ms 节流，保存和重载后立即发出，带状态）/ `save` / `close` / `reload`，经 Service 属性 `ctx.documents.events` 暴露，监听器归属调用方 Mod 的 fiber。离开书库时对每个文档发 `close`、最后发 `activate(null)`，编辑器后端和 Mod 据此丢弃每文档状态；后端收到的 `open` 总是指刚从磁盘读入的内容。
 - `open()` 的并发语义：不同路径各开一个标签，标签按请求顺序排列，与文件读回的先后无关；只有“哪个标签在前”取最后一次要求激活的请求，失败的请求不算。同一路径还在读取时的重复调用与它合并。`activate: false` 在后台打开；会话恢复用它并行打开，结束时才激活上次的当前标签，恢复期间用户点开了别的就保留用户的选择。
 - 需要用户决定的事（编码转换确认、放弃未保存修改）是文档状态上的 `pending`，由两个外壳渲染并回调 `acceptNormalization` / `discardAndClose` / `cancelPending`；界面不再自己保存这些状态。两种确认里都有“不保存并关闭”：此时磁盘上的文件没有被写过，关闭只丢掉内存里的修改，所以按钮放在一边并写明后果。
+- `flushAll(purpose)` 在离开书库、关闭窗口或退出应用前保存所有未保存修改：多轮检查以覆盖保存期间其他标签的新编辑；遇到 `pending` 时不替用户决定，保存失败时不丢修改，都返回含标签标题的原因由外壳留在应用内展示。外壳在 flush 前先让编辑器后端等待刚提交的组字文本同步到内核（`flushPendingChanges`）。桌面关闭窗口、桌面退出和 Android 根页返回共用同一个退出闸门：只有 flush 成功才 `destroy()` 窗口或退出应用，进行中的重复触发共享一次 flush 和首个触发的最终动作（关闭窗口或退出应用）。桌面关闭请求经 `@loreapp/host` 拦截并 `preventDefault`；macOS / Windows 默认菜单的退出项改为事件进入同一流程，避免原生 `terminate:` / `PostQuitMessage` 绕过保存。
 
 ### 2. `editor` 是薄服务，CodeMirror 留在 `editor-kernel`
 
@@ -30,7 +31,7 @@
 - `EditorCore` 只持有一个 `EditorView`；每个打开的文档保留自己的 `EditorState`，撤销历史是 state 字段，所以随文档保留。
 - 切走时保存 `scrollSnapshot()` 和精确像素偏移，切回后先用快照定位；只有视口尺寸未变化时在下一帧恢复精确偏移，旋转或键盘尺寸变化后以快照按行定位。视图有焦点或正在组字时切标签销毁重建视图，否则用 `view.setState()`：CodeMirror 6.44.4 的 `setState` 对进行中的组字没有保护，且 Android / 百度输入法会把未提交的拼音留在 WebView 的 `InputConnection` 里而不发 DOM 组字事件，重建视图才能拿到干净的输入连接（首轮 IME-10 与真机回归验证通过）。
 - 首次显示或重新挂载的文档没有滚动快照：新视图从顶部开始，长章节若光标在视口外，把光标移到首个正文行，保证首次打开时光标可见、可直接输入。
-- 组字用 `compositionstart` / `compositionend` 跟踪；组字中的 preedit 不向内核上报。失焦、切标签、关闭章节、进入阅读模式或卸载时丢弃未提交的 preedit 并恢复组字前状态，重建成干净视图后不保存任何半截拼音。
+- 组字用 `compositionstart` / `compositionend` 跟踪；组字中的 preedit 不向内核上报。失焦、切标签、关闭章节、进入阅读模式或卸载时丢弃未提交的 preedit 并恢复组字前状态，重建成干净视图后不保存任何半截拼音。`compositionend` 后在下一帧才到内核的已提交文本，会在退出 flush 前由 `flushPendingChanges()` 等待同步；组字中的 preedit 仍不上报也不保存。
 
 ### 4. 装饰聚合
 

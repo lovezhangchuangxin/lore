@@ -1,0 +1,212 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getCurrentWindow: vi.fn(),
+  onCloseRequested: vi.fn(),
+  destroy: vi.fn(),
+  show: vi.fn(),
+  setFocus: vi.fn(),
+  onBackButtonPress: vi.fn(),
+  exitApp: vi.fn(),
+  listen: vi.fn(),
+  open: vi.fn(),
+  invoke: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: mocks.getCurrentWindow,
+}));
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: mocks.onBackButtonPress,
+  exit: mocks.exitApp,
+}));
+vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+
+import { createHostBridge } from "../bridge";
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+describe("createHostBridge window close and quit", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.getCurrentWindow.mockImplementation(() => ({
+      onCloseRequested: mocks.onCloseRequested,
+      destroy: mocks.destroy,
+      show: mocks.show,
+      setFocus: mocks.setFocus,
+    }));
+  });
+
+  it("prevents the window from closing and forwards close requests until disposed", async () => {
+    const unlisten = vi.fn();
+    let registered: ((event: { preventDefault(): void }) => void) | undefined;
+    mocks.onCloseRequested.mockImplementation(
+      async (handler: (event: { preventDefault(): void }) => void) => {
+        registered = handler;
+        return unlisten;
+      },
+    );
+    const handler = vi.fn();
+    const bridge = createHostBridge();
+
+    const dispose = bridge.onCloseRequested(handler);
+    await flushMicrotasks();
+    expect(registered).toBeTypeOf("function");
+
+    const event = { preventDefault: vi.fn() };
+    registered?.(event);
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(mocks.destroy).not.toHaveBeenCalled();
+
+    dispose();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    const lateEvent = { preventDefault: vi.fn() };
+    registered?.(lateEvent);
+    expect(lateEvent.preventDefault).not.toHaveBeenCalled();
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it("unregisters a close listener that was disposed before registration settled", async () => {
+    let resolveRegistration!: (unlisten: () => void) => void;
+    mocks.onCloseRequested.mockReturnValue(
+      new Promise<() => void>((resolve) => {
+        resolveRegistration = resolve;
+      }),
+    );
+    const bridge = createHostBridge();
+    const dispose = bridge.onCloseRequested(vi.fn());
+    dispose();
+
+    const unlisten = vi.fn();
+    resolveRegistration(unlisten);
+    await flushMicrotasks();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the window through Tauri only when explicitly asked", async () => {
+    mocks.destroy.mockResolvedValue(undefined);
+    const bridge = createHostBridge();
+    await bridge.destroyWindow();
+    expect(mocks.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns instead of throwing when the Tauri window API is unavailable", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    mocks.getCurrentWindow.mockImplementation(() => {
+      throw new TypeError("window.__TAURI_INTERNALS__ is undefined");
+    });
+    const bridge = createHostBridge();
+    const handler = vi.fn();
+
+    let dispose: (() => void) | undefined;
+    expect(() => {
+      dispose = bridge.onCloseRequested(handler);
+    }).not.toThrow();
+    await flushMicrotasks();
+    expect(warn).toHaveBeenCalledWith(
+      "[lore:host] close-requested listener unavailable",
+      expect.any(TypeError),
+    );
+    expect(handler).not.toHaveBeenCalled();
+    expect(() => dispose?.()).not.toThrow();
+    warn.mockRestore();
+  });
+
+  it("listens for the desktop quit request and cleans the listener up", async () => {
+    const unlisten = vi.fn();
+    let registered: (() => void) | undefined;
+    mocks.listen.mockImplementation(async (event: string, handler: () => void) => {
+      expect(event).toBe("lore://quit-requested");
+      registered = handler;
+      return unlisten;
+    });
+    const handler = vi.fn();
+    const bridge = createHostBridge();
+
+    const dispose = bridge.onQuitRequested(handler);
+    await flushMicrotasks();
+    expect(registered).toBeTypeOf("function");
+
+    registered?.();
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    dispose();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    registered?.();
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it("unregisters a quit listener that was disposed before registration settled", async () => {
+    let resolveRegistration!: (unlisten: () => void) => void;
+    mocks.listen.mockReturnValue(
+      new Promise<() => void>((resolve) => {
+        resolveRegistration = resolve;
+      }),
+    );
+    const bridge = createHostBridge();
+    const dispose = bridge.onQuitRequested(vi.fn());
+    dispose();
+
+    const unlisten = vi.fn();
+    resolveRegistration(unlisten);
+    await flushMicrotasks();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns without throwing when listener registration fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    mocks.onCloseRequested.mockRejectedValue(new Error("close ipc failed"));
+    mocks.listen.mockRejectedValue(new Error("quit ipc failed"));
+    mocks.onBackButtonPress.mockRejectedValue(new Error("back ipc failed"));
+    const bridge = createHostBridge();
+
+    expect(() => {
+      bridge.onCloseRequested(vi.fn());
+      bridge.onQuitRequested(vi.fn());
+      bridge.onBackButtonPress(vi.fn());
+    }).not.toThrow();
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(warn).toHaveBeenCalledWith(
+      "[lore:host] close-requested listener unavailable",
+      expect.any(Error),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      "[lore:host] quit-requested listener unavailable",
+      expect.any(Error),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      "[lore:host] back button listener unavailable",
+      expect.any(Error),
+    );
+    warn.mockRestore();
+  });
+
+  it("handles a rejecting listener disposer without an unhandled rejection", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const unlisten = vi.fn().mockRejectedValue(new Error("cleanup failed"));
+    mocks.onCloseRequested.mockResolvedValue(unlisten);
+    const bridge = createHostBridge();
+
+    const dispose = bridge.onCloseRequested(vi.fn());
+    await flushMicrotasks();
+    dispose();
+    await flushMicrotasks();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("[lore:host] listener cleanup failed", expect.any(Error));
+    warn.mockRestore();
+  });
+
+  it("exits the app through Tauri", async () => {
+    mocks.exitApp.mockResolvedValue(undefined);
+    const bridge = createHostBridge();
+    await bridge.exitApp();
+    expect(mocks.exitApp).toHaveBeenCalledWith(0);
+  });
+});

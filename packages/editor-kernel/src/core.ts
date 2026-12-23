@@ -58,6 +58,11 @@ export interface EditorCore extends EditorBackend {
    * window loses key. The uncommitted preedit is discarded, never saved.
    */
   blurContent(): void;
+  /**
+   * Wait for pending post-composition reconciliation and report the active
+   * document's current text to the kernel before saving on exit.
+   */
+  flushPendingChanges(): Promise<void>;
   /** Scroll the active selection into view, e.g. after the editor area was resized. */
   revealSelection(): void;
 }
@@ -67,6 +72,8 @@ interface DocEntry {
   kind: EditorViewKind;
   /** Scroll position to restore when the document is shown again. */
   scroll: SavedScroll | null;
+  /** Last text sent to the kernel, so reconciliation never reports duplicates. */
+  reportedText: string;
 }
 
 interface ViewConfig {
@@ -133,6 +140,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   let activeId: string | null = null;
   let composition: CompositionSnapshot | null = null;
   let restoreFrame: number | null = null;
+  const pendingCompositionSyncs = new Set<Promise<void>>();
 
   const source: DecorationSource = {
     providers: () => {
@@ -172,23 +180,19 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
         // The confirmed text may reach CodeMirror on the next frame (Chrome
         // Android batches DOM mutations after compositionend); reconcile the
         // kernel once that flush has happened.
+        let finish!: () => void;
+        const pending = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        pendingCompositionSyncs.add(pending);
         window.requestAnimationFrame(() => {
           window.setTimeout(() => {
-            if (
-              view !== targetView ||
-              activeId !== documentId ||
-              documentId === null ||
-              composition !== null ||
-              targetView.composing
-            ) {
-              return;
+            try {
+              syncActiveText(documentId, targetView);
+            } finally {
+              pendingCompositionSyncs.delete(pending);
+              finish();
             }
-            const entry = docs.get(documentId);
-            if (entry === undefined) {
-              return;
-            }
-            entry.state = targetView.state;
-            options.onDocumentChange(documentId, targetView.state.doc.toString());
           }, 0);
         });
         return false;
@@ -249,7 +253,9 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       !preedit &&
       !update.transactions.some((tr) => tr.annotation(externalContent))
     ) {
-      options.onDocumentChange(activeId, update.state.doc.toString());
+      const text = update.state.doc.toString();
+      entry.reportedText = text;
+      options.onDocumentChange(activeId, text);
     }
     if (update.selectionSet || update.docChanged) {
       const info = selection();
@@ -260,6 +266,38 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
           console.error("[lore:editor] selection listener failed", error);
         }
       }
+    }
+  }
+
+  /** Report the active view's current text if it changed during a composition. */
+  function syncActiveText(documentId: string | null, targetView: EditorView): void {
+    if (
+      view !== targetView ||
+      activeId !== documentId ||
+      documentId === null ||
+      composition !== null ||
+      targetView.composing
+    ) {
+      return;
+    }
+    const entry = docs.get(documentId);
+    if (entry === undefined) {
+      return;
+    }
+    const text = targetView.state.doc.toString();
+    entry.state = targetView.state;
+    if (entry.reportedText !== text) {
+      entry.reportedText = text;
+      options.onDocumentChange(documentId, text);
+    }
+  }
+
+  async function flushPendingChanges(): Promise<void> {
+    while (pendingCompositionSyncs.size > 0) {
+      await Promise.all(Array.from(pendingCompositionSyncs));
+    }
+    if (view !== null && activeId !== null) {
+      syncActiveText(activeId, view);
     }
   }
 
@@ -418,7 +456,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     if (wasShowing) {
       composition = null;
     }
-    docs.set(id, { state: createState(text, kind), kind, scroll: null });
+    docs.set(id, { state: createState(text, kind), kind, scroll: null, reportedText: text });
     if (view !== null && (wasEmpty || wasShowing)) {
       activeId = id;
       const state = docs.get(id)?.state ?? view.state;
@@ -498,7 +536,11 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
 
   function setContent(id: string, text: string): void {
     const entry = docs.get(id);
-    if (entry === undefined || entry.state.doc.toString() === text) {
+    if (entry === undefined) {
+      return;
+    }
+    entry.reportedText = text;
+    if (entry.state.doc.toString() === text) {
       return;
     }
     const changes = { from: 0, to: entry.state.doc.length, insert: text };
@@ -599,6 +641,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
         effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "nearest" }),
       });
     },
+    flushPendingChanges,
     openDocument,
     showDocument,
     closeDocument,

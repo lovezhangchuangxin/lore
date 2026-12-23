@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
 import { useSlotSnapshot } from "@loreapp/ui-renderer-vue";
 import { PanelMetaSchema, localizeText, type PanelMeta, type SlotEntry } from "@loreapp/mod-api";
@@ -14,6 +14,10 @@ const {
   loading,
   tree,
   chooseVault,
+  onCloseRequested,
+  onQuitRequested,
+  closeWindow,
+  exitApp,
   isBookExpanded,
   toggleBook,
   bookChapterCount,
@@ -42,6 +46,26 @@ const runtime = getWorkbenchRuntime();
 const { SlotKeyed, SlotList } = runtime.slots;
 const panelEntries = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.panels");
 const activePanel = ref<string | null>(null);
+let disposeCloseRequest: (() => void) | null = null;
+let disposeQuitRequest: (() => void) | null = null;
+
+onMounted(() => {
+  // Both close and Quit go through the shared exit gate: edits are flushed
+  // first, and the window/app stays open when a save needs attention.
+  disposeCloseRequest = onCloseRequested(() => {
+    void closeWindow();
+  });
+  disposeQuitRequest = onQuitRequested(() => {
+    void exitApp();
+  });
+});
+
+onBeforeUnmount(() => {
+  disposeCloseRequest?.();
+  disposeCloseRequest = null;
+  disposeQuitRequest?.();
+  disposeQuitRequest = null;
+});
 const activePanelEntry = computed(
   () => panelEntries.value.find((entry) => entry.id === activePanel.value) ?? null,
 );

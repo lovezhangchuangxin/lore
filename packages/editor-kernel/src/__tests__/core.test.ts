@@ -177,6 +177,29 @@ describe("createEditorCore", () => {
     expect(viewOf(parent).state.doc.toString()).toBe("甲");
   });
 
+  it("flushes committed composition text before exit without saving preedit", async () => {
+    const { parent, core, changes } = setup();
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    const view = viewOf(parent);
+    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    view.dispatch({
+      changes: { from: 1, insert: "乙" },
+      selection: { anchor: 2 },
+      userEvent: "input.type.compose",
+    });
+
+    // Still composing: flushing for exit must not save the preedit.
+    await core.flushPendingChanges();
+    expect(changes).toEqual([]);
+
+    // Once committed, the delayed reconciliation is awaited before saving.
+    view.contentDOM.dispatchEvent(new Event("compositionend", { bubbles: true }));
+    await core.flushPendingChanges();
+    expect(changes).toEqual([[A, "甲乙"]]);
+    expect(core.getText(A)).toBe("甲乙");
+  });
+
   it("shows a document for the first time in a fresh view, then switches in place", () => {
     const { parent, core } = setup();
     core.openDocument(A, "甲");
