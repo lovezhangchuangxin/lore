@@ -1,0 +1,277 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { DIALOGUE_CHAPTER, installTauriMock } from "./fixtures/tauri-mock";
+import {
+  chooseMockVault,
+  listedMods,
+  mockState,
+  reloadMod,
+  runtimeErrors,
+  setVanilla,
+  slotOwners,
+} from "./helpers";
+
+interface TestMod {
+  readonly id: string;
+  readonly version: string;
+  readonly packageJson: Record<string, unknown>;
+  readonly script: string;
+}
+
+const installedMods = new WeakMap<Page, TestMod[]>();
+
+/** Add a third-party Mod to the dev server catalog and serve its entry script. */
+async function installTestMod(page: Page, mod: TestMod): Promise<void> {
+  let catalog = installedMods.get(page);
+  if (catalog === undefined) {
+    catalog = [];
+    installedMods.set(page, catalog);
+    const mods = catalog;
+    await page.route("**/mods/index.json", async (route) => {
+      const response = await route.fetch();
+      const list = (await response.json()) as unknown[];
+      for (const entry of mods) {
+        list.push({
+          id: entry.id,
+          version: entry.version,
+          official: false,
+          packageJson: entry.packageJson,
+        });
+      }
+      await route.fulfill({
+        status: response.status(),
+        contentType: "application/json; charset=utf-8",
+        body: JSON.stringify(list),
+      });
+    });
+  }
+  catalog.push(mod);
+  const { id, version, script } = mod;
+  await page.route(`**/mods/${id}/${version}/dist/index.js`, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/javascript; charset=utf-8",
+      body: script,
+    });
+  });
+}
+
+test("官方 Mod 通过 slot 注册状态栏与右侧面板，字数随编辑更新", async ({ page }) => {
+  await installTauriMock(page);
+  await chooseMockVault(page);
+  await page.getByRole("button", { name: "第1章 初入" }).click();
+
+  const modStatus = page.locator(".lore-mod-word-count-status");
+  await expect(modStatus).toContainText("目标 ·");
+  await page.getByRole("button", { name: "字数" }).click();
+  const panel = page.getByRole("region", { name: "字数" });
+  await expect(panel).toContainText("当前章节字数");
+  const value = panel.locator(".lore-mod-word-count-value");
+  const before = await value.textContent();
+
+  await page.keyboard.type("新内容");
+  await expect(value).not.toHaveText(before ?? "");
+  await expect(modStatus).toContainText("目标 ·");
+});
+
+test("Mod 热重载清理旧注册且无重复", async ({ page }) => {
+  await installTauriMock(page);
+  let modReads = 0;
+  await page.route("**/mods/@loreapp/mod-word-count/0.1.0/dist/index.js", async (route) => {
+    modReads += 1;
+    if (modReads <= 1) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const source = await response.text();
+    await route.fulfill({
+      response,
+      body: source.replaceAll("目标 · ", "目标v2 · ").replaceAll("当前章节字数", "当前章节字数 v2"),
+    });
+  });
+  await chooseMockVault(page);
+  await page.getByRole("button", { name: "第1章 初入" }).click();
+  const modStatus = page.locator(".lore-mod-word-count-status");
+  await expect(modStatus).toContainText("目标 ·");
+
+  await reloadMod(page, "@loreapp/mod-word-count");
+
+  await expect(modStatus).toHaveCount(1);
+  await expect(modStatus).toContainText("目标v2 ·");
+  // Only word-count was reloaded (so it registers again, after dialogue);
+  // neither Mod leaves a duplicate behind.
+  expect(await slotOwners(page, "statusbar.items")).toEqual([
+    "@loreapp/mod-word-count",
+    "@loreapp/mod-dialogue",
+  ]);
+  expect(await slotOwners(page, "app.panels")).toEqual(["@loreapp/mod-word-count"]);
+  expect(await listedMods(page)).toEqual([
+    ["@loreapp/mod-dialogue", "active"],
+    ["@loreapp/mod-word-count", "active"],
+  ]);
+
+  await page.getByRole("button", { name: "字数" }).click();
+  await expect(page.getByRole("region", { name: "字数" })).toContainText("当前章节字数 v2");
+});
+
+test("原版模式保留官方 Mod，挂起并恢复第三方 Mod", async ({ page }) => {
+  await installTauriMock(page);
+  await installTestMod(page, {
+    id: "e2e-community",
+    version: "1.0.0",
+    packageJson: {
+      name: "e2e-community",
+      version: "1.0.0",
+      lore: {
+        mod: {
+          displayName: { "zh-CN": "社区项" },
+          engines: { lore: "^0.1.0" },
+        },
+      },
+    },
+    script: `globalThis.__LORE_MOD_LOADER__.register({
+      id: "e2e-community",
+      factory: (require) => {
+        const { defineComponent, h } = require("vue");
+        const Item = defineComponent({
+          name: "CommunityStatus",
+          setup: () => () => h("span", { class: "lore-e2e-community" }, "社区项"),
+        });
+        return {
+          name: "e2e-community",
+          inject: ["slots"],
+          apply(ctx) {
+            ctx.slots.register({
+              name: "statusbar.items",
+              id: "e2e-community",
+              meta: { title: { "zh-CN": "社区" } },
+              value: Item,
+            });
+          },
+        };
+      },
+    });`,
+  });
+  // Simulate a third-party Mod installed under appdata `mods/`: same catalog
+  // and file-read path as official Mods, only `official: false` differs.
+  await chooseMockVault(page);
+  await expect(page.locator(".lore-mod-word-count-status")).toContainText("目标 ·");
+  await expect(page.locator(".lore-e2e-community")).toBeVisible();
+
+  await setVanilla(page, true);
+  await expect(page.locator(".lore-e2e-community")).toHaveCount(0);
+  await expect(page.locator(".lore-mod-word-count-status")).toContainText("目标 ·");
+
+  await setVanilla(page, false);
+  await expect(page.locator(".lore-e2e-community")).toHaveCount(1);
+  await expect(page.locator(".lore-mod-word-count-status")).toContainText("目标 ·");
+});
+
+test("注册了坏扩展或坏装饰来源的第三方 Mod 不影响编辑器", async ({ page }) => {
+  await installTauriMock(page);
+  await installTestMod(page, {
+    id: "e2e-broken-editor",
+    version: "1.0.0",
+    packageJson: {
+      name: "e2e-broken-editor",
+      version: "1.0.0",
+      lore: {
+        mod: {
+          displayName: { "zh-CN": "坏编辑器扩展" },
+          engines: { lore: "^0.1.0" },
+          permissions: ["editor"],
+        },
+      },
+    },
+    script: `globalThis.__LORE_MOD_LOADER__.register({
+      id: "e2e-broken-editor",
+      factory: (require) => {
+        const { EditorView } = require("@codemirror/view");
+        return {
+          name: "e2e-broken-editor",
+          inject: ["editor"],
+          apply(ctx) {
+            // Not something CodeMirror can load.
+            ctx.editor.registerExtension({ notAnExtension: true });
+            ctx.editor.registerExtension(EditorView.contentAttributes.of({ "data-e2e-ok": "1" }));
+            // An async provider returns a promise.
+            ctx.editor.registerDecoration(async () => []);
+          },
+        };
+      },
+    });`,
+  });
+  await chooseMockVault(page);
+  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
+
+  // The unusable extension was dropped and reported for its Mod; the Mod's
+  // usable registration still applies.
+  await expect(page.locator(".cm-content[data-e2e-ok]")).toBeVisible();
+  // Typing rebuilds decorations: the built-in chapter syntax survives the
+  // provider that returns a promise.
+  await page.keyboard.type("甲");
+  await expect(page.locator(".cm-strong")).toHaveText("重要");
+  await expect(page.locator(".cm-content")).toContainText("正文第一行。甲");
+
+  expect(await runtimeErrors(page)).toEqual([
+    { modId: "e2e-broken-editor", event: "editor.extension" },
+    { modId: "e2e-broken-editor", event: "editor.decoration" },
+  ]);
+});
+
+test("对话分色 Mod 通过 ctx.editor 给对话着色，可开关，组字时保持稳定", async ({ page }) => {
+  await installTauriMock(page);
+  await chooseMockVault(page);
+  await page.getByRole("button", { name: "第4章 对话" }).click();
+  await expect(page.locator(".cm-chapter-title")).toHaveText("第4章 对话");
+
+  // Decorations come from the Mod; narration without quotes stays unmarked.
+  const marks = page.locator(".cm-lore-dialogue");
+  await expect(marks).toHaveText(["“你来了。”", "“坐下吧。”", "「好。」"]);
+  await expect(
+    page.locator(".cm-line").filter({ hasText: "没有引号的一行" }).locator(".cm-lore-dialogue"),
+  ).toHaveCount(0);
+
+  // The status-bar toggle drives the command, which invalidates the decorations.
+  const toggle = page.locator(".lore-mod-dialogue-toggle");
+  await expect(toggle).toHaveText("对话分色：开");
+  await toggle.click();
+  await expect(marks).toHaveCount(0);
+  await expect(toggle).toHaveText("对话分色：关");
+  await toggle.click();
+  await expect(marks).toHaveCount(3);
+
+  // Compose inside coloured dialogue: the Mod's marks are only mapped while
+  // the IME composes and rebuilt after commit, so the text stays intact.
+  const dialogue = marks.first();
+  const box = await dialogue.boundingBox();
+  if (!box) {
+    throw new Error("dialogue mark is not visible");
+  }
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const client = await page.context().newCDPSession(page);
+  await client.send("Input.imeSetComposition", { text: "t", selectionStart: 1, selectionEnd: 1 });
+  await client.send("Input.imeSetComposition", { text: "tan", selectionStart: 3, selectionEnd: 3 });
+  // Mid-composition the Mod's marks are only mapped, never dropped or rebuilt.
+  await expect(marks).toHaveCount(3);
+  await client.send("Input.insertText", { text: "叹" });
+  await client.detach();
+
+  await expect.poll(async () => (await mockState(page)).saved.length).toBe(1);
+  const saved = (await mockState(page)).saved[0];
+  expect(saved?.content.replace("叹", "")).toBe(DIALOGUE_CHAPTER.content);
+  expect(saved?.content).toMatch(/“[^”]*叹[^”]*”/);
+  await expect(marks.first()).toHaveText(/“[^”]*叹[^”]*”/);
+  await expect(marks).toHaveCount(3);
+
+  // Official Mods stay in vanilla mode; a hot reload leaves no duplicate marks or toggles.
+  await setVanilla(page, true);
+  await expect(marks).toHaveCount(3);
+  await setVanilla(page, false);
+  await reloadMod(page, "@loreapp/mod-dialogue");
+  await expect(marks).toHaveCount(3);
+  await expect(toggle).toHaveCount(1);
+  await expect(marks.first()).toHaveText(/“[^”]*叹[^”]*”/);
+});

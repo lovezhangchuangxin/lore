@@ -1,0 +1,112 @@
+import { expect, type Page } from "@playwright/test";
+
+import type { WorkbenchRuntime } from "../packages/ui/src/runtime";
+import type { SlotName } from "../packages/ui-slots/src/index";
+import { DEFAULT_BOOK_NAME, type MockState } from "./fixtures/tauri-mock";
+
+export const UNDO_KEY = process.platform === "darwin" ? "Meta+z" : "Control+z";
+export const DOCUMENT_END_KEY = process.platform === "darwin" ? "Meta+End" : "Control+End";
+
+type TestRuntime = Pick<WorkbenchRuntime, "errors" | "kernel">;
+
+export function mockState(page: Page): Promise<MockState> {
+  return page.evaluate(() => (window as unknown as { __loreMock: MockState }).__loreMock);
+}
+
+export async function setConflictNext(page: Page, value = true): Promise<void> {
+  await page.evaluate((next) => {
+    (window as unknown as { __loreMock: MockState }).__loreMock.conflictNext = next;
+  }, value);
+}
+
+export async function setChapterDeleted(
+  page: Page,
+  relPath: string,
+  deleted = true,
+): Promise<void> {
+  await page.evaluate(
+    ({ relPath: path, deleted: nextDeleted }) => {
+      const state = (window as unknown as { __loreMock: MockState }).__loreMock;
+      const index = state.deleted.indexOf(path);
+      if (nextDeleted && index === -1) {
+        state.deleted.push(path);
+      } else if (!nextDeleted && index !== -1) {
+        state.deleted.splice(index, 1);
+      }
+    },
+    { relPath, deleted },
+  );
+}
+
+export function setNextVault(page: Page, vaultPath: string): Promise<void> {
+  return page.evaluate((path) => {
+    (window as unknown as { __loreMock: MockState }).__loreMock.nextVaultPath = path;
+  }, vaultPath);
+}
+
+/** Make `open_chapter` answer the given chapters `delay` ms late. */
+export function setOpenDelays(page: Page, delays: Record<string, number>): Promise<void> {
+  return page.evaluate((value) => {
+    localStorage.setItem("__loreMockOpenDelays", JSON.stringify(value));
+  }, delays);
+}
+
+/** Open the app, pick the mock vault, and wait for its book name to appear. */
+export async function chooseMockVault(
+  page: Page,
+  bookName: string = DEFAULT_BOOK_NAME,
+): Promise<void> {
+  await page.goto("/");
+  await page.getByRole("button", { name: "选择书库文件夹" }).click();
+  await expect(page.getByText(bookName, { exact: true })).toBeVisible();
+}
+
+export function tab(page: Page, title: string) {
+  return page.locator(".lore-tab").filter({ hasText: title });
+}
+
+export function scrollTop(page: Page): Promise<number> {
+  return page.locator(".cm-scroller").evaluate((el) => el.scrollTop);
+}
+
+export async function setVanilla(page: Page, enabled: boolean): Promise<void> {
+  await page.evaluate(async (value) => {
+    const runtime = (window as unknown as { __loreWorkbench: { runtime: TestRuntime } })
+      .__loreWorkbench.runtime;
+    await runtime.kernel.setVanilla(value);
+  }, enabled);
+}
+
+export async function reloadMod(page: Page, modId: string): Promise<void> {
+  await page.evaluate(async (id) => {
+    const runtime = (window as unknown as { __loreWorkbench: { runtime: TestRuntime } })
+      .__loreWorkbench.runtime;
+    await runtime.kernel.reloadMod(id);
+  }, modId);
+}
+
+export function runtimeErrors(
+  page: Page,
+): Promise<Array<{ modId: string | null; event?: string }>> {
+  return page.evaluate(() => {
+    const runtime = (window as unknown as { __loreWorkbench: { runtime: TestRuntime } })
+      .__loreWorkbench.runtime;
+    return runtime.errors.map((report) => ({ modId: report.modId, event: report.event }));
+  });
+}
+
+export function slotOwners(page: Page, slotName: SlotName): Promise<Array<string | null>> {
+  return page.evaluate((name) => {
+    const runtime = (window as unknown as { __loreWorkbench: { runtime: TestRuntime } })
+      .__loreWorkbench.runtime;
+    return runtime.kernel.ctx.slots.snapshot(name).map((entry) => entry.owner);
+  }, slotName);
+}
+
+export function listedMods(page: Page): Promise<Array<[string, string]>> {
+  return page.evaluate(() => {
+    const runtime = (window as unknown as { __loreWorkbench: { runtime: TestRuntime } })
+      .__loreWorkbench.runtime;
+    return runtime.kernel.listMods().map((mod) => [mod.id, mod.status]);
+  });
+}

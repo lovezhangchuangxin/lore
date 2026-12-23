@@ -13,7 +13,7 @@
 - **前端单元测试**：`src/**/__tests__/*.test.ts`，优先与被测模块同目录；测试 import 使用相对路径指向 `../`。
 - **fixture**：放在使用它的 `__tests__/fixtures/` 下。
 - **跨模块集成测试**：需要时放包级 `tests/`。
-- **端到端测试**：根目录 `e2e/`。
+- **端到端测试**：根目录 `e2e/`，按领域拆成 `*.spec.ts`；共享的 Tauri mock 放 `fixtures/`，通用操作放 `helpers.ts`。
 - **Rust**：单元测试用模块内 `#[cfg(test)] mod tests`（默认内联；测试多时用 `mod tests;` 拆到同模块目录 `tests.rs`，如 `commands/mods/tests.rs`）；集成测试放 crate 根 `tests/`，只测公开 API（如 `crates/lore-core/tests/*.rs`）。
 - `vitest.config.ts` 的 `include` 覆盖 `packages/*/src`、`apps/*/src`、`apps/*/scripts`、`mods/*/src`；新增测试目录时同步更新。
 
