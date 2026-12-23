@@ -1,4 +1,6 @@
-import type { Context } from "cordis";
+import { Context } from "cordis";
+
+type CordisContext = InstanceType<typeof Context> & Context;
 
 export * from "./commands";
 export * from "./context";
@@ -26,7 +28,7 @@ type ModServiceKey = "slots" | "commands";
  * host services are hidden from the type checker.
  */
 export type ModContext<TInject extends readonly ServiceKey[] = []> = Omit<
-  Context,
+  CordisContext,
   Exclude<ModServiceKey, TInject[number]>
 >;
 

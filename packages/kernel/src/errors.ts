@@ -47,7 +47,13 @@ export class ModLoadError extends Error {
 export function formatKernelError(report: KernelErrorReport): string {
   const target = report.modId ?? report.fiberName ?? "kernel";
   const detail = report.error instanceof Error ? report.error.message : String(report.error);
+  const context =
+    report.commandId !== undefined
+      ? ` (command: ${report.commandId})`
+      : report.event !== undefined
+        ? ` (event: ${report.event})`
+        : "";
   const missing =
     report.missing && report.missing.length > 0 ? ` (missing: ${report.missing.join(", ")})` : "";
-  return `[lore:kernel] ${target} failed during ${report.stage}${missing}: ${detail}`;
+  return `[lore:kernel] ${target} failed during ${report.stage}${context}${missing}: ${detail}`;
 }

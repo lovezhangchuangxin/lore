@@ -1,7 +1,10 @@
-import { Context, EventEmitter } from "cordis";
+import { EventEmitter, type Fiber } from "cordis";
 
-/** Cordis context instance type used for listener ownership and effects. */
-export type EventContext = InstanceType<typeof Context>;
+/** Cordis context surface needed for listener ownership and effects. */
+export interface EventContext {
+  readonly fiber: Fiber;
+  effect(callback: () => () => void, label?: string): () => void;
+}
 
 /**
  * Runtime base for Cordis context tracing; casting the constructor here keeps
@@ -22,6 +25,15 @@ export type EventDefinitions<Events> = {
 };
 
 export type EventName<Events extends EventDefinitions<Events>> = keyof Events & string;
+
+type EventParameters<Listener> = Listener extends (...args: infer Params) => any ? Params : never;
+
+type CascadeEventArgs<Listener> =
+  EventParameters<Listener> extends [...infer Rest, any] ? Rest : [];
+
+type EventReturn<Listener> = Listener extends (...args: any[]) => infer Result ? Result : never;
+
+type CascadeTerminal<Listener> = (...args: CascadeEventArgs<Listener>) => EventReturn<Listener>;
 
 export interface EventListenerOptions {
   /** Insert the listener before existing listeners for the same event. */
@@ -69,7 +81,7 @@ export interface EventsApi<Events extends EventDefinitions<Events>> {
   ): Promise<Awaited<ReturnType<Events[K]>> | undefined>;
   cascade<K extends EventName<Events>>(
     name: K,
-    ...args: Parameters<Events[K]>
+    ...args: [...CascadeEventArgs<Events[K]>, CascadeTerminal<Events[K]>]
   ): ReturnType<Events[K]>;
   /** Remove all listeners registered on this emitter. */
   dispose(): void;
@@ -118,8 +130,13 @@ function contextOf(emitter: object): EventContext {
 }
 
 function reportListenerError(state: EventsState, hook: ListenerHook, error: unknown): void {
+  const info: EventListenerErrorInfo = { event: String(hook.name), owner: hook.owner, error };
   try {
-    state.onListenerError?.({ event: String(hook.name), owner: hook.owner, error });
+    if (state.onListenerError) {
+      state.onListenerError(info);
+      return;
+    }
+    console.error(`[lore:events] listener for "${info.event}" failed`, error);
   } catch (reportError) {
     console.error("[lore:events] listener error reporter failed", reportError);
   }
@@ -155,6 +172,9 @@ function invokeCascadeHook(
   let downstreamResult: unknown;
 
   const guardedNext = (): unknown => {
+    if (nextCalled) {
+      throw new Error("next() called multiple times");
+    }
     nextCalled = true;
     try {
       const result = next();
@@ -186,9 +206,12 @@ function invokeCascadeHook(
   };
 
   const handleError = (error: unknown): unknown => {
-    if (hasDownstreamError && error === downstreamError) {
-      // Error came from next()/the host terminal callback; keep propagation intact.
-      throw error;
+    if (hasDownstreamError) {
+      if (error !== downstreamError) {
+        reportListenerError(state, hook, error);
+      }
+      // Error came from next()/the host terminal callback; always propagate it.
+      throw downstreamError;
     }
     reportListenerError(state, hook, error);
     if (!nextCalled) {
@@ -410,16 +433,17 @@ class ModEvents<Events extends EventDefinitions<Events>> extends EventEmitterBas
 
   cascade<K extends EventName<Events>>(
     name: K,
-    ...args: Parameters<Events[K]>
+    ...args: [...CascadeEventArgs<Events[K]>, CascadeTerminal<Events[K]>]
   ): ReturnType<Events[K]> {
     const state = stateOf(this);
-    const terminal = args[args.length - 1];
+    const typedArgs = args as unknown[];
+    const terminal = typedArgs[typedArgs.length - 1];
     if (typeof terminal !== "function") {
       throw new TypeError(
         `cascade event ${String(name)} requires a terminal callback as its last argument`,
       );
     }
-    const eventArgs = args.slice(0, -1);
+    const eventArgs = typedArgs.slice(0, -1);
     const hooks = snapshotHooks(state, name);
     let index = 0;
     const dispatch = (): unknown => {
@@ -462,6 +486,8 @@ class ModEvents<Events extends EventDefinitions<Events>> extends EventEmitterBas
 /**
  * Create a typed, error-isolated event emitter for host services or Mods.
  * Callers provide `onListenerError` to route failures to the host reporter.
+ * Mods should consume emitters exposed through a Cordis service property so
+ * listeners attach to the accessing Mod's fiber.
  */
 export function defineEvents<Events extends EventDefinitions<Events>>(
   ctx: EventContext,

@@ -1,8 +1,9 @@
 import { Context } from "cordis";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   defineEvents,
+  defineMod,
   type EventContext,
   type EventListenerErrorInfo,
   type EventsEmitter,
@@ -250,6 +251,101 @@ describe("defineEvents", () => {
     expect(errorMessage(errors[0]?.error)).toBe("async cascade boom");
   });
 
+  it("isolates duplicate next() calls in cascade", async () => {
+    const ctx = new Context() as TestContext;
+    const errors: EventListenerErrorInfo[] = [];
+    const events = createEvents(ctx, errors);
+
+    events.on("save/before", (_value, next) => {
+      next();
+      return next();
+    });
+    expect(events.cascade("save/before", 0, () => 5)).toBe(5);
+    expect(errorMessage(errors[0]?.error)).toBe("next() called multiple times");
+
+    events.on("async/save", async (_value, next) => {
+      await next();
+      return next();
+    });
+    await expect(events.cascade("async/save", 0, async () => 7)).resolves.toBe(7);
+    expect(errors).toHaveLength(2);
+    expect(errorMessage(errors[1]?.error)).toBe("next() called multiple times");
+  });
+
+  it("reports listener errors thrown after next and keeps the downstream result", async () => {
+    const ctx = new Context() as TestContext;
+    const errors: EventListenerErrorInfo[] = [];
+    const events = createEvents(ctx, errors);
+
+    events.on("save/before", (_value, next) => {
+      next();
+      throw new Error("after next");
+    });
+    expect(events.cascade("save/before", 0, () => 9)).toBe(9);
+    expect(errorMessage(errors[0]?.error)).toBe("after next");
+
+    events.on("async/save", async (_value, next) => {
+      await next();
+      throw new Error("after async next");
+    });
+    await expect(events.cascade("async/save", 0, async () => 11)).resolves.toBe(11);
+    expect(errors).toHaveLength(2);
+    expect(errorMessage(errors[1]?.error)).toBe("after async next");
+  });
+
+  it("propagates host errors even when the listener catches and wraps them", async () => {
+    const ctx = new Context() as TestContext;
+    const errors: EventListenerErrorInfo[] = [];
+    const events = createEvents(ctx, errors);
+
+    events.on("save/before", (_value, next) => {
+      try {
+        return next();
+      } catch (error) {
+        throw new Error(`wrapped: ${(error as Error).message}`, { cause: error });
+      }
+    });
+    expect(() =>
+      events.cascade("save/before", 0, () => {
+        throw new Error("host disk error");
+      }),
+    ).toThrow("host disk error");
+    expect(errors.map((info) => (info.error as Error).message)).toEqual([
+      "wrapped: host disk error",
+    ]);
+
+    events.on("async/save", async (_value, next) => {
+      try {
+        return await next();
+      } catch (error) {
+        throw new Error(`wrapped: ${(error as Error).message}`, { cause: error });
+      }
+    });
+    await expect(
+      events.cascade("async/save", 0, async () => {
+        throw new Error("host async error");
+      }),
+    ).rejects.toThrow("host async error");
+    expect(errors[errors.length - 1]?.error).toMatchObject({
+      message: "wrapped: host async error",
+    });
+  });
+
+  it("logs listener errors to console.error when no reporter is provided", () => {
+    const ctx = new Context() as TestContext;
+    const events = defineEvents<TestEvents>(ctx);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      events.on("ping", () => {
+        throw new Error("silent boom");
+      });
+      expect(() => events.emit("ping", 1)).not.toThrow();
+      expect(spy).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("propagates errors from next/downstream without blaming the listener", () => {
     const ctx = new Context() as TestContext;
     const errors: EventListenerErrorInfo[] = [];
@@ -290,5 +386,20 @@ function typeChecks(): void {
   interfaceEvents.on("ping", async (value) => {
     expect(value).toBeTypeOf("string");
   });
+
+  const terminalResult = events.cascade("save/before", 0, (value: number) => value + 1);
+  void terminalResult;
+
+  const modWithEvents = defineMod({
+    name: "events-mod",
+    inject: ["commands"],
+    apply(modCtx) {
+      const localEvents = defineEvents<TestEvents>(modCtx);
+      localEvents.on("ping", (value) => {
+        expect(value).toBeTypeOf("number");
+      });
+    },
+  });
+  void modWithEvents;
 }
 void typeChecks;

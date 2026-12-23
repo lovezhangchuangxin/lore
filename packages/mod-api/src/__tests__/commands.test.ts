@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { CommandError, defineMod } from "../index";
 
 describe("command contracts", () => {
-  it("exposes typed command methods to Mods that inject commands", () => {
+  it("is a compile-time contract test for injected command methods", () => {
     const mod = defineMod({
       name: "command-mod",
       inject: ["commands"],

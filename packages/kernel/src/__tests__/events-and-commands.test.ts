@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { CommandError, type EventsEmitter } from "@loreapp/mod-api";
 
-import { Kernel, type KernelErrorReport, type KernelOptions } from "../index";
+import { Kernel, formatKernelError, type KernelErrorReport, type KernelOptions } from "../index";
 
 type TestEvents = {
   ping: (label: string) => void;
@@ -121,6 +121,49 @@ describe("Kernel event integration", () => {
     ]);
     expect(messages).toContainEqual(["bad-listener-mod", "asyncPing", "async listener boom"]);
     expect(messages).toContainEqual(["bad-listener-mod", "number/before", "cascade listener boom"]);
+    await kernel.dispose();
+  });
+
+  it("keeps Mod attribution for listener errors arriving after the Mod unloaded", async () => {
+    const { kernel, reports } = setupKernel();
+    let rejectListener!: (error: Error) => void;
+    await kernel.loadMod(
+      makeMod("late-mod", ["testEvents"], (ctx) => {
+        ctx.testEvents.events.on("ping", () => {
+          return new Promise<void>((_resolve, reject) => {
+            rejectListener = reject;
+          });
+        });
+      }),
+    );
+    kernel.ctx.testEvents.events.emit("ping", "x");
+    await kernel.unloadMod("late-mod");
+    rejectListener(new Error("late listener boom"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const report = reports.find((item) => item.modId === "late-mod" && item.event === "ping");
+    expect(report).toMatchObject({ modId: "late-mod", stage: "runtime", event: "ping" });
+    expect(errorMessage(report?.error)).toBe("late listener boom");
+    await kernel.dispose();
+  });
+
+  it("suspends community event listeners in vanilla mode and restores them afterwards", async () => {
+    const { kernel } = setupKernel();
+    const calls: string[] = [];
+    const listenerMod = (name: string): Component =>
+      makeMod(name, ["testEvents"], (ctx) => {
+        ctx.testEvents.events.on("ping", () => calls.push(name));
+      });
+    await kernel.loadMod(listenerMod("official"), { official: true });
+    await kernel.loadMod(listenerMod("community"));
+
+    await kernel.setVanilla(true);
+    kernel.ctx.testEvents.events.emit("ping", "x");
+    expect(calls).toEqual(["official"]);
+
+    await kernel.setVanilla(false);
+    kernel.ctx.testEvents.events.emit("ping", "x");
+    expect(calls).toEqual(["official", "official", "community"]);
     await kernel.dispose();
   });
 
@@ -243,6 +286,28 @@ describe("Kernel commands service", () => {
       invalidRun = error;
     }
     expect(invalidRun).toMatchObject({ code: "invalid-command" });
+    let invalidTitle: unknown;
+    try {
+      kernel.ctx.commands.register({
+        id: "bad-title",
+        title: "not-localized" as never,
+        run: () => undefined,
+      });
+    } catch (error) {
+      invalidTitle = error;
+    }
+    expect(invalidTitle).toMatchObject({ code: "invalid-command" });
+    let invalidDescription: unknown;
+    try {
+      kernel.ctx.commands.register({
+        id: "bad-description",
+        description: [] as never,
+        run: () => undefined,
+      });
+    } catch (error) {
+      invalidDescription = error;
+    }
+    expect(invalidDescription).toMatchObject({ code: "invalid-command" });
     await expect(kernel.ctx.commands.execute("missing")).rejects.toMatchObject({
       code: "unknown-command",
       commandId: "missing",
@@ -366,6 +431,22 @@ describe("Kernel commands service", () => {
     ]);
     await expect(scriptKernel.ctx.commands.execute("cmd.hot")).resolves.toBe("v2");
     await scriptKernel.dispose();
+  });
+
+  it("includes event and command identifiers in formatted kernel errors", () => {
+    const base = {
+      modId: "mod-a",
+      fiberName: "mod-a",
+      componentName: "ModA",
+      stage: "runtime" as const,
+      error: new Error("boom"),
+    };
+    expect(formatKernelError({ ...base, event: "ping" })).toBe(
+      "[lore:kernel] mod-a failed during runtime (event: ping): boom",
+    );
+    expect(formatKernelError({ ...base, commandId: "cmd.id" })).toBe(
+      "[lore:kernel] mod-a failed during runtime (command: cmd.id): boom",
+    );
   });
 
   it("keeps official commands and suspends community commands in vanilla mode", async () => {

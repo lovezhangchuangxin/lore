@@ -2,6 +2,7 @@ import { Service, type Context } from "cordis";
 
 import {
   CommandError,
+  LocalizedTextSchema,
   type CommandEntry,
   type CommandHandler,
   type CommandInput,
@@ -40,6 +41,16 @@ function validateCommand(command: CommandInput): void {
       command.id,
       `command run must be a function: ${command.id}`,
     );
+  }
+  for (const field of ["title", "description"] as const) {
+    const value = command[field];
+    if (value !== undefined && !LocalizedTextSchema.safeParse(value).success) {
+      throw new CommandError(
+        "invalid-command",
+        command.id,
+        `command ${field} must be localized text: ${command.id}`,
+      );
+    }
   }
 }
 

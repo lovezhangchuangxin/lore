@@ -10,7 +10,12 @@ import {
 } from "@loreapp/mod-api";
 
 import { CommandsService, type CommandExecutionError } from "./commands-service";
-import { ModLoadError, type KernelErrorReport, type KernelErrorStage } from "./errors";
+import {
+  ModLoadError,
+  formatKernelError,
+  type KernelErrorReport,
+  type KernelErrorStage,
+} from "./errors";
 import { executeBlobScript, prepareModScript } from "./loader/blob-script";
 import { KERNEL_SHARED_MODULES } from "./shared-modules";
 import { SlotsService } from "./slots-service";
@@ -145,6 +150,8 @@ export class Kernel {
   private readonly failed = new Map<string, InternalRecord>();
   private readonly pending = new Set<string>();
   private readonly fiberToMod = new Map<number, string>();
+  /** Retains ownership for errors that surface after a fiber / Mod was unloaded. */
+  private readonly fiberOwners = new WeakMap<Fiber, string>();
   private readonly reports: KernelErrorReport[] = [];
   private readonly errorListenerDisposer: () => void;
   private scriptQueue: Promise<void> = Promise.resolve();
@@ -764,6 +771,7 @@ export class Kernel {
       throw error;
     }
     this.fiberToMod.set(fiber.id, id);
+    this.fiberOwners.set(fiber, id);
     let settled: Awaited<ReturnType<Fiber["settle"]>>;
     try {
       settled = await fiber.settle();
@@ -854,7 +862,7 @@ export class Kernel {
     let current: Fiber | undefined = fiber;
     while (current !== undefined && !seen.has(current.id)) {
       seen.add(current.id);
-      const id = this.fiberToMod.get(current.id);
+      const id = this.fiberToMod.get(current.id) ?? this.fiberOwners.get(current);
       if (id) {
         return id;
       }
@@ -921,8 +929,7 @@ export class Kernel {
     if (this.reports.length > MAX_REPORTS) {
       this.reports.splice(0, this.reports.length - MAX_REPORTS);
     }
-    const detail = report.error instanceof Error ? report.error.message : String(report.error);
-    const line = `[lore:kernel] ${report.modId ?? report.fiberName ?? "kernel"} failed during ${report.stage}: ${detail}`;
+    const line = formatKernelError(report);
     if (this.onError) {
       try {
         this.onError(report);

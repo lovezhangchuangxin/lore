@@ -22,7 +22,7 @@
 
 - Mod 作者通过 `@loreapp/mod-api` 的 `defineMod`、schema、slot 类型编写，不直接依赖 Cordis 的 `EventEmitter`、`Fiber`、`symbols` 或实验 API。
 - 事件用 `defineEvents()` 定义类型化事件对象，基于 `EventEmitter` 但向 Mod 只暴露封装后的方法；事件辅助同时生成运行时方法与 TypeScript 类型，不再手写重复的 `interface`。
-- 监听器注册在调用方 fiber 的 effect 上，随 Mod 卸载 / 重载自动清理；`emit` / `emitAsync` / `cascade` 等分发统一捕获单个监听器抛错并按注册方归属上报内核，宿主流程与其他 Mod 不受影响；`cascade` 的短路与下游错误语义见 [mod-system.md](../architecture/mod-system.md) 第 3 节。
+- 监听器注册在调用方 fiber 的 effect 上，随 Mod 卸载 / 重载自动清理；事件对象经 Service 属性暴露，由 Cordis 追踪绑定到访问方 Mod 的 fiber（直接传递原始 emitter 会归属创建上下文）。`emit` / `emitAsync` / `cascade` 等分发统一捕获单个监听器抛错并按注册方归属上报内核，宿主流程与其他 Mod 不受影响；`cascade` 的短路与下游错误语义见 [mod-system.md](../architecture/mod-system.md) 第 3 节。
 - `CommandsApi` 契约定义在 `@loreapp/mod-api`，`@loreapp/kernel` 提供 `ctx.commands` 实现；命令注册同样挂在调用方 fiber effect 上，重复 id / 非法定义 / 未知命令直接报错，处理函数异常按命令归属上报并继续抛出。
 - `Service` 子类使用 TS `private`，不用 JS `#private`。
 
