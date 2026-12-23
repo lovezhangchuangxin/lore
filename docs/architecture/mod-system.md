@@ -1,0 +1,74 @@
+# Mod 系统
+
+说明 Mod 运行时如何接入 Cordis、内核提供哪些服务、界面 slot 与编辑器扩展怎么工作、Mod 如何构建加载，以及热重载和原版模式。字段、类型与校验规则以 `@loreapp/kernel`、`@loreapp/mod-api`、`@loreapp/ui-slots` 的代码和测试为准；界面布局约定见 [frontend.md](frontend.md)。
+
+## 1. 运行时分层
+
+- **`@loreapp/kernel`**：创建 Cordis 根 `Context`，装配宿主服务、内置功能、官方与第三方 Mod；封装 Cordis 的集成规则（ADR-0008），业务代码和 Mod 不直接依赖 Cordis 内部实现。
+- **`@loreapp/mod-api`**：Mod 作者使用的薄 API：`defineMod`、`SlotsApi` / 公开 slot 类型、Mod 清单 / 整合包 / 面板元数据的 Zod schema 与 JSON Schema 生成。事件辅助（`defineEvents`、`cascade` 封装与监听器异常隔离）按 ADR-0008 仍在计划中。
+- **`@loreapp/ui-slots`**：不依赖框架的 slot 核心；**`@loreapp/ui-renderer-vue`** 负责把 slot 条目渲染为 Vue 组件。
+- Mod 是在 WebView 中运行的 ESM JS，拥有完整能力、不是沙箱（ADR-0003）；信任靠官方 / 认证 / 社区标签、签名、安装告知、原版模式与版本回退管理。
+
+## 2. 内核服务与内置功能
+
+- 宿主服务通过 Cordis `Service` 提供并挂在 `ctx` 上；Mod 在 `inject` 中声明依赖，缺少依赖时保持 `PENDING`，不执行 `apply`。当前内核根服务（如 `slots`）直接注册在根上下文，运行时仍要求 Mod 声明 `inject: ["slots"]`，但 Cordis 对根服务不强制拦截未声明访问——迁入组件服务或补充检查是后续项。
+- 计划中的服务按职责划分（名称以代码中的 `declare module 'cordis'` 为准）：`slots`（界面 slot）、`commands`（命令注册与执行，是快捷键、菜单、更多菜单的共同来源）、`panels` 或 `app.panels` 条目（辅助面板，见 [frontend.md](frontend.md)）、`documents`（打开文档、保存、事务与脏状态）、`editor`（CM6 扩展、命令、装饰、选区）、`vault`（书库与文件操作）、`notifications`、`settings`、`locale`、`storage`。
+- **内核功能也是 Mod**：书库、章节写作视图、普通文档视图、阅读、搜索、快照、设置等内置功能默认启用、不可卸载，但与第三方使用同一套注册 API；内核只保留外壳框架和必需服务。
+
+## 3. 生命周期、错误与隔离
+
+- 挂载 Mod 使用 `ctx.use()`，结果是 `Fiber`；加载器用 `fiber.settle()` 检查状态，`PENDING` 或 `FAILED` 立即卸载并上报，不留残留 fiber。
+- 内核必须监听 `ctx[Context.components]` 的 `error` 事件，记录并展示加载、监听器、清理阶段的错误；错误报告带 Mod ID、fiber 名称和组件名，不依赖 WebKit 中不完整的错误栈拼接。
+- **计划中（待实现）**：事件封装层捕获单个监听器抛错并按注册方上报，一个有 bug 的 Mod 不能拖垮宿主保存等流程；`cascade` 的短路与抛错语义在 `mod-api` 中统一约定。
+- 所有注册都通过 `ctx.effect()` 或服务提供的可撤销注册完成；Mod 卸载、禁用、热重载时自动撤销 slot、命令、事件监听、CM6 扩展、样式和定时器，不留残留。
+- 渲染层为 slot 条目建立错误边界：Vue 组件异常按条目的注册方归属到对应 Mod，其余界面继续渲染。
+
+## 4. 界面 slot
+
+- slot 核心维护声明表与条目表，向渲染层发布**不可变快照**（数组和条目冻结），不能返回被原地修改的数组，否则 Vue 的 `computed` 不会触发更新。
+- 五种 kind（`single` / `list` / `keyed` / `chain` / `hoc`）的语义、初始公开 slot 和 PC / 移动端能力映射见 [frontend.md](frontend.md) 第 4 节。
+- 注册必须指向已声明的 slot；注册未声明的 slot、重复 id、`single` slot 的第二个条目、非函数的 `chain` 条目、非法 kind 在注册 / 声明期直接抛错。注册返回 disposer，并挂在调用方 fiber 的 `ctx.effect` 上。
+- slot 名称按语义 / 能力命名，不绑定像素位置；同一个面板在 PC 上放进右侧栏，在移动端呈现为页面或底部 sheet，由外壳决定，Mod 不写两端两份 UI。
+- 条目记录注册方（Mod ID / fiber 名称，子 fiber 追溯到所属 Mod），用于错误归属和诊断；渲染层不直接修改核心状态。`hoc` 中宿主内容抛错单独上报，不归咎于最内层 Mod。
+- `single` 的唯一性、`hoc` 的包裹顺序、`chain` 的执行顺序、空链原样返回与异常归属在核心测试中固定。
+
+## 5. 编辑器扩展
+
+- Mod 通过 `ctx.editor` 注册 CM6 扩展、命令和装饰数据，不直接操作编辑器 DOM；章节写作视图和普通文档视图分开配置，互不影响。
+- 编辑器装饰与高亮通过事务映射更新；输入法组字期间冻结装饰更新，提交后再重建（IME-11、IME-12）。
+- 扩展随 Mod 卸载自动移除；装饰较多的 Mod 不能每次击键全量重建。
+- 选区、命令、快捷键统一经 `commands` / `editor` 服务，原生菜单和移动端工具条从同一份命令注册表取入口。
+
+## 6. 清单、整合包与 schema
+
+- `@loreapp/mod-api` 用 Zod 定义并导出 Mod 清单（`package.json` 的 `lore.mod` 字段）、整合包与面板元数据，导出 TS 类型并通过 `getJsonSchemas()` 生成 JSON Schema；字段以 schema 为准，本文不复述清单。
+- 清单中的权限只是安装时的告知与标签，**不限制 Mod 能力**（ADR-0003）。
+- 整合包（Modpack）固定一组 Mod 的版本，记录官方整合包 ID（`loreapp.` 前缀）或第三方 ID；安装时可离线使用本地整合包，缺失或不兼容版本逐项说明。
+- 文档只引用代码中的 schema 和 JSON Schema，不复述字段清单；`docs/mods/` 面向 Mod 作者的教程在 API 定稿后补齐。
+
+## 7. 构建预设与共享模块
+
+- 仓库提供统一的 Mod 构建预设 `@loreapp/mod-build`（tsdown）：共享模块及其子路径保持 external、开启 `keepNames` 与 sourcemap、用 `onlyImport` 拒绝 import map 之外的裸导入；Mod 不各自配置。共享模块清单以代码中的 `SHARED_MODULES` 为准，由宿主通过 import map 提供唯一实例；Mod 不得自带第二份 Vue / Cordis 或 CM6 核心。
+- `keepNames` 保留组件与 fiber 名称，用于诊断；sourcemap 保留以便调试。
+- CSP 必须放行 import map（内联脚本用 hash 或 nonce）；若使用 Blob URL 加载 Mod，`script-src` 需允许 `blob:`，具体方案在 Tauri 壳接入时确认。
+
+## 8. 加载、热重载与原版模式
+
+- 已安装 Mod 位于应用数据目录 `mods/<包名>/<版本>/`，整合包记录在 `modpacks/`；安装 / 卸载是文件操作，加载器读清单并动态 `import()` ESM 产物。
+- **热重载**：换一个带 revision 查询串的模块 URL 得到新模块实例，再挂载新 fiber；Cordis 依赖级联自动重载依赖它的 Mod。旧条目由 `ctx.effect` 清理，界面无残留。
+- **原版模式（Vanilla）**：只加载内核功能和官方 Mod，必要时可单独停用官方 Mod；启动时可用启动参数 / 配置进入，用于排查问题 Mod，不丢稿。
+- 内核记录每个 Mod 的状态（`active` / `suspended`（原版模式停用）/ `failed`（含缺失依赖 `missing`））与错误，供 Mod 管理界面和诊断日志使用；界面展示待接入。
+- 开发模式的共享模块表、完整热重载流水线（文件监听、重建、revision 缓存）与多 Mod 压力在接入阶段验证；机制沿用验证报告中的加载器策略。
+
+## 9. 信任与错误提示
+
+- 不设能力沙箱；通过官方 / 认证 / 社区三档标签、签名、安装时的告知、原版模式和版本回退管理风险（ADR-0003）。
+- 加载、导入、运行时、清理失败都进入内核错误报告（有界缓冲 + `onError` 回调；回调抛错时回退到 `console.error`）；slot 渲染错误也记录在运行时错误列表。Mod 管理界面的错误展示待实现，不以控制台日志作为唯一出口。
+- 签名、商店、撤销名单与自动更新属于可选的云端服务，离线不影响本地功能；分发细节在 `distribution.md` 中补充。
+
+## 10. 参考
+
+- [ADR-0002](../adr/0002-use-cordis.md)、[ADR-0003](../adr/0003-full-trust-mods.md)、[ADR-0004](../adr/0004-mod-naming-and-modpacks.md)、[ADR-0008](../adr/0008-cordis-integration.md)
+- Cordis 验证报告：[docs/development/spikes/2026-12-22-cordis.md](../development/spikes/2026-12-22-cordis.md)
+- 界面骨架与 slot 清单：[frontend.md](frontend.md)
+- Mod 作者文档：[docs/mods/README.md](../mods/README.md)

@@ -14,10 +14,11 @@
 | 写一个 Mod                       | [mods/README.md](mods/README.md)                                 | 面向 Mod 作者                  |
 | 配环境、参与开发                 | [development/README.md](development/README.md)                   | 面向贡献者                     |
 | 知道过去为什么这么定             | [adr/README.md](adr/README.md)                                   | 约束后续决策                   |
+| 看界面布局示意                   | [arts/README.md](arts/README.md)                                 | 参考素材（非像素级设计稿）     |
 | 看调研证据（可能过时）           | [research/README.md](research/README.md)                         | 仅作证据                       |
 | 读用户手册（后期）               | [user/README.md](user/README.md)                                 | 面向用户                       |
 
-一句话：`product/` 定方向，`design/` 定验收，`architecture/` 讲约定，`adr/` 约束决策，`research/` 只作证据。
+一句话：`product/` 定方向，`design/` 定验收，`architecture/` 讲约定，`adr/` 约束决策，`arts/` 是参考示意图，`research/` 只作证据。
 
 ## 约定
 
@@ -28,4 +29,4 @@
 
 ## 当前阶段
 
-Phase 0：文档与验证。进度、下一步和各目录的待写文档见 [development/README.md](development/README.md) 与各目录的 `README.md`。
+Phase 1：Mod 运行时与界面骨架。进度、下一步和各目录的待写文档见 [development/README.md](development/README.md) 与各目录的 `README.md`。

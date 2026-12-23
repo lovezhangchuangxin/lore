@@ -3,7 +3,9 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 
 import { createChapterEditor, type EditorHandle } from "@loreapp/editor-kernel";
 
-const props = defineProps<{ doc: string }>();
+const props = withDefaults(defineProps<{ doc: string; autofocus?: boolean }>(), {
+  autofocus: true,
+});
 
 const emit = defineEmits<{ (event: "change", content: string): void }>();
 
@@ -68,8 +70,16 @@ onMounted(() => {
     doc: props.doc,
     onChange: (text) => emit("change", text),
   });
-  handle.focus();
+  if (props.autofocus !== false) {
+    handle.focus();
+  }
 });
+
+function focus(): void {
+  handle?.focus();
+}
+
+defineExpose({ focus });
 
 onBeforeUnmount(() => {
   window.removeEventListener("blur", onWindowBlur);

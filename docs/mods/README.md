@@ -20,20 +20,15 @@ import HelloStatus from "./HelloStatus.vue";
 
 export default defineMod({
   name: "hello-mod",
-  inject: ["commands", "slots", "notifications"],
+  inject: ["slots"],
   apply(ctx) {
-    ctx.effect(() =>
-      ctx.commands.register({
-        id: "hello.say",
-        title: "打个招呼",
-        run: () => ctx.notifications.show("你好，Lore！"),
-      }),
-    );
-
-    // slots.inject 自带清理，不必再包 ctx.effect
-    ctx.slots.inject("statusbar.right", () =>
-      ctx.slots.register({ name: "statusbar.right", id: "hello" }, HelloStatus),
-    );
+    // 注册挂在 Mod 自己的 fiber 上，禁用或热重载时自动清理
+    ctx.slots.register({
+      name: "statusbar.items",
+      id: "hello",
+      meta: { title: { "zh-CN": "你好 Mod", en: "Hello Mod" } },
+      value: HelloStatus,
+    });
   },
 });
 ```
@@ -60,7 +55,7 @@ export default defineMod({
 
 ## 文档
 
-Mod 清单、整合包和 slot 的字段会定义在 `@loreapp/mod-api` 的 schema 和类型中，并由代码生成 JSON Schema 与接口参考（`@loreapp/mod-api` 建立后提供）。
+Mod 清单、整合包、面板元数据与公开 slot 定义在 `@loreapp/mod-api` 的 schema 和类型中，`getJsonSchemas()` 可生成 JSON Schema；完整接口参考与教程待 API 定稿后补齐。`commands`、`notifications` 等服务仍在计划中，示例里只使用当前已有的 `slots`。
 
 计划中的教程：
 

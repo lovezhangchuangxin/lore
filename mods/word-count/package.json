@@ -1,0 +1,43 @@
+{
+  "name": "@loreapp/mod-word-count",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsdown --config tsdown.config.ts"
+  },
+  "dependencies": {
+    "@loreapp/mod-api": "workspace:*",
+    "vue": "catalog:"
+  },
+  "devDependencies": {
+    "@loreapp/mod-build": "workspace:*",
+    "tsdown": "catalog:",
+    "typescript": "catalog:"
+  },
+  "lore": {
+    "mod": {
+      "displayName": {
+        "zh-CN": "字数统计",
+        "en": "Word Count"
+      },
+      "description": {
+        "zh-CN": "在状态栏和侧边面板显示当前章节字数。",
+        "en": "Shows the current chapter's word count in the status bar and a side panel."
+      },
+      "engines": {
+        "lore": "^0.1.0"
+      },
+      "permissions": [
+        "ui:slots"
+      ],
+      "external": [
+        "vue"
+      ]
+    }
+  }
+}

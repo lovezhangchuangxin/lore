@@ -1,5 +1,7 @@
 # ADR-0001: 技术栈 —— Tauri 2 + Vue 3 + TypeScript + pnpm monorepo + CodeMirror 6 + Rust + Cordis 4
 
+> 已被 ADR-0010 取代：技术栈固定为 Tauri 2，性能验证推迟到性能优化后统一测量。
+
 ## 背景
 
 Lore 的约束：
