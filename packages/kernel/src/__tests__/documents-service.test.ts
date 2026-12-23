@@ -263,6 +263,26 @@ describe("DocumentsService", () => {
     await kernel.dispose();
   });
 
+  it("flushes the active tab before a joined open request takes over", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "A" }, [CHAPTER_B]: { content: "B" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "A 改");
+    const release = holdOpens(store);
+
+    // A background restore request is already reading B; clicking B joins it.
+    const restoring = documents.open(CHAPTER_B, { activate: false });
+    const clicked = documents.open(CHAPTER_B);
+    release(CHAPTER_B);
+    await Promise.all([restoring, clicked]);
+
+    expect(documents.getActiveId()).toBe(CHAPTER_B);
+    // Leaving A saved it at once instead of waiting for the autosave timer.
+    expect(store.saved).toEqual([{ relPath: CHAPTER_A, content: "A 改", expectedMtimeMs: 1000 }]);
+    await kernel.dispose();
+  });
+
   it("autosaves two seconds after the last edit and syncs status after 150 ms", async () => {
     vi.useFakeTimers();
     const { kernel, documents } = setup();
@@ -470,6 +490,42 @@ describe("DocumentsService", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(store.saved.at(-1)?.expectedMtimeMs).toBe(9001);
     expect(statusOf(documents.snapshot().tabs, CHAPTER_A).saveState).toBe("saved");
+    await kernel.dispose();
+  });
+
+  it("does not overwrite edits made while the file is loading from disk", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "本地修改");
+    store.files[CHAPTER_A] = {
+      content: "磁盘修改",
+      encoding: "UTF-8",
+      newline: "lf",
+      mtimeMs: 2000,
+    };
+
+    let release!: () => void;
+    const open = store.open.bind(store);
+    store.open = async (relPath) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return open(relPath);
+    };
+    const loading = documents.reload(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "加载期间又改");
+    release();
+
+    await expect(loading).rejects.toThrow(/加载期间/);
+    expect(documents.getText(CHAPTER_A)).toBe("加载期间又改");
+    await vi.advanceTimersByTimeAsync(150);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      hasUnsaved: true,
+      saveState: "dirty",
+    });
     await kernel.dispose();
   });
 

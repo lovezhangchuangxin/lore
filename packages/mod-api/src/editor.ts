@@ -110,7 +110,8 @@ export interface EditorBackend {
   setExtensions(entries: readonly EditorExtensionEntry[]): void;
   setDecorationProviders(providers: readonly EditorDecorationProvider[]): void;
   invalidateDecorations(): void;
-  onSelectionChange(listener: (info: EditorSelectionInfo | null) => void): void;
+  /** Subscribe to selection changes; returns a disposer that removes the listener. */
+  onSelectionChange(listener: (info: EditorSelectionInfo | null) => void): () => void;
   getSelection(): EditorSelectionInfo | null;
   dispatch(spec: TransactionSpec): void;
   scrollTo(position: number, options?: EditorScrollOptions): void;

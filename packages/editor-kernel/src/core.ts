@@ -297,8 +297,11 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     }
   }
 
-  function onSelectionChange(listener: (info: EditorSelectionInfo | null) => void): void {
+  function onSelectionChange(listener: (info: EditorSelectionInfo | null) => void): () => void {
     selectionListeners.add(listener);
+    return () => {
+      selectionListeners.delete(listener);
+    };
   }
 
   function dispatch(spec: TransactionSpec): void {

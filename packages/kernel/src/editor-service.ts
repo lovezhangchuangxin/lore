@@ -118,6 +118,7 @@ export class EditorService extends Service implements EditorApi {
   private readonly providers = new Map<number, ProviderRecord>();
   private seq = 0;
   private backend: EditorBackend | null = null;
+  private selectionDisposer: (() => void) | null = null;
 
   constructor(
     ctx: Context,
@@ -232,7 +233,13 @@ export class EditorService extends Service implements EditorApi {
   attach(backend: EditorBackend): void {
     this.detach();
     this.backend = backend;
-    backend.onSelectionChange((info) => this.events.emit("selection", info));
+    this.selectionDisposer = backend.onSelectionChange((info) =>
+      this.events.emit("selection", info),
+    );
+    // A new backend may accept or reject a different set of extensions.
+    for (const record of this.extensions.values()) {
+      record.checked = false;
+    }
     this.syncExtensions();
     backend.setDecorationProviders(this.wrappedProviders());
     const documents = this.documents;
@@ -247,6 +254,8 @@ export class EditorService extends Service implements EditorApi {
 
   /** Forget the editor implementation (the shell unmounts the view itself). */
   detach(): void {
+    this.selectionDisposer?.();
+    this.selectionDisposer = null;
     this.backend = null;
   }
 

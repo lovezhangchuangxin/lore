@@ -88,8 +88,14 @@ class FakeBackend implements EditorBackend {
   invalidateDecorations(): void {
     this.invalidated += 1;
   }
-  onSelectionChange(listener: (info: EditorSelectionInfo | null) => void): void {
+  onSelectionChange(listener: (info: EditorSelectionInfo | null) => void): () => void {
     this.selectionListeners.push(listener);
+    return () => {
+      const index = this.selectionListeners.indexOf(listener);
+      if (index !== -1) {
+        this.selectionListeners.splice(index, 1);
+      }
+    };
   }
   getSelection(): EditorSelectionInfo | null {
     return this.selection;
@@ -347,6 +353,38 @@ describe("EditorService", () => {
     editor.detach();
     editor.invalidateDecorations();
     expect(second.invalidated).toBe(0);
+    await kernel.dispose();
+  });
+
+  it("detaches the old backend's selection listener and re-checks extensions on attach", async () => {
+    const { kernel, editor, reports } = setup();
+    await kernel.loadMod({
+      name: "mod-a",
+      inject: ["editor"],
+      apply(ctx) {
+        ctx.editor.registerExtension(theme);
+      },
+    });
+    const selection: Array<EditorSelectionInfo | null> = [];
+    editor.events.on("selection", (info) => selection.push(info));
+    const first = new FakeBackend();
+    editor.attach(first);
+    expect(first.extensions).toHaveLength(1);
+    expect(first.selectionListeners).toHaveLength(1);
+    first.selectionListeners[0]?.(first.selection);
+
+    // A new backend may reject an extension the old one accepted.
+    const second = new FakeBackend();
+    second.rejected.add(theme);
+    editor.attach(second);
+    expect(first.selectionListeners).toHaveLength(0);
+    expect(second.extensions).toHaveLength(0);
+    expect(reports.at(-1)).toMatchObject({ modId: "mod-a", event: "editor.extension" });
+    // The detached backend can no longer feed the editor service's events.
+    first.selectionListeners[0]?.(first.selection);
+    expect(selection).toEqual([first.selection]);
+    editor.detach();
+    expect(second.selectionListeners).toHaveLength(0);
     await kernel.dispose();
   });
 

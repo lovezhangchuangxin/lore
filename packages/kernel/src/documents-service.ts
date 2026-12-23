@@ -199,8 +199,6 @@ export class DocumentsService extends Service implements DocumentsApi {
     request.done = this.readDocument(relPath, request, store, options.title);
     if (activate) {
       this.chooseTab(relPath);
-      // Leaving the current tab for a new one saves it, like switching tabs does.
-      void this.flush(this.active);
     }
     return request.done;
   }
@@ -210,7 +208,6 @@ export class DocumentsService extends Service implements DocumentsApi {
       return;
     }
     this.chooseTab(id);
-    void this.flush(this.active);
     this.setActive(id);
   }
 
@@ -327,9 +324,16 @@ export class DocumentsService extends Service implements DocumentsApi {
     if (doc.saving !== null) {
       await doc.saving;
     }
+    if (store !== this.store || this.docs.get(id) !== doc) {
+      return;
+    }
+    const contentBefore = doc.content;
     const stored = await store.open(id);
     if (store !== this.store || this.docs.get(id) !== doc) {
       return;
+    }
+    if (doc.content !== contentBefore) {
+      throw new Error("文件加载期间正文又有修改，已取消加载磁盘版本，请重试。");
     }
     this.clearTimer(doc, "statusTimer");
     this.clearTimer(doc, "saveTimer");
@@ -580,6 +584,11 @@ export class DocumentsService extends Service implements DocumentsApi {
   private setActive(id: DocumentId): void {
     if (this.active === id) {
       return;
+    }
+    if (this.active !== null) {
+      // Leaving the current tab for another one saves it. This covers every
+      // activation path, including an open request that finishes late.
+      void this.flush(this.active);
     }
     this.active = id;
     this.publish();

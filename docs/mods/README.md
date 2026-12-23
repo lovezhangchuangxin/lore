@@ -53,7 +53,7 @@ export default defineMod({
 }
 ```
 
-读文档状态和扩展编辑器（把 `mods/word-count` 读文档、`mods/dialogue` 扩展编辑器两处的写法合在一个例子里；找对话范围的 `findDialogueRanges` 省略）：
+读文档状态和扩展编辑器（把 `mods/word-count` 读文档、`mods/dialogue` 扩展编辑器两处的写法合在一个例子里；按可见行找对话范围的 `dialogueRanges(view)` 省略，实现见 `mods/dialogue` 的 `findDialogueRanges`）：
 
 ```ts
 // src/index.ts
@@ -85,7 +85,8 @@ export default defineMod({
     );
     // 装饰来源只看可见行；组字期间宿主不重建，Mod 不用自己处理
     ctx.editor.registerDecoration(({ view }) => (enabled.value ? dialogueRanges(view) : []));
-    // 装饰依赖的自身状态变了就请求重建：ctx.editor.invalidateDecorations()
+    // 演示用的 enabled 未接到命令；真实 Mod 在切换命令里改了 enabled 后调用
+    // ctx.editor.invalidateDecorations() 请求重建，见 mods/dialogue
   },
 });
 ```
