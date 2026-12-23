@@ -35,7 +35,7 @@ Lore：开源、本地优先、Mod 驱动的小说创作、阅读与 Markdown �
 ## 常用命令
 
 ```bash
-pnpm install                        # 安装依赖
+pnpm install                        # 安装依赖（prepare 同时安装 git hooks：pre-commit / commit-msg）
 pnpm gen:fixtures                   # 生成 tmp/fixtures 测试书库
 pnpm dev                            # 桌面端 Tauri dev
 pnpm dev:mods                       # 监听 mods/*，触发 Mod 热重载

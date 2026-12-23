@@ -25,17 +25,41 @@
     "check:rust-deps": "node scripts/check-rust-deps.mjs",
     "gen:fixtures": "node scripts/gen-fixtures.mjs",
     "check": "pnpm format:check && pnpm lint && pnpm lint:deps && pnpm check:rust-deps && pnpm format:rust:check && pnpm test:rust && pnpm typecheck && pnpm test && pnpm lint:rust",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "prepare": "simple-git-hooks"
   },
   "devDependencies": {
+    "@commitlint/cli": "catalog:",
+    "@commitlint/config-conventional": "catalog:",
     "@playwright/test": "catalog:",
     "@types/node": "catalog:",
     "dependency-cruiser": "catalog:",
     "happy-dom": "catalog:",
+    "lint-staged": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
+    "simple-git-hooks": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "pnpm exec lint-staged",
+    "commit-msg": "pnpm exec commitlint --edit \"$1\""
+  },
+  "lint-staged": {
+    "*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,vue}": [
+      "oxfmt --no-error-on-unmatched-pattern",
+      "oxlint --fix --no-error-on-unmatched-pattern"
+    ],
+    "*.{json,jsonc,css,scss,html,htm,yaml,yml,toml,md,markdown,svelte,astro}": [
+      "oxfmt --no-error-on-unmatched-pattern"
+    ],
+    "*.rs": "cargo fmt --all -- --check"
+  },
+  "commitlint": {
+    "extends": [
+      "@commitlint/config-conventional"
+    ]
   },
   "engines": {
     "node": ">=26.11.1"

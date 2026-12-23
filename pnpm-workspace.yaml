@@ -51,6 +51,10 @@ catalog:
   oxlint: 1.99.0
   oxfmt: 0.84.0
   dependency-cruiser: 18.9.1
+  simple-git-hooks: 2.14.0
+  lint-staged: 17.7.1
+  "@commitlint/cli": 21.3.0
+  "@commitlint/config-conventional": 21.3.0
   "@types/node": 26.6.12
 
 minimumReleaseAgeExclude:
@@ -95,3 +99,7 @@ minimumReleaseAgeExclude:
   - "@oxlint/binding-win32-x64-msvc@1.99.0"
   - oxfmt@0.84.0
   - oxlint@1.99.0
+
+# simple-git-hooks 仅通过 prepare 脚本运行 CLI，其 postinstall 不需要执行
+allowBuilds:
+  simple-git-hooks: false

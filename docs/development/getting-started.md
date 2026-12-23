@@ -42,6 +42,15 @@ pnpm install
 
 pnpm 通过 `pnpm-workspace.yaml` 的 `catalog` 统一版本；`@codemirror/view` 用了 `overrides` 防止多实例。
 
+### Git hooks
+
+`pnpm install` 时根目录 `prepare` 脚本经 simple-git-hooks 安装两个 hook（配置在 `package.json` 的 `simple-git-hooks` 字段）：
+
+- `pre-commit`：经 lint-staged 只检查暂存文件（配置在 `package.json` 的 `lint-staged` 字段）。lint-staged 会先 stash 未暂存改动、在暂存快照上执行任务再恢复，所以部分暂存文件也按即将提交的内容精确检查。任务：JS/TS/Vue 等跑 oxfmt + oxlint `--fix`，json/css/yaml/toml/md 等跑 oxfmt，暂存区含 `.rs` 时跑 `cargo fmt --all -- --check`（失败时先 `pnpm format:rust` 再重新暂存）。typecheck、测试、clippy、depcruise 等全量检查仍走 `pnpm check`，不进 pre-commit。注意 lint-staged 恢复未暂存改动时若与格式化区域重叠可能冲突，改动会保存在 backup stash 中，用 `git stash list` 找回。
+- `commit-msg`：经 commitlint 校验（配置在 `package.json` 的 `commitlint` 字段，规则直接采用 `@commitlint/config-conventional` 预设）。要点：`<type>(<scope>)<!>: <subject>`，type 限 `build/chore/ci/docs/feat/fix/perf/refactor/revert/style/test`，scope 可选，header / 正文 / 页脚每行不超过 100 字符，正文与页脚前空行仅警告；subject 不得为空、以句号结尾，英文 subject 不得为句首大写式（中文主题不受 case 规则影响）；Merge / Revert / fixup 自动放行（commitlint 默认忽略）。
+
+紧急绕过用 `git commit --no-verify`，不要常态化。
+
 ## 3. 运行
 
 ```bash
