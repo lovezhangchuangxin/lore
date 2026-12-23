@@ -4,11 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./dist/index.js"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsdown --config tsdown.config.ts"
+    "build": "tsdown --config tsdown.config.ts",
+    "watch": "tsdown --watch --config tsdown.config.ts"
   },
   "dependencies": {
     "@loreapp/mod-api": "workspace:*",

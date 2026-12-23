@@ -13,7 +13,7 @@ Mod 系统需要五样东西：服务容器、依赖注入、带类型的事件�
 1. 从 npm 安装 `cordis`，锁定精确版本；升级要跑回归测试。不使用 dsh 的 `@deepseek-ai/cordis`（带 dsh 补丁，版本也不同）。
 2. monorepo 中用 `@loreapp/kernel` 封装接入：创建根 `ctx`、注册宿主服务、挂载内核功能和官方 / 第三方 Mod、管理生命周期和错误处理。业务代码不直接依赖 Cordis 内部实现。
 3. Mod 通过 `@loreapp/mod-api` 提供的薄 API 编写，底层由 Cordis 加载和分发；热重载和卸载清理只靠 `ctx.effect` 和注册返回的清理函数。封装方式见 ADR-0008。
-4. 不使用 `@cordisjs/include`、`cordis.yml` 这类给 Node 用的配置加载器；自己写 WebView 侧的 Mod 加载器：扫描已安装 Mod、按清单组织依赖、动态 import ESM、启用或禁用。
+4. 不使用 `@cordisjs/include`、`cordis.yml` 这类给 Node 用的配置加载器；WebView 侧的 Mod 加载器按 ADR-0011 实现：扫描已安装 Mod、共享模块对象表 + 工厂注册脚本、启用或禁用。
 5. 是否在 `@loreapp/mod-api` 里直接暴露 Cordis 原生事件 API，还是封装一层更简单的事件方法：验证后的决定是封装薄 API，见 ADR-0008。
 6. **Cordis 验证（在独立工程里做，不影响主仓库）**（2026-12-22 已通过，报告见 `docs/development/spikes/2026-12-22-cordis.md`）：
    - 在 Vite + Vue 3 里创建 `Context`，注册两个自定义服务，`inject` 顺序正确；

@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
-    "dev:web": "vite",
-    "build:web": "vue-tsc --noEmit && vite build",
+    "dev:web": "pnpm -w build:mods && node ../../scripts/sync-mod-resources.mjs && vite",
+    "build:web": "pnpm -w build:mods && node ../../scripts/sync-mod-resources.mjs && vue-tsc --noEmit && vite build",
     "build": "pnpm build:web",
     "preview": "vite preview",
     "tauri": "tauri",
@@ -16,10 +16,13 @@
   "dependencies": {
     "@loreapp/editor-kernel": "workspace:*",
     "@loreapp/host": "workspace:*",
+    "@loreapp/kernel": "workspace:*",
+    "@loreapp/mod-api": "workspace:*",
     "@loreapp/ui": "workspace:*",
     "vue": "catalog:"
   },
   "devDependencies": {
+    "@loreapp/mod-build": "workspace:*",
     "@tauri-apps/cli": "catalog:",
     "@types/node": "catalog:",
     "@vitejs/plugin-vue": "catalog:",

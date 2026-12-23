@@ -32,7 +32,7 @@ Lore：开源、本地优先、Mod 驱动的小说创作、阅读与 Markdown �
 
 ## 文档纪律
 
-- ADR 编号只增不改。改变决定时新写一份 ADR，把 `docs/adr/README.md` 索引里的旧项标为 `superseded`，并在旧 ADR 开头注明替代者。
+- ADR 编号不复用；本地快速开发阶段可直接重写已有 ADR 为当前有效内容，不保留已废弃方案，同步更新 `docs/adr/README.md` 索引。
 - 接口契约写在代码里：字段、类型、校验规则以 schema、类型和测试为准。文档不重复字段清单，只能引用或由代码生成；行为和设计原因写在 `architecture/` 与 ADR。
 - 新增文档要在所在目录的 `README.md` 登记。
 - 文件名用英文 kebab-case，正文中文优先，术语以 `glossary.md` 为准。
@@ -46,8 +46,10 @@ Lore：开源、本地优先、Mod 驱动的小说创作、阅读与 Markdown �
 pnpm install                  # 安装依赖
 pnpm gen:fixtures             # 生成 tmp/fixtures 下的开发 / 性能测试书库（不提交）
 pnpm dev                      # 桌面端 Tauri dev（Vite + 应用窗口）
+pnpm dev:mods                 # 另开终端：监听 mods/* 重建，触发 Mod 热重载
 pnpm tauri android dev        # Android 真机 / 模拟器
-pnpm build                    # 前端生产构建
+pnpm build                    # 前端生产构建（含官方 Mod 构建与资源同步）
+pnpm build:mods               # 仅构建 mods/* 下的官方 Mod
 pnpm check                    # 格式、lint、依赖边界、Rust fmt/clippy、类型检查、前端单测、cargo test
 pnpm test                     # 仅前端单测（Vitest）
 pnpm test:rust                # 仅 Rust 测试（cargo test --workspace，同时导出 ts-rs 类型）

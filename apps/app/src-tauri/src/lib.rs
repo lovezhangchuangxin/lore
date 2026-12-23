@@ -1,5 +1,6 @@
 mod commands;
 
+#[cfg(desktop)]
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -22,7 +23,9 @@ pub fn run() {
             commands::scan_vault,
             commands::open_chapter,
             commands::save_chapter,
-            commands::dev_vault_dir
+            commands::dev_vault_dir,
+            commands::list_mods,
+            commands::read_mod_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lore");

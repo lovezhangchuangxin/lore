@@ -1,10 +1,12 @@
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
 
+import { loreModsPlugin } from "./lore-mods-plugin.ts";
+
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), loreModsPlugin()],
 
   // Vite options tailored for Tauri development.
   // 1. Prevent Vite from obscuring Rust errors.

@@ -1,13 +1,13 @@
 # 写给 Mod 作者
 
-给 Lore 写 Mod、发布 Mod、制作整合包。教程会在 API 定稿后补齐；现在可以先看 [ADR-0002](../adr/0002-use-cordis.md)、[ADR-0003](../adr/0003-full-trust-mods.md)、[ADR-0004](../adr/0004-mod-naming-and-modpacks.md) 和 [术语表](../product/glossary.md)。
+给 Lore 写 Mod、发布 Mod、制作整合包。教程会在 API 定稿后补齐；现在可以先看 [ADR-0002](../adr/0002-use-cordis.md)、[ADR-0003](../adr/0003-full-trust-mods.md)、[ADR-0004](../adr/0004-mod-naming-and-modpacks.md)、[ADR-0011](../adr/0011-mod-module-system.md) 和 [术语表](../product/glossary.md)。
 
 ## 30 秒了解
 
-- **Mod 是什么**：一个 npm 包，入口是 ESM 模块，经 `@loreapp/mod-api` 编写并由宿主 Mod 运行时加载。它运行在应用内，可以加功能，也可以改界面、编辑器和主题。
-- **没有 Mod 沙箱**：Mod 是可信代码；风险靠官方 / 认证 / 社区三档标签、签名和安装时的说明来管理。
-- **热重载**：开发时改代码立即生效。所有注册都用 `ctx.effect` 等可撤销方式，不用手写清理。
-- **官方 Mod 与第三方用同一套 API**：`@loreapp/mod-*` 只是保留的包名。
+- **Mod 是什么**：一个 npm 包。作者写标准 TypeScript / ESM，用 `@loreapp/mod-build` 编译为注册脚本 + CJS 工厂（`globalThis.__LORE_MOD_LOADER__.register(...)`）；共享模块（`vue`、`@loreapp/mod-api` 等）通过 `require(...)` 使用宿主提供的唯一实例，其余依赖打入产物。Mod 运行在应用内，可扩展功能、界面、编辑器或主题。
+- **没有 Mod 沙箱**：Mod 是可信代码；风险靠官方 / 认证 / 社区标签、签名和安装说明管理。
+- **热重载**：开发时重建 `dist/` 立即生效；所有注册都用 `ctx.effect` 等可撤销方式。
+- **官方与第三方同构**：使用同一套 API 和产物格式；`@loreapp/mod-*` 只是保留的包名。
 
 ## 最小例子
 
@@ -47,11 +47,13 @@ export default defineMod({
       "engines": { "lore": "^0.1.0" },
       "platforms": ["macos", "windows", "android", "ios", "linux"],
       "permissions": ["ui:slots", "commands", "notifications"],
-      "external": ["vue"], // 由应用提供的共享依赖，不打进 Mod 包
+      "external": ["vue"], // 由宿主共享模块表提供的依赖，不打进 Mod 包
     },
   },
 }
 ```
+
+用 `@loreapp/mod-build` 的 `createModConfig()` 构建，产物是 `dist/index.js` 注册脚本（CSS / 资源注入随后续能力补齐）；`exports` 指向构建产物。共享模块只支持宿主表中的精确模块名（`vue`、`cordis`、`@loreapp/mod-api`、`@codemirror/state`、`@codemirror/view`、`@codemirror/language`），子路径导入会在构建期报错。
 
 ## 文档
 

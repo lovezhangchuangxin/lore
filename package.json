@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "pnpm --filter @loreapp/app dev",
     "dev:web": "pnpm --filter @loreapp/app dev:web",
+    "dev:mods": "pnpm --filter \"./mods/*\" --parallel watch",
+    "build:mods": "pnpm --filter \"./mods/*\" build",
     "build": "pnpm --filter @loreapp/app build",
     "tauri": "pnpm --filter @loreapp/app tauri",
     "android:dev": "pnpm --filter @loreapp/app android:dev",

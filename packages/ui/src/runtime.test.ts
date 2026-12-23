@@ -1,30 +1,82 @@
-import { describe, expect, it } from "vitest";
+import { runInThisContext } from "node:vm";
 
-import { Kernel } from "@loreapp/kernel";
-import { PUBLIC_SLOTS, type SlotKind, type SlotName } from "@loreapp/mod-api";
-import wordCountMod from "@loreapp/mod-word-count";
+import { describe, expect, it, vi } from "vitest";
 
-describe("@loreapp/mod-word-count", () => {
-  it("registers a status bar item and a side panel through the public slots", async () => {
-    const kernel = new Kernel({ onError: () => undefined });
-    const slots = kernel.ctx.slots as unknown as {
-      declare(name: SlotName, kind: SlotKind): () => void;
-    };
-    for (const slot of PUBLIC_SLOTS) {
-      slots.declare(slot.name, slot.kind);
-    }
-    await kernel.loadMod(wordCountMod as never, { official: true });
+import * as Vue from "vue";
 
-    const statusItems = kernel.ctx.slots.snapshot("statusbar.items");
-    const panels = kernel.ctx.slots.snapshot("app.panels");
-    expect(statusItems.map((entry) => entry.id)).toEqual(["word-count"]);
-    expect(statusItems[0]?.owner).toBe("@loreapp/mod-word-count");
-    expect(panels.map((entry) => entry.id)).toEqual(["word-count"]);
-    expect(panels[0]?.meta).toMatchObject({ icon: "字" });
+import { createWorkbenchRuntime } from "./runtime";
 
-    await kernel.unloadMod("@loreapp/mod-word-count");
-    expect(kernel.ctx.slots.snapshot("statusbar.items")).toHaveLength(0);
-    expect(kernel.ctx.slots.snapshot("app.panels")).toHaveLength(0);
-    await kernel.dispose();
+describe("workbench runtime", () => {
+  it("loads a registered Mod script through the host shared module table", async () => {
+    const source = `globalThis.__LORE_MOD_LOADER__.register({
+      id: "@test/mod-fixture",
+      factory: (require) => {
+        const { defineComponent, h } = require("vue");
+        const Status = defineComponent({
+          name: "FixtureStatus",
+          setup: () => () => h("span", { class: "fixture-status" }, "fixture"),
+        });
+        return {
+          name: "@test/mod-fixture",
+          inject: ["slots"],
+          apply(ctx) {
+            ctx.slots.register({
+              name: "statusbar.items",
+              id: "fixture",
+              meta: { title: { "zh-CN": "测试" } },
+              value: Status,
+            });
+            ctx.slots.register({
+              name: "app.panels",
+              id: "fixture",
+              meta: { title: { "zh-CN": "测试面板" }, icon: "T" },
+              value: Status,
+            });
+          },
+        };
+      },
+    });`;
+    const runtime = createWorkbenchRuntime({
+      sharedModules: { vue: Vue },
+      executeModScript: async (script) => {
+        runInThisContext(script);
+      },
+      mods: [
+        {
+          id: "@test/mod-fixture",
+          official: true,
+          source: { read: async () => source },
+        },
+      ],
+    });
+
+    await vi.waitFor(() => {
+      expect(runtime.kernel.ctx.slots.snapshot("statusbar.items")).toHaveLength(1);
+      expect(runtime.kernel.ctx.slots.snapshot("app.panels")).toHaveLength(1);
+    });
+    expect(runtime.kernel.ctx.slots.snapshot("statusbar.items")[0]?.owner).toBe(
+      "@test/mod-fixture",
+    );
+    expect(runtime.kernel.ctx.slots.snapshot("app.panels")[0]?.meta).toMatchObject({ icon: "T" });
+    await runtime.kernel.dispose();
+  });
+
+  it("treats a Mod source without official flag as non-official in vanilla mode", async () => {
+    const runtime = createWorkbenchRuntime({
+      vanilla: true,
+      executeModScript: async () => undefined,
+      mods: [
+        {
+          id: "@test/community",
+          source: { read: async () => "unused" },
+        },
+      ],
+    });
+    await runtime.ready;
+    expect(runtime.kernel.isVanilla).toBe(true);
+    expect(runtime.kernel.listMods().map((mod) => [mod.id, mod.official, mod.status])).toEqual([
+      ["@test/community", false, "suspended"],
+    ]);
+    await runtime.kernel.dispose();
   });
 });

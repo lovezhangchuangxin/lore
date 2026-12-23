@@ -1,5 +1,5 @@
 export { createHostBridge, decodeOpenChapterFrame } from "./bridge";
-export type { HostBridge, OpenedChapter, SaveChapterInput } from "./bridge";
+export type { HostBridge, HostModEntry, OpenedChapter, SaveChapterInput } from "./bridge";
 export { HostError, toHostError } from "./errors";
 export type { BookSummary } from "./generated/BookSummary";
 export type { ChapterSummary } from "./generated/ChapterSummary";

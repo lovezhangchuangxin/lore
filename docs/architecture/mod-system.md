@@ -7,7 +7,7 @@
 - **`@loreapp/kernel`**：创建 Cordis 根 `Context`，装配宿主服务、内置功能、官方与第三方 Mod；封装 Cordis 的集成规则（ADR-0008），业务代码和 Mod 不直接依赖 Cordis 内部实现。
 - **`@loreapp/mod-api`**：Mod 作者使用的薄 API：`defineMod`、`SlotsApi` / 公开 slot 类型、Mod 清单 / 整合包 / 面板元数据的 Zod schema 与 JSON Schema 生成。事件辅助（`defineEvents`、`cascade` 封装与监听器异常隔离）按 ADR-0008 仍在计划中。
 - **`@loreapp/ui-slots`**：不依赖框架的 slot 核心；**`@loreapp/ui-renderer-vue`** 负责把 slot 条目渲染为 Vue 组件。
-- Mod 是在 WebView 中运行的 ESM JS，拥有完整能力、不是沙箱（ADR-0003）；信任靠官方 / 认证 / 社区标签、签名、安装告知、原版模式与版本回退管理。
+- Mod 源码按标准 TypeScript / ESM 编写，经构建预设封装为普通注册脚本 + 工厂函数，在 WebView 中执行并物化导出，拥有完整能力、不是沙箱（ADR-0003、ADR-0011）；信任靠官方 / 认证 / 社区标签、签名、安装告知、原版模式与版本回退管理。
 
 ## 2. 内核服务与内置功能
 
@@ -18,7 +18,7 @@
 ## 3. 生命周期、错误与隔离
 
 - 挂载 Mod 使用 `ctx.use()`，结果是 `Fiber`；加载器用 `fiber.settle()` 检查状态，`PENDING` 或 `FAILED` 立即卸载并上报，不留残留 fiber。
-- 内核必须监听 `ctx[Context.components]` 的 `error` 事件，记录并展示加载、监听器、清理阶段的错误；错误报告带 Mod ID、fiber 名称和组件名，不依赖 WebKit 中不完整的错误栈拼接。
+- 内核必须监听 `ctx[Context.components]` 的 `error` 事件，记录并展示加载、监听器、清理阶段的错误；错误报告带 Mod ID、fiber 名称和组件名，不依赖 WebKit 中不完整的错误栈拼接。加载器的脚本读取、工厂执行、未知共享模块与导出校验错误同样归属到对应 Mod。
 - **计划中（待实现）**：事件封装层捕获单个监听器抛错并按注册方上报，一个有 bug 的 Mod 不能拖垮宿主保存等流程；`cascade` 的短路与抛错语义在 `mod-api` 中统一约定。
 - 所有注册都通过 `ctx.effect()` 或服务提供的可撤销注册完成；Mod 卸载、禁用、热重载时自动撤销 slot、命令、事件监听、CM6 扩展、样式和定时器，不留残留。
 - 渲染层为 slot 条目建立错误边界：Vue 组件异常按条目的注册方归属到对应 Mod，其余界面继续渲染。
@@ -48,17 +48,17 @@
 
 ## 7. 构建预设与共享模块
 
-- 仓库提供统一的 Mod 构建预设 `@loreapp/mod-build`（tsdown）：共享模块及其子路径保持 external、开启 `keepNames` 与 sourcemap、用 `onlyImport` 拒绝 import map 之外的裸导入；Mod 不各自配置。共享模块清单以代码中的 `SHARED_MODULES` 为准，由宿主通过 import map 提供唯一实例；Mod 不得自带第二份 Vue / Cordis 或 CM6 核心。
-- `keepNames` 保留组件与 fiber 名称，用于诊断；sourcemap 保留以便调试。
-- CSP 必须放行 import map（内联脚本用 hash 或 nonce）；若使用 Blob URL 加载 Mod，`script-src` 需允许 `blob:`，具体方案在 Tauri 壳接入时确认。
+- `@loreapp/mod-build`（tsdown）把 TypeScript / ESM 编译为注册脚本 + CJS 工厂：`globalThis.__LORE_MOD_LOADER__.register({ id, factory })`。只外置 `SHARED_MODULES` 的精确模块名（`vue`、`cordis`、`@loreapp/mod-api`、`@codemirror/state|view|language`），子路径导入构建期报错；其余依赖内联。开启 `keepNames`、sourcemap、`onlyImport` 校验。
+- 宿主持有真实模块对象表：`kernel` 提供 `cordis` / `@loreapp/mod-api`，`editor-kernel` 提供 `@codemirror/*`，`apps/app` 提供 `vue`，Kernel 构造时合并。工厂通过 `require(specifier)` 取到唯一实例，Mod 不得自带第二份 Vue / Cordis / CM6。
+- 不使用 import map 或 script hash；CSP 为 `script-src 'self' blob:`。Blob 执行前剥离 `sourceMappingURL` 并加 `sourceURL`；Mod 样式后续以 `<style>` 注入并随卸载清理。
 
 ## 8. 加载、热重载与原版模式
 
-- 已安装 Mod 位于应用数据目录 `mods/<包名>/<版本>/`，整合包记录在 `modpacks/`；安装 / 卸载是文件操作，加载器读清单并动态 `import()` ESM 产物。
-- **热重载**：换一个带 revision 查询串的模块 URL 得到新模块实例，再挂载新 fiber；Cordis 依赖级联自动重载依赖它的 Mod。旧条目由 `ctx.effect` 清理，界面无残留。
-- **原版模式（Vanilla）**：只加载内核功能和官方 Mod，必要时可单独停用官方 Mod；启动时可用启动参数 / 配置进入，用于排查问题 Mod，不丢稿。
-- 内核记录每个 Mod 的状态（`active` / `suspended`（原版模式停用）/ `failed`（含缺失依赖 `missing`））与错误，供 Mod 管理界面和诊断日志使用；界面展示待接入。
-- 开发模式的共享模块表、完整热重载流水线（文件监听、重建、revision 缓存）与多 Mod 压力在接入阶段验证；机制沿用验证报告中的加载器策略。
+- Mod 位于应用数据 `mods/<包名>/<版本>/`，整合包记录在 `modpacks/`；安装 / 卸载是文件操作。官方身份记录在 `mods/.official.json`，同一 id 只保留最高 semver，同步时清理旧官方版本。
+- `ModScriptSource.read(revision)` 返回入口脚本文本，Kernel 用 Blob URL + 经典 `<script>` 执行并物化同步 factory，再走 `ctx.use()` / `fiber.settle()` 流程。开发 / e2e 用 Vite 插件提供 `/mods/index.json` 与 `/mods/<id>/<version>/<path>`；Tauri 用 `list_mods` / `read_mod_file` 读取同一目录布局，官方与第三方只差 `official` 标记、来源与更新策略。Android 等无文件系统资源目录的壳使用 `build.rs` 内嵌的官方 Mod 表。
+- **热重载**：卸载旧 fiber 后按新 revision 重新读取、注册并挂载，旧注册无残留。开发时 tsdown watch 重建 `dist/`，Vite 插件去抖并原子同步 `bundled-mods/` 后发送 `lore:mod-updated`；`src-tauri/.taurignore` 与 debug 优先源码树副本保证不触发 Tauri dev 重启。
+- **原版模式**：只保留内核功能与官方 Mod；非官方 Mod 挂起并在退出后按原 source 恢复。脚本读取、执行、挂载期间切换原版模式也不会留下激活状态。
+- 内核记录 `active` / `suspended` / `failed` 状态与错误，供后续 Mod 管理界面使用。验证见 [2026-12-23-mod-loader.md](../development/spikes/2026-12-23-mod-loader.md)。
 
 ## 9. 信任与错误提示
 
@@ -68,7 +68,7 @@
 
 ## 10. 参考
 
-- [ADR-0002](../adr/0002-use-cordis.md)、[ADR-0003](../adr/0003-full-trust-mods.md)、[ADR-0004](../adr/0004-mod-naming-and-modpacks.md)、[ADR-0008](../adr/0008-cordis-integration.md)
+- [ADR-0002](../adr/0002-use-cordis.md)、[ADR-0003](../adr/0003-full-trust-mods.md)、[ADR-0004](../adr/0004-mod-naming-and-modpacks.md)、[ADR-0008](../adr/0008-cordis-integration.md)、[ADR-0011](../adr/0011-mod-module-system.md)
 - Cordis 验证报告：[docs/development/spikes/2026-12-22-cordis.md](../development/spikes/2026-12-22-cordis.md)
 - 界面骨架与 slot 清单：[frontend.md](frontend.md)
 - Mod 作者文档：[docs/mods/README.md](../mods/README.md)

@@ -124,6 +124,24 @@ async function installTauriMock(page: Page): Promise<void> {
             state.saved.push(saved);
             return { mtimeMs: 1000 + state.saved.length, hash: `hash-${state.saved.length + 1}` };
           }
+          case "list_mods": {
+            const response = await fetch("/mods/index.json");
+            if (!response.ok) {
+              throw { code: "io", message: "mods index not found" };
+            }
+            return await response.json();
+          }
+          case "read_mod_file": {
+            const modId = String(args.modId);
+            const version = String(args.version);
+            const relativePath = String(args.relativePath);
+            const response = await fetch(`/mods/${modId}/${version}/${relativePath}`);
+            const contentType = response.headers.get("content-type") ?? "";
+            if (!response.ok || !contentType.includes("javascript")) {
+              throw { code: "io", message: `mod file not found: ${relativePath}` };
+            }
+            return await response.text();
+          }
           default:
             throw new Error(`unhandled mock command: ${cmd}`);
         }
@@ -200,7 +218,7 @@ test("超大书默认折叠，侧栏其他书不会被挤出视野", async ({ pa
       transformCallback: () => 0,
       unregisterCallback: () => undefined,
       convertFileSrc: (path: string) => path,
-      invoke: async (cmd: string) => {
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
         switch (cmd) {
           case "plugin:dialog|open":
             return "/mock/vault";
@@ -223,6 +241,24 @@ test("超大书默认折叠，侧栏其他书不会被挤出视野", async ({ pa
                 { name: "示例书", relPath: "示例书", chapters: [], volumes: [] },
               ],
             };
+          case "list_mods": {
+            const response = await fetch("/mods/index.json");
+            if (!response.ok) {
+              throw { code: "io", message: "mods index not found" };
+            }
+            return await response.json();
+          }
+          case "read_mod_file": {
+            const modId = String(args.modId);
+            const version = String(args.version);
+            const relativePath = String(args.relativePath);
+            const response = await fetch(`/mods/${modId}/${version}/${relativePath}`);
+            const contentType = response.headers.get("content-type") ?? "";
+            if (!response.ok || !contentType.includes("javascript")) {
+              throw { code: "io", message: `mod file not found: ${relativePath}` };
+            }
+            return await response.text();
+          }
           default:
             throw new Error(`unhandled mock command: ${cmd}`);
         }
@@ -312,6 +348,158 @@ test("官方 Mod 通过 slot 注册状态栏与右侧面板，字数随编辑更
   await page.keyboard.type("新内容");
   await expect(value).not.toHaveText(before ?? "");
   await expect(modStatus).toContainText("目标 ·");
+});
+
+test("Mod 热重载清理旧注册且无重复", async ({ page }) => {
+  await installTauriMock(page);
+  let modReads = 0;
+  await page.route("**/mods/@loreapp/mod-word-count/0.1.0/dist/index.js", async (route) => {
+    modReads += 1;
+    if (modReads <= 1) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const source = await response.text();
+    await route.fulfill({
+      response,
+      body: source.replaceAll("目标 · ", "目标v2 · ").replaceAll("当前章节字数", "当前章节字数 v2"),
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "选择书库文件夹" }).click();
+  await page.getByRole("button", { name: "第1章 初入" }).click();
+  const modStatus = page.locator(".lore-mod-word-count-status");
+  await expect(modStatus).toContainText("目标 ·");
+
+  await page.evaluate(() => {
+    const runtime = (
+      window as unknown as {
+        __loreWorkbench: { runtime: { kernel: { reloadMod(id: string): Promise<unknown> } } };
+      }
+    ).__loreWorkbench.runtime;
+    return runtime.kernel.reloadMod("@loreapp/mod-word-count");
+  });
+
+  await expect(modStatus).toHaveCount(1);
+  await expect(modStatus).toContainText("目标v2 ·");
+  const owners = await page.evaluate(() => {
+    const runtime = (
+      window as unknown as {
+        __loreWorkbench: {
+          runtime: {
+            kernel: {
+              ctx: {
+                slots: { snapshot(name: string): Array<{ owner?: string }> };
+              };
+            };
+          };
+        };
+      }
+    ).__loreWorkbench.runtime;
+    return {
+      status: runtime.kernel.ctx.slots.snapshot("statusbar.items").map((entry) => entry.owner),
+      panels: runtime.kernel.ctx.slots.snapshot("app.panels").map((entry) => entry.owner),
+      mods: runtime.kernel
+        .listMods()
+        .map((mod: { id: string; status: string }) => [mod.id, mod.status]),
+    };
+  });
+  expect(owners.status).toEqual(["@loreapp/mod-word-count"]);
+  expect(owners.panels).toEqual(["@loreapp/mod-word-count"]);
+  expect(owners.mods).toEqual([["@loreapp/mod-word-count", "active"]]);
+
+  await page.getByRole("button", { name: "字数" }).click();
+  await expect(page.getByRole("region", { name: "字数" })).toContainText("当前章节字数 v2");
+});
+
+test("原版模式保留官方 Mod，挂起并恢复第三方 Mod", async ({ page }) => {
+  await installTauriMock(page);
+  const communityScript = `globalThis.__LORE_MOD_LOADER__.register({
+    id: "e2e-community",
+    factory: (require) => {
+      const { defineComponent, h } = require("vue");
+      const Item = defineComponent({
+        name: "CommunityStatus",
+        setup: () => () => h("span", { class: "lore-e2e-community" }, "社区项"),
+      });
+      return {
+        name: "e2e-community",
+        inject: ["slots"],
+        apply(ctx) {
+          ctx.slots.register({
+            name: "statusbar.items",
+            id: "e2e-community",
+            meta: { title: { "zh-CN": "社区" } },
+            value: Item,
+          });
+        },
+      };
+    },
+  });`;
+  // Simulate a third-party Mod installed under appdata `mods/`: same catalog
+  // and file-read path as official Mods, only `official: false` differs.
+  await page.route("**/mods/index.json", async (route) => {
+    const response = await route.fetch();
+    const mods = (await response.json()) as unknown[];
+    mods.push({
+      id: "e2e-community",
+      version: "1.0.0",
+      official: false,
+      packageJson: {
+        name: "e2e-community",
+        version: "1.0.0",
+        lore: {
+          mod: {
+            displayName: { "zh-CN": "社区项" },
+            engines: { lore: "^0.1.0" },
+          },
+        },
+      },
+    });
+    await route.fulfill({
+      status: response.status(),
+      contentType: "application/json; charset=utf-8",
+      body: JSON.stringify(mods),
+    });
+  });
+  await page.route("**/mods/e2e-community/1.0.0/dist/index.js", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/javascript; charset=utf-8",
+      body: communityScript,
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "选择书库文件夹" }).click();
+  await expect(page.locator(".lore-mod-word-count-status")).toContainText("目标 ·");
+  await expect(page.locator(".lore-e2e-community")).toBeVisible();
+
+  await page.evaluate(async () => {
+    const runtime = (
+      window as unknown as {
+        __loreWorkbench: {
+          runtime: { kernel: { setVanilla(enabled: boolean): Promise<unknown> } };
+        };
+      }
+    ).__loreWorkbench.runtime;
+    await runtime.kernel.setVanilla(true);
+  });
+  await expect(page.locator(".lore-e2e-community")).toHaveCount(0);
+  await expect(page.locator(".lore-mod-word-count-status")).toContainText("目标 ·");
+
+  await page.evaluate(async () => {
+    const runtime = (
+      window as unknown as {
+        __loreWorkbench: {
+          runtime: { kernel: { setVanilla(enabled: boolean): Promise<unknown> } };
+        };
+      }
+    ).__loreWorkbench.runtime;
+    await runtime.kernel.setVanilla(false);
+  });
+  await expect(page.locator(".lore-e2e-community")).toHaveCount(1);
+  await expect(page.locator(".lore-mod-word-count-status")).toContainText("目标 ·");
 });
 
 test.describe("移动端外壳", () => {

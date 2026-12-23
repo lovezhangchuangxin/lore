@@ -46,7 +46,7 @@ export const ModMetadataSchema = z.object({
   engines: ModEnginesSchema,
   platforms: z.array(PlatformSchema).min(1).optional(),
   permissions: z.array(ModPermissionSchema).default([]),
-  /** Shared modules supplied by the host import map and kept external in builds. */
+  /** Shared modules supplied by the host module table and kept external in builds. */
   external: z.array(z.string().min(1)).default([]),
 });
 export type ModMetadata = z.infer<typeof ModMetadataSchema>;

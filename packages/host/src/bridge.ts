@@ -19,12 +19,22 @@ export interface SaveChapterInput {
   expectedMtimeMs: number;
 }
 
+/** One Mod package discovered under the app data `mods/` directory. */
+export interface HostModEntry {
+  id: string;
+  version: string;
+  official: boolean;
+  packageJson: unknown;
+}
+
 export interface HostBridge {
   /** Open the native folder picker. Returns `null` when cancelled. */
   pickVaultFolder(): Promise<string | null>;
   scanVault(vaultPath: string): Promise<VaultTree>;
   openChapter(vaultPath: string, relPath: string): Promise<OpenedChapter>;
   saveChapter(input: SaveChapterInput): Promise<SaveResult>;
+  listMods(): Promise<HostModEntry[]>;
+  readModFile(modId: string, version: string, relativePath: string): Promise<string>;
   showMainWindow(): Promise<void>;
 }
 
@@ -127,6 +137,14 @@ export function createHostBridge(): HostBridge {
         content: input.content,
         expectedMtimeMs: input.expectedMtimeMs,
       });
+    },
+
+    listMods() {
+      return call<HostModEntry[]>("list_mods");
+    },
+
+    readModFile(modId, version, relativePath) {
+      return call<string>("read_mod_file", { modId, version, relativePath });
     },
 
     async showMainWindow() {

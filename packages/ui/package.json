@@ -14,12 +14,12 @@
     "@loreapp/host": "workspace:*",
     "@loreapp/kernel": "workspace:*",
     "@loreapp/mod-api": "workspace:*",
-    "@loreapp/mod-word-count": "workspace:*",
     "@loreapp/ui-renderer-vue": "workspace:*",
     "@loreapp/ui-slots": "workspace:*",
     "vue": "catalog:"
   },
   "devDependencies": {
+    "@types/node": "catalog:",
     "@vitejs/plugin-vue": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",

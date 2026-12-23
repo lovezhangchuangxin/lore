@@ -1,5 +1,6 @@
 export { createChapterEditor } from "./chapter";
 export type { ChapterEditorOptions, EditorHandle } from "./chapter";
+export { CODEMIRROR_SHARED_MODULES } from "./shared";
 export {
   parseChapterDocument,
   parseChapterLine,

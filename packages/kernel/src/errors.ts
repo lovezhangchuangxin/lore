@@ -14,6 +14,7 @@ export type ModLoadErrorCode =
   | "already-loaded"
   | "unknown-mod"
   | "missing-dependencies"
+  | "missing-shared-module"
   | "load-failed"
   | "invalid-module"
   | "disposed";

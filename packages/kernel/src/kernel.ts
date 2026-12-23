@@ -3,12 +3,19 @@ import { Context, type Component, type Fiber } from "cordis";
 import type { ModDefinition, ModManifest } from "@loreapp/mod-api";
 
 import { ModLoadError, type KernelErrorReport, type KernelErrorStage } from "./errors";
+import { KERNEL_SHARED_MODULES } from "./shared-modules";
 import { SlotsService } from "./slots-service";
+
+const MOD_LOADER_GLOBAL = "__LORE_MOD_LOADER__";
 
 export interface KernelOptions {
   readonly onError?: (report: KernelErrorReport) => void;
   /** Start in vanilla mode (official Mods only). */
   readonly vanilla?: boolean;
+  /** Host module table exposed to Mod factories via `require(specifier)`. */
+  readonly sharedModules?: Readonly<Record<string, unknown>>;
+  /** Execute a Mod registration script; defaults to a Blob + classic script in the WebView. */
+  readonly executeModScript?: (script: string, id: string) => Promise<void>;
 }
 
 export interface LoadModOptions {
@@ -21,6 +28,16 @@ export interface LoadModOptions {
 
 export interface LoadModFromUrlOptions extends LoadModOptions {
   /** Bump the revision to bypass the module cache on hot reload. */
+  readonly revision?: number;
+}
+
+export interface ModScriptSource {
+  /** Read the Mod entry script for a revision (for example from the host or a dev server). */
+  read(revision: number): Promise<string>;
+}
+
+export interface LoadModFromScriptOptions extends LoadModOptions {
+  /** Bump the revision on hot reload. */
   readonly revision?: number;
 }
 
@@ -43,6 +60,13 @@ type LoadedModSource =
   | {
       readonly kind: "url";
       readonly url: string;
+      readonly revision: number;
+      readonly manifest: ModManifest | null;
+      readonly official: boolean;
+    }
+  | {
+      readonly kind: "script";
+      readonly source: ModScriptSource;
       readonly revision: number;
       readonly manifest: ModManifest | null;
       readonly official: boolean;
@@ -84,6 +108,72 @@ function isComponentLike(component: unknown): component is Component {
   );
 }
 
+/** Keep source maps out of Blob scripts (relative URLs cannot resolve) and name the script. */
+function prepareModScript(script: string, id: string): string {
+  const withoutSourceMap = script.replace(/^\/\/# sourceMappingURL=.*$/gm, "");
+  return `${withoutSourceMap}\n//# sourceURL=lore-mod/${encodeURIComponent(id)}.js\n`;
+}
+
+async function executeBlobScript(script: string, id: string): Promise<void> {
+  if (
+    typeof document === "undefined" ||
+    typeof URL === "undefined" ||
+    typeof Blob === "undefined"
+  ) {
+    throw new Error("no WebView DOM available to execute Mod scripts");
+  }
+  const blob = new Blob([script], { type: "text/javascript" });
+  const url = URL.createObjectURL(blob);
+  let scriptError: Error | null = null;
+  const onWindowError =
+    typeof window === "undefined"
+      ? null
+      : (event: ErrorEvent) => {
+          scriptError =
+            event.error instanceof Error
+              ? event.error
+              : new Error(event.message || `failed to execute Mod script: ${id}`);
+        };
+  if (onWindowError !== null) {
+    window.addEventListener("error", onWindowError);
+  }
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const element = document.createElement("script");
+      element.async = true;
+      element.dataset.loreMod = id;
+      element.addEventListener(
+        "load",
+        () => {
+          element.remove();
+          resolve();
+        },
+        { once: true },
+      );
+      element.addEventListener(
+        "error",
+        () => {
+          element.remove();
+          reject(scriptError ?? new Error(`failed to execute Mod script: ${id}`));
+        },
+        { once: true },
+      );
+      element.src = url;
+      document.head.append(element);
+    });
+  } finally {
+    if (onWindowError !== null) {
+      window.removeEventListener("error", onWindowError);
+    }
+    URL.revokeObjectURL(url);
+  }
+}
+
+interface RegisteredModFactory {
+  readonly id?: unknown;
+  readonly factory?: unknown;
+}
+
 /**
  * WebView-side Mod runtime. Wraps Cordis following ADR-0008: tracks Mod ids,
  * reports errors to the host, and rejects PENDING / FAILED mounts without
@@ -94,6 +184,8 @@ export class Kernel {
   readonly slots: SlotsService;
 
   private readonly onError: ((report: KernelErrorReport) => void) | undefined;
+  private readonly sharedModules: Readonly<Record<string, unknown>>;
+  private readonly executeModScript: (script: string, id: string) => Promise<void>;
   private readonly records = new Map<string, InternalRecord>();
   private readonly suspended = new Map<string, InternalRecord>();
   private readonly failed = new Map<string, InternalRecord>();
@@ -101,12 +193,15 @@ export class Kernel {
   private readonly fiberToMod = new Map<number, string>();
   private readonly reports: KernelErrorReport[] = [];
   private readonly errorListenerDisposer: () => void;
+  private scriptQueue: Promise<void> = Promise.resolve();
   private vanilla: boolean;
   private disposed = false;
   private disposePromise: Promise<void> | null = null;
 
   constructor(options: KernelOptions = {}) {
     this.onError = options.onError;
+    this.sharedModules = { ...KERNEL_SHARED_MODULES, ...options.sharedModules };
+    this.executeModScript = options.executeModScript ?? executeBlobScript;
     this.vanilla = options.vanilla ?? false;
     this.ctx = new Context();
     this.slots = new SlotsService(this.ctx, (callerCtx) => this.modIdForFiber(callerCtx.fiber));
@@ -191,8 +286,10 @@ export class Kernel {
   }
 
   /**
-   * Dynamically import an ESM Mod from a URL and mount it. Hot reload calls
-   * this again with a bumped revision so a fresh module instance is evaluated.
+   * Dynamically import an ESM Mod from a URL and mount it.
+   *
+   * @deprecated Kept for URL-based tests and migration; application Mods load
+   * through {@link loadModFromScript} and the shared host module table (ADR-0011).
    */
   async loadModFromUrl(
     id: string,
@@ -242,6 +339,96 @@ export class Kernel {
       return await this.mount(id, component, { manifest, official, source });
     } catch (error) {
       this.recordFailure(id, manifest, official, source, error);
+      throw error;
+    } finally {
+      this.pending.delete(id);
+    }
+  }
+
+  /**
+   * Read a Mod registration script (ADR-0011), execute its factory against the
+   * host module table, and mount the exported Mod. Hot reload calls this again
+   * with a bumped revision.
+   */
+  async loadModFromScript(
+    id: string,
+    source: ModScriptSource,
+    options: LoadModFromScriptOptions = {},
+  ): Promise<KernelModRecord> {
+    this.assertNotDisposed();
+    this.assertNotBusy(id);
+
+    const revision = options.revision ?? 1;
+    const manifest = options.manifest ?? null;
+    const official = options.official ?? false;
+    const recordSource: LoadedModSource = {
+      kind: "script",
+      source,
+      revision,
+      manifest,
+      official,
+    };
+    this.failed.delete(id);
+
+    if (this.vanilla && !official) {
+      const suspended: InternalRecord = {
+        id,
+        manifest,
+        official,
+        status: "suspended",
+        fiber: null,
+        source: recordSource,
+      };
+      this.suspended.set(id, suspended);
+      return this.publicRecord(suspended);
+    }
+
+    this.pending.add(id);
+    try {
+      let script: string;
+      try {
+        script = await source.read(revision);
+      } catch (cause) {
+        const error = new ModLoadError("load-failed", id, `failed to read Mod script: ${id}`, {
+          cause,
+        });
+        this.reportLoadError(id, error);
+        throw error;
+      }
+      if (this.disposed) {
+        throw new ModLoadError("disposed", id, `kernel was disposed while loading: ${id}`);
+      }
+      if (this.vanilla && !official) {
+        const suspended: InternalRecord = {
+          id,
+          manifest,
+          official,
+          status: "suspended",
+          fiber: null,
+          source: recordSource,
+        };
+        this.suspended.set(id, suspended);
+        return this.publicRecord(suspended);
+      }
+      const component = await this.importModFromScript(id, script);
+      if (this.disposed) {
+        throw new ModLoadError("disposed", id, `kernel was disposed while loading: ${id}`);
+      }
+      if (this.vanilla && !official) {
+        const suspended: InternalRecord = {
+          id,
+          manifest,
+          official,
+          status: "suspended",
+          fiber: null,
+          source: recordSource,
+        };
+        this.suspended.set(id, suspended);
+        return this.publicRecord(suspended);
+      }
+      return await this.mount(id, component, { manifest, official, source: recordSource });
+    } catch (error) {
+      this.recordFailure(id, manifest, official, recordSource, error);
       throw error;
     } finally {
       this.pending.delete(id);
@@ -382,6 +569,13 @@ export class Kernel {
         official: record.official,
       });
     }
+    if (source.kind === "script") {
+      return this.loadModFromScript(record.id, source.source, {
+        revision: bumpRevision ? source.revision + 1 : source.revision,
+        manifest: source.manifest ?? undefined,
+        official: source.official,
+      });
+    }
     return this.loadModFromUrl(record.id, source.url, {
       revision: bumpRevision ? source.revision + 1 : source.revision,
       manifest: source.manifest ?? undefined,
@@ -425,8 +619,115 @@ export class Kernel {
       this.reportLoadError(id, error);
       throw error;
     }
-    const exported = module as { default?: unknown; apply?: unknown; name?: unknown };
-    const candidate = exported.default ?? exported;
+    return this.componentFromExports(id, module);
+  }
+
+  private async importModFromScript(id: string, script: string): Promise<Component> {
+    const registrations: unknown[] = [];
+    const globalStore = globalThis as Record<string, unknown>;
+
+    const run = async (): Promise<void> => {
+      const previousFacade = globalStore[MOD_LOADER_GLOBAL];
+      const facade = {
+        register: (registration: unknown) => {
+          registrations.push(registration);
+        },
+      };
+      globalStore[MOD_LOADER_GLOBAL] = facade;
+      try {
+        await this.executeModScript(prepareModScript(script, id), id);
+      } catch (cause) {
+        const error = new ModLoadError("load-failed", id, `failed to execute Mod script: ${id}`, {
+          cause,
+        });
+        this.reportLoadError(id, error);
+        throw error;
+      } finally {
+        // Never clobber a facade another script (or the host) installed later.
+        if (globalStore[MOD_LOADER_GLOBAL] === facade) {
+          if (previousFacade === undefined) {
+            delete globalStore[MOD_LOADER_GLOBAL];
+          } else {
+            globalStore[MOD_LOADER_GLOBAL] = previousFacade;
+          }
+        }
+      }
+    };
+
+    // The registration facade is global, so script execution is serialized
+    // across Mods even when different Mods load concurrently.
+    const queued = this.scriptQueue.then(run);
+    this.scriptQueue = queued.then(
+      () => undefined,
+      () => undefined,
+    );
+    await queued;
+
+    const matching = registrations.filter(
+      (value): value is RegisteredModFactory =>
+        typeof value === "object" && value !== null && (value as RegisteredModFactory).id === id,
+    );
+    const registration = matching[matching.length - 1] as RegisteredModFactory | undefined;
+    if (registration === undefined || typeof registration.factory !== "function") {
+      const registeredIds = registrations
+        .map((value) =>
+          typeof value === "object" && value !== null && "id" in value
+            ? String((value as { id?: unknown }).id)
+            : "(no id)",
+        )
+        .join(", ");
+      const detail =
+        registeredIds.length > 0 ? ` (registered: ${registeredIds})` : " (no registration)";
+      const error = new ModLoadError(
+        "invalid-module",
+        id,
+        `Mod script did not register a factory for: ${id}${detail}`,
+      );
+      this.reportLoadError(id, error);
+      throw error;
+    }
+
+    let exported: unknown;
+    try {
+      exported = (
+        registration.factory as (requireSpecifier: (specifier: string) => unknown) => unknown
+      )((specifier: string) => {
+        if (!Object.prototype.hasOwnProperty.call(this.sharedModules, specifier)) {
+          throw new ModLoadError(
+            "missing-shared-module",
+            id,
+            `Mod ${id} requires shared module "${specifier}" which the host does not provide`,
+          );
+        }
+        return this.sharedModules[specifier];
+      });
+    } catch (cause) {
+      if (cause instanceof ModLoadError) {
+        this.reportLoadError(id, cause);
+        throw cause;
+      }
+      const error = new ModLoadError("load-failed", id, `Mod factory failed: ${id}`, { cause });
+      this.reportLoadError(id, error);
+      throw error;
+    }
+    if (
+      typeof exported === "object" &&
+      exported !== null &&
+      typeof (exported as { then?: unknown }).then === "function"
+    ) {
+      const error = new ModLoadError("load-failed", id, `Mod factory must be synchronous: ${id}`);
+      this.reportLoadError(id, error);
+      throw error;
+    }
+    return this.componentFromExports(id, exported);
+  }
+
+  private componentFromExports(id: string, exported: unknown): Component {
+    const record =
+      typeof exported === "object" && exported !== null
+        ? (exported as Record<string, unknown>)
+        : null;
+    const candidate = record !== null && "default" in record ? record.default : exported;
     if (!isComponentLike(candidate)) {
       const error = new ModLoadError(
         "invalid-module",
@@ -443,10 +744,20 @@ export class Kernel {
     if (typeof definition.name === "string" && definition.name.length > 0) {
       return candidate;
     }
-    // Preserve prototype methods if the default export is a class instance.
-    return Object.assign(Object.create(Object.getPrototypeOf(candidate)), candidate, {
-      name: id,
-    }) as Component;
+    // Preserve prototype methods and private fields if the export is a class instance.
+    try {
+      Object.defineProperty(candidate, "name", {
+        value: id,
+        configurable: true,
+        enumerable: true,
+        writable: true,
+      });
+      return candidate;
+    } catch {
+      return Object.assign(Object.create(Object.getPrototypeOf(candidate)), candidate, {
+        name: id,
+      }) as Component;
+    }
   }
 
   private reportLoadError(id: string, error: ModLoadError): void {
@@ -517,6 +828,27 @@ export class Kernel {
       }
       const reason = (settled as { reason?: unknown }).reason ?? new Error("Mod failed to load");
       throw new ModLoadError("load-failed", id, `Mod failed to load: ${id}`, { cause: reason });
+    }
+
+    // Vanilla mode may have been enabled while the mount was in flight.
+    if (this.vanilla && !meta.official) {
+      try {
+        await fiber.dispose();
+      } catch {
+        // Disposal errors are reported through the component error event.
+      } finally {
+        this.fiberToMod.delete(fiber.id);
+      }
+      const suspended: InternalRecord = {
+        id,
+        manifest: meta.manifest,
+        official: meta.official,
+        status: "suspended",
+        fiber: null,
+        source: meta.source,
+      };
+      this.suspended.set(id, suspended);
+      return this.publicRecord(suspended);
     }
 
     const record: InternalRecord = {
