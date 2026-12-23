@@ -1,0 +1,389 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use lore_core::{chapter_location, read_text_file, write_text_atomic, write_text_new};
+
+use crate::error::VaultError;
+use crate::model::{BookMeta, CreateResult, RenameResult, TreeResult, VaultTree};
+use crate::paths::{
+    CONTENT_DIR, LORE_DIR, canonical_root, child_path, clean_title, exists, is_real_dir,
+    is_real_file, resolve_dir, resolve_path, sanitize_stem, strip_md_extension, trash_sibling,
+    unique_child, validate_entry_name,
+};
+use crate::scan::{has_book_marker, scan_vault};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Chapter,
+    Document,
+}
+
+impl FileKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FileKind::Chapter => "chapter",
+            FileKind::Document => "document",
+        }
+    }
+}
+
+fn scan(root: &Path) -> Result<VaultTree, VaultError> {
+    scan_vault(root)
+}
+
+fn book_is_valid(root: &Path, rel: &str) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    parts.len() == 1 && is_real_dir(&root.join(parts[0])) && has_book_marker(&root.join(parts[0]))
+}
+
+pub fn resolve_content_path(root: &Path, rel: &str) -> Result<(PathBuf, FileKind), VaultError> {
+    let real_root = canonical_root(root)?;
+    let (path, parts) = resolve_path(&real_root, rel)?;
+    if !is_real_file(&path) {
+        return Err(VaultError::NotFound(rel.to_string()));
+    }
+    if lore_core::md_stem(&parts.last().cloned().unwrap_or_default()).is_none() {
+        return Err(VaultError::UnsupportedFormat(format!(
+            "只有 .md 文件可以在编辑器中打开：{rel}"
+        )));
+    }
+    let kind = if parts.len() >= 3 && book_is_valid(&real_root, &parts[0]) {
+        let book_rel: PathBuf = parts[1..].iter().collect();
+        if chapter_location(&book_rel).is_some() {
+            FileKind::Chapter
+        } else {
+            FileKind::Document
+        }
+    } else {
+        FileKind::Document
+    };
+    Ok((path, kind))
+}
+
+pub fn content_kind(root: &Path, rel: &str) -> Result<FileKind, VaultError> {
+    resolve_content_path(root, rel).map(|(_, kind)| kind)
+}
+
+fn write_book_meta(book_dir: &Path, title: &str) -> Result<(), VaultError> {
+    let lore_dir = book_dir.join(LORE_DIR);
+    fs::create_dir_all(&lore_dir)?;
+    let path = lore_dir.join("book.json");
+    let existing = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    let meta = match existing {
+        Some(serde_json::Value::Object(mut map)) => {
+            map.insert("version".to_string(), serde_json::Value::from(1u64));
+            map.insert(
+                "title".to_string(),
+                serde_json::Value::String(title.to_string()),
+            );
+            serde_json::Value::Object(map)
+        }
+        _ => serde_json::to_value(BookMeta::new(title))
+            .map_err(|err| VaultError::Io(std::io::Error::other(err)))?,
+    };
+    let json = serde_json::to_string_pretty(&meta)
+        .map_err(|err| VaultError::Io(std::io::Error::other(err)))?;
+    write_text_atomic(&path, &format!("{json}\n"), None)?;
+    Ok(())
+}
+
+pub fn create_book(root: &Path, name: &str) -> Result<CreateResult, VaultError> {
+    let root = canonical_root(root)?;
+    let name = validate_entry_name(name)?;
+    let target = root.join(&name);
+    if exists(&target) {
+        return Err(VaultError::AlreadyExists(name));
+    }
+    let staging = crate::paths::staging_sibling(&target)?;
+    fs::create_dir(&staging)?;
+    let build = (|| -> Result<(), VaultError> {
+        fs::create_dir(staging.join(LORE_DIR))?;
+        fs::create_dir(staging.join(CONTENT_DIR))?;
+        write_book_meta(&staging, &name)?;
+        Ok(())
+    })();
+    if let Err(err) = build {
+        let _ = crate::paths::remove_path(&staging);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&staging, &target) {
+        let _ = crate::paths::remove_path(&staging);
+        return Err(VaultError::Io(err));
+    }
+    Ok(CreateResult {
+        tree: scan(&root)?,
+        rel_path: name,
+    })
+}
+
+fn resolve_book(root: &Path, book_rel_path: &str) -> Result<(PathBuf, String), VaultError> {
+    let (book, parts) = resolve_path(root, book_rel_path)?;
+    if parts.len() != 1 || !is_real_dir(&book) || !has_book_marker(&book) {
+        return Err(VaultError::InvalidPath(format!(
+            "不是书目录：{book_rel_path}"
+        )));
+    }
+    Ok((book, parts[0].clone()))
+}
+
+pub fn create_volume(
+    root: &Path,
+    book_rel_path: &str,
+    name: &str,
+) -> Result<CreateResult, VaultError> {
+    let real_root = canonical_root(root)?;
+    let (book, book_name) = resolve_book(&real_root, book_rel_path)?;
+    let name = validate_entry_name(name)?;
+    let name_for_error = name.clone();
+    let content = book.join(CONTENT_DIR);
+    if !is_real_dir(&content) {
+        fs::create_dir(&content)?;
+    }
+    let target = content.join(&name);
+    if exists(&target) {
+        return Err(VaultError::AlreadyExists(name_for_error));
+    }
+    fs::create_dir(&target)?;
+    Ok(CreateResult {
+        tree: scan(&real_root)?,
+        rel_path: format!("{book_name}/{CONTENT_DIR}/{name}"),
+    })
+}
+
+pub fn create_chapter(
+    root: &Path,
+    book_rel_path: &str,
+    title: &str,
+    volume: Option<&str>,
+) -> Result<CreateResult, VaultError> {
+    let real_root = canonical_root(root)?;
+    let (book, book_name) = resolve_book(&real_root, book_rel_path)?;
+    let title = clean_title(title, "章节")?;
+    let content = book.join(CONTENT_DIR);
+    if !is_real_dir(&content) {
+        fs::create_dir(&content)?;
+    }
+    let (parent, parent_rel) = match volume {
+        Some(volume_name) => {
+            let volume_name = validate_entry_name(volume_name)?;
+            let dir = content.join(&volume_name);
+            if !is_real_dir(&dir) {
+                return Err(VaultError::NotFound(format!(
+                    "卷不存在：{book_name}/{CONTENT_DIR}/{volume_name}"
+                )));
+            }
+            let rel = format!("{book_name}/{CONTENT_DIR}/{volume_name}");
+            (dir, rel)
+        }
+        None => (content, format!("{book_name}/{CONTENT_DIR}")),
+    };
+    let stem = sanitize_stem(&title, "未命名章节");
+    let file_name = format!("{stem}.md");
+    let target = parent.join(&file_name);
+    if exists(&target) {
+        return Err(VaultError::AlreadyExists(format!(
+            "{parent_rel}/{file_name}"
+        )));
+    }
+    write_text_new(&target, &format!("# {title}\n"))?;
+    Ok(CreateResult {
+        tree: scan(&real_root)?,
+        rel_path: format!("{parent_rel}/{file_name}"),
+    })
+}
+
+fn ensure_ordinary_parent(
+    root: &Path,
+    parent_rel: Option<&str>,
+) -> Result<(PathBuf, Vec<String>), VaultError> {
+    let (parent, parts) = resolve_dir(root, parent_rel)?;
+    if !parts.is_empty()
+        && book_is_valid(root, &parts[0])
+        && parts.len() >= 2
+        && parts[1] == CONTENT_DIR
+    {
+        return Err(VaultError::InvalidPath(
+            "不能在正文的章节区域新建普通目录或文档".to_string(),
+        ));
+    }
+    Ok((parent, parts))
+}
+
+pub fn create_directory(
+    root: &Path,
+    parent_rel: Option<&str>,
+    name: &str,
+) -> Result<CreateResult, VaultError> {
+    let real_root = canonical_root(root)?;
+    let name = validate_entry_name(name)?;
+    let (parent, parts) = ensure_ordinary_parent(&real_root, parent_rel)?;
+    let target = child_path(&parent, &name);
+    if exists(&target) {
+        return Err(VaultError::AlreadyExists(name));
+    }
+    fs::create_dir(&target)?;
+    let mut rel_parts = parts;
+    rel_parts.push(name);
+    Ok(CreateResult {
+        tree: scan(&real_root)?,
+        rel_path: rel_parts.join("/"),
+    })
+}
+
+pub fn create_document(
+    root: &Path,
+    parent_rel: Option<&str>,
+    title: &str,
+) -> Result<CreateResult, VaultError> {
+    let real_root = canonical_root(root)?;
+    let title = clean_title(title, "文档")?;
+    let (parent, mut parts) = ensure_ordinary_parent(&real_root, parent_rel)?;
+    let stem = sanitize_stem(&title, "未命名文档");
+    let file_name = format!("{stem}.md");
+    let target = parent.join(&file_name);
+    if exists(&target) {
+        return Err(VaultError::AlreadyExists(format!(
+            "{}/{file_name}",
+            parts.join("/")
+        )));
+    }
+    write_text_new(&target, "")?;
+    parts.push(file_name.clone());
+    Ok(CreateResult {
+        tree: scan(&real_root)?,
+        rel_path: parts.join("/"),
+    })
+}
+
+pub fn rename_entry(
+    root: &Path,
+    rel_path: &str,
+    new_name: &str,
+) -> Result<RenameResult, VaultError> {
+    let real_root = canonical_root(root)?;
+    let (source, parts) = resolve_path(&real_root, rel_path)?;
+    let meta = fs::symlink_metadata(&source)?;
+    let parent = source
+        .parent()
+        .ok_or_else(|| VaultError::InvalidPath(rel_path.to_string()))?;
+    let file_type = meta.file_type();
+    let (target, name) = if file_type.is_file() {
+        let raw = strip_md_extension(new_name);
+        if lore_core::md_stem(&parts.last().cloned().unwrap_or_default()).is_none() {
+            return Err(VaultError::UnsupportedFormat(format!(
+                "只能重命名 Markdown 内容文件：{rel_path}"
+            )));
+        }
+        let stem = sanitize_stem(&raw, "未命名");
+        let name = format!("{stem}.md");
+        (parent.join(&name), name)
+    } else if file_type.is_dir() {
+        if parts.len() == 2 && book_is_valid(&real_root, &parts[0]) && parts[1] == CONTENT_DIR {
+            return Err(VaultError::InvalidPath("不能重命名正文目录".to_string()));
+        }
+        let name = validate_entry_name(new_name)?;
+        (parent.join(&name), name)
+    } else {
+        return Err(VaultError::InvalidPath(format!(
+            "不支持的条目类型：{rel_path}"
+        )));
+    };
+    if target == source {
+        return Ok(RenameResult {
+            tree: scan(&real_root)?,
+            rel_path: rel_path.to_string(),
+        });
+    }
+    if exists(&target) {
+        let same_entry = match (fs::canonicalize(&source), fs::canonicalize(&target)) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => false,
+        };
+        if !same_entry {
+            return Err(VaultError::AlreadyExists(name));
+        }
+    }
+    fs::rename(&source, &target)?;
+    let mut new_parts = parts.clone();
+    *new_parts.last_mut().expect("checked") = name.clone();
+    let is_book = parts.len() == 1 && file_type.is_dir() && has_book_marker(&target);
+    if is_book && let Err(err) = write_book_meta(&target, &name) {
+        let _ = fs::rename(&target, &source);
+        return Err(err);
+    }
+    Ok(RenameResult {
+        tree: scan(&real_root)?,
+        rel_path: new_parts.join("/"),
+    })
+}
+
+pub fn rename_chapter_title(
+    root: &Path,
+    rel_path: &str,
+    title: &str,
+) -> Result<TreeResult, VaultError> {
+    let real_root = canonical_root(root)?;
+    let kind = content_kind(&real_root, rel_path)?;
+    if kind != FileKind::Chapter {
+        return Err(VaultError::InvalidPath(format!("不是章节：{rel_path}")));
+    }
+    let title = clean_title(title, "章节")?;
+    let (path, _) = resolve_path(&real_root, rel_path)?;
+    let file = read_text_file(&path)?;
+    if file.needs_notice() {
+        return Err(VaultError::NeedsNormalization(format!(
+            "请先在编辑器中确认保存编码转换，再修改章节标题：{rel_path}"
+        )));
+    }
+    let content = rewrite_chapter_title(&file.text, &title);
+    write_text_atomic(&path, &content, Some(file.mtime_ms))?;
+    Ok(TreeResult {
+        tree: scan(&real_root)?,
+    })
+}
+
+fn rewrite_chapter_title(text: &str, title: &str) -> String {
+    let heading = format!("# {title}");
+    if let Some((first, rest)) = text.split_once('\n') {
+        if first.starts_with("# ") {
+            return format!("{heading}\n{rest}");
+        }
+        return format!("{heading}\n\n{text}");
+    }
+    if text.starts_with("# ") || text.is_empty() {
+        format!("{heading}\n")
+    } else {
+        format!("{heading}\n\n{text}")
+    }
+}
+
+pub fn delete_entry(root: &Path, rel_path: &str) -> Result<TreeResult, VaultError> {
+    let real_root = canonical_root(root)?;
+    let (source, parts) = resolve_path(&real_root, rel_path)?;
+    if parts.len() == 2 && book_is_valid(&real_root, &parts[0]) && parts[1] == CONTENT_DIR {
+        return Err(VaultError::InvalidPath("不能删除正文目录".to_string()));
+    }
+    let trash = trash_sibling(&source)?;
+    fs::rename(&source, &trash)?;
+    // The entry has already disappeared from its visible location. A cleanup
+    // failure leaves only an ignored hidden directory, never a half-deleted tree.
+    let _ = crate::paths::remove_path(&trash);
+    Ok(TreeResult {
+        tree: scan(&real_root)?,
+    })
+}
+
+/// Helpers shared with import functions and tests.
+pub(crate) fn ordinary_parent_for_import(
+    root: &Path,
+    parent_rel: Option<&str>,
+) -> Result<(PathBuf, Vec<String>), VaultError> {
+    ensure_ordinary_parent(root, parent_rel)
+}
+
+pub(crate) fn unique_document_target(parent: &Path, title: &str) -> PathBuf {
+    let stem = sanitize_stem(title, "未命名文档");
+    unique_child(parent, &stem, ".md")
+}

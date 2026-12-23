@@ -163,6 +163,7 @@ function createStore(): DocumentStore {
 function stored(content: string): StoredDocument {
   return {
     content,
+    kind: "chapter" as const,
     mtimeMs: 1,
     hash: content,
     encoding: "UTF-8",

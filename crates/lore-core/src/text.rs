@@ -306,6 +306,95 @@ pub fn read_text_file(path: &Path) -> Result<TextFile, crate::CoreError> {
     })
 }
 
+fn temp_sibling(path: &Path) -> Result<std::path::PathBuf, crate::CoreError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| crate::CoreError::InvalidPath(path.display().to_string()))?;
+    if path.file_name().is_none() {
+        return Err(crate::CoreError::InvalidPath(path.display().to_string()));
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Ok(parent.join(format!(".lore-{}-{nanos}.tmp", std::process::id())))
+}
+
+/// Publish `text` as UTF-8 without BOM and LF line endings, failing with
+/// `CoreError::AlreadyExists` when `path` already exists.
+///
+/// The normal path writes and syncs a sibling temporary file, then hard-links
+/// it under the final name (an atomic create-if-absent operation). Filesystems
+/// without hard-link support fall back to exclusive creation of the final
+/// path, cleaning up a partial file if writing fails.
+pub fn write_text_new(path: &Path, text: &str) -> Result<SaveResult, crate::CoreError> {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let bytes = normalized.as_bytes();
+    let tmp_path = temp_sibling(path)?;
+    let write_result = (|| -> Result<bool, std::io::Error> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        match fs::hard_link(&tmp_path, path) {
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(std::io::Error::new(err.kind(), "target already exists"))
+            }
+            // FAT/exFAT and some FUSE-backed Android storage reject hard links.
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(err) => Err(err),
+        }
+    })();
+    let _ = fs::remove_file(&tmp_path);
+    match write_result {
+        Ok(true) => {}
+        Ok(false) => {
+            let fallback = (|| -> Result<(), std::io::Error> {
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)?;
+                file.write_all(bytes)?;
+                file.sync_all()
+            })();
+            if let Err(err) = fallback {
+                if err.kind() == std::io::ErrorKind::AlreadyExists {
+                    return Err(crate::CoreError::AlreadyExists(path.display().to_string()));
+                }
+                let _ = fs::remove_file(path);
+                return Err(crate::CoreError::Io(err).with_path(path));
+            }
+        }
+        Err(err) => {
+            if err.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(crate::CoreError::AlreadyExists(path.display().to_string()));
+            }
+            return Err(crate::CoreError::Io(err).with_path(path));
+        }
+    }
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
+    let mtime = mtime_ms(path).map_err(|e| crate::CoreError::Io(e).with_path(path))?;
+    Ok(SaveResult {
+        mtime_ms: mtime,
+        hash: sha256_hex(bytes),
+    })
+}
+
 /// Atomically write `text` as UTF-8 without BOM, with LF line endings.
 ///
 /// If `expected_mtime_ms` is given, the write fails with `CoreError::Conflict`
@@ -552,6 +641,26 @@ mod tests {
             conflict,
             crate::CoreError::Conflict { actual_ms: 0, .. }
         ));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_text_new_refuses_to_replace_an_existing_file() {
+        let dir = temp_dir("write-new");
+        let path = dir.join("new.md");
+        write_text_new(&path, "新内容\r\n第二行").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "新内容\n第二行");
+        assert!(matches!(
+            write_text_new(&path, "覆盖"),
+            Err(crate::CoreError::AlreadyExists(_))
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "新内容\n第二行");
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".lore-"))
+            .collect();
+        assert!(leftovers.is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 }

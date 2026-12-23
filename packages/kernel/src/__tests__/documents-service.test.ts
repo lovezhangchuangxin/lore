@@ -44,6 +44,7 @@ function createStore(initial: Record<string, FakeFile>): FakeStore {
       }
       return {
         content: file.content,
+        kind: "chapter" as const,
         encoding: file.encoding,
         newline: file.newline,
         mtimeMs: file.mtimeMs,
@@ -112,6 +113,44 @@ function holdOpens(store: FakeStore): (relPath: string) => void {
 describe("DocumentsService", () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("waits for matching in-flight opens before a path mutation proceeds", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({
+      [CHAPTER_A]: { content: "甲" },
+      [CHAPTER_B]: { content: "乙" },
+    });
+    const release = holdOpens(store);
+    documents.attachVault("/vault", store);
+    const opening = documents.open(CHAPTER_A);
+    let waited = false;
+    const waiting = documents
+      .waitForPendingOpens((id) => id === CHAPTER_A)
+      .then(() => {
+        waited = true;
+      });
+    await Promise.resolve();
+    expect(waited).toBe(false);
+    release(CHAPTER_A);
+    await opening;
+    await waiting;
+    expect(waited).toBe(true);
+    expect(documents.getText(CHAPTER_A)).toBe("甲");
+    kernel.dispose();
+  });
+
+  it("keeps the path-classified kind on each open document", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ "笔记.md": { content: "正文" } });
+    const open = store.open.bind(store);
+    store.open = async (relPath) => ({ ...(await open(relPath)), kind: "document" });
+    documents.attachVault("/vault", store);
+    await documents.open("笔记.md", { title: "笔记" });
+    expect(documents.getKind("笔记.md")).toBe("document");
+    expect(documents.getKind(CHAPTER_A)).toBeNull();
+    expect(documents.snapshot().tabs[0]?.kind).toBe("document");
+    kernel.dispose();
   });
 
   it("opens a document, activates it and publishes an immutable snapshot", async () => {

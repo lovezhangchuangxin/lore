@@ -5,7 +5,11 @@ import type { NewlineKind } from "./NewlineKind";
  * Metadata that precedes the raw UTF-8 chapter text in the binary response
  * of `open_chapter`.
  */
-export type OpenChapterMeta = { relPath: string, encoding: string, newline: NewlineKind, bom: boolean, 
+export type OpenChapterMeta = { relPath: string, 
+/**
+ * "chapter" or "document", classified from the file path by the vault.
+ */
+kind: string, encoding: string, newline: NewlineKind, bom: boolean, 
 /**
  * True when decoding lost bytes or produced NUL/replacement characters.
  */

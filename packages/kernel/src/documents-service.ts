@@ -9,6 +9,7 @@ import type {
   DocumentsEvents,
   DocumentsSnapshot,
   DocumentStatus,
+  EditorViewKind,
   EventsEmitter,
   OpenDocumentOptions,
 } from "@loreapp/mod-api";
@@ -34,6 +35,7 @@ type Timer = ReturnType<typeof setTimeout>;
 /** A document as read from or written to disk by the host. */
 export interface StoredDocument extends DocumentEncoding {
   readonly content: string;
+  readonly kind: EditorViewKind;
   readonly mtimeMs: number;
   readonly hash: string;
 }
@@ -69,6 +71,7 @@ interface SaveOptions {
 interface DocRecord {
   readonly id: DocumentId;
   title: string;
+  readonly kind: EditorViewKind;
   content: string;
   savedContent: string;
   mtimeMs: number;
@@ -173,6 +176,10 @@ export class DocumentsService extends Service implements DocumentsApi {
     return this.docs.get(id)?.content ?? "";
   }
 
+  getKind(id: DocumentId): EditorViewKind | null {
+    return this.docs.get(id)?.kind ?? null;
+  }
+
   getActiveId(): DocumentId | null {
     return this.active;
   }
@@ -206,6 +213,23 @@ export class DocumentsService extends Service implements DocumentsApi {
       this.chooseTab(relPath);
     }
     return request.done;
+  }
+
+  /**
+   * Wait until every matching in-flight `open` has settled. Host file
+   * operations use this before saving/closing affected tabs so a slow read
+   * cannot land on a path that was just renamed or deleted.
+   */
+  async waitForPendingOpens(predicate: (id: DocumentId) => boolean = () => true): Promise<void> {
+    for (;;) {
+      const pending = [...this.pendingOpens.entries()]
+        .filter(([id]) => predicate(id))
+        .map(([, request]) => request.done.catch(() => undefined));
+      if (pending.length === 0) {
+        return;
+      }
+      await Promise.all(pending);
+    }
   }
 
   async activate(id: DocumentId): Promise<void> {
@@ -566,6 +590,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     return Object.freeze({
       id: doc.id,
       title: doc.title,
+      kind: doc.kind,
       saveState: doc.saveState,
       hasUnsaved: doc.hasUnsaved,
       wordCount: doc.wordCount,
@@ -602,6 +627,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     const doc: DocRecord = {
       id,
       title,
+      kind: stored.kind,
       content: stored.content,
       savedContent: stored.content,
       mtimeMs: stored.mtimeMs,

@@ -11,6 +11,8 @@ use crate::NewlineKind;
 #[ts(rename_all = "camelCase")]
 pub struct OpenChapterMeta {
     pub rel_path: String,
+    /// "chapter" or "document", classified from the file path by the vault.
+    pub kind: String,
     pub encoding: String,
     pub newline: NewlineKind,
     pub bom: bool,

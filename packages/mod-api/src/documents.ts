@@ -1,3 +1,4 @@
+import type { EditorViewKind } from "./editor";
 import type { EventsEmitter } from "./events";
 
 /** Vault-relative path of an open document; doubles as its tab id. */
@@ -23,6 +24,8 @@ export interface DocumentEncoding {
 export interface DocumentStatus extends DocumentEncoding {
   readonly id: DocumentId;
   readonly title: string;
+  /** Editor configuration selected for this file (path-classified by the vault). */
+  readonly kind: EditorViewKind;
   readonly saveState: DocumentSaveState;
   readonly hasUnsaved: boolean;
   /** Non-whitespace characters; replaced by the Rust count once the index lands. */
@@ -77,6 +80,8 @@ export interface DocumentsApi {
   snapshot(): DocumentsSnapshot;
   /** Current text of an open document, or `""` when it is not open. */
   getText(id: DocumentId): string;
+  /** View kind of an open document, or `null` when it is not open. */
+  getKind(id: DocumentId): EditorViewKind | null;
   getActiveId(): DocumentId | null;
   /**
    * Open a vault-relative path as a tab and make it active. Concurrent calls

@@ -30,6 +30,12 @@ export interface MockState {
   windowDestroyed: number;
   /** App exit requests received through `plugin:app|exit`. */
   appExited: number;
+  /** Queued answers for the native file picker used by imports. */
+  dialogPaths: Array<string | null>;
+  /** Commands invoked so far (including plugin calls). */
+  calls: string[];
+  /** Force the next invocation of a command to fail. */
+  failNext: Record<string, { code: string; message: string } | undefined>;
 }
 
 /** Simulate native events delivered to the WebView. */
@@ -213,6 +219,9 @@ export async function installTauriMock(
         deleted: [],
         windowDestroyed: 0,
         appExited: 0,
+        dialogPaths: [],
+        calls: [],
+        failNext: {},
       };
       (window as unknown as { __loreMock: MockState }).__loreMock = state;
 
@@ -280,6 +289,111 @@ export async function installTauriMock(
         },
       };
 
+      const tree: any = JSON.parse(JSON.stringify(vaultTree));
+      tree.directories ??= [];
+      tree.documents ??= [];
+      tree.notices ??= [];
+      for (const book of tree.books) {
+        book.directories ??= [];
+        book.documents ??= [];
+        book.volumes ??= [];
+        for (const volume of book.volumes) {
+          volume.chapters ??= [];
+        }
+      }
+      const files: Record<string, MockChapter> = chapters as Record<string, MockChapter>;
+      const overlays: Record<string, Record<string, string>> = {};
+      const treeCopy = (): any => JSON.parse(JSON.stringify(tree));
+      const overlayFor = (vaultPath: string): Record<string, string> =>
+        (overlays[vaultPath] ??= {});
+      const contentAt = (vaultPath: string, relPath: string, fallback: string): string => {
+        const overlay = overlays[vaultPath];
+        if (overlay && relPath in overlay) return overlay[relPath] as string;
+        return fallback;
+      };
+
+      const walkDirs = (dirs: any[]): any[] =>
+        dirs.flatMap((dir) => [dir, ...walkDirs(dir.directories ?? [])]);
+      const allDirs = (root: any): any[] => [
+        ...walkDirs(root.directories ?? []),
+        ...(root.books ?? []).flatMap((book: any) => walkDirs(book.directories ?? [])),
+      ];
+      const findDir = (rel: string | null): any | undefined => {
+        if (rel === null) return tree;
+        const book = tree.books.find((item: any) => item.relPath === rel);
+        if (book) return book;
+        return allDirs(tree).find((dir) => dir.relPath === rel);
+      };
+      const addDocument = (parentRel: string | null, document: any): void => {
+        const parent = findDir(parentRel);
+        if (!parent) throw { code: "not-found", message: "parent not found" };
+        parent.documents.push(document);
+      };
+      const collectObjects = (value: any, visit: (item: any) => void): void => {
+        if (Array.isArray(value)) {
+          for (const item of value) collectObjects(item, visit);
+        } else if (value && typeof value === "object") {
+          if (typeof value.relPath === "string") visit(value);
+          for (const key of Object.keys(value)) {
+            if (key !== "relPath") collectObjects(value[key], visit);
+          }
+        }
+      };
+      const replacePrefix = (oldPath: string, newPath: string): void => {
+        collectObjects(tree, (item) => {
+          if (item.relPath === oldPath) item.relPath = newPath;
+          else if (item.relPath.startsWith(`${oldPath}/`)) {
+            item.relPath = `${newPath}${item.relPath.slice(oldPath.length)}`;
+          }
+        });
+        for (const path of Object.keys(files)) {
+          if (path === oldPath) {
+            files[newPath] = files[path] as MockChapter;
+            delete files[path];
+          } else if (path.startsWith(`${oldPath}/`)) {
+            files[`${newPath}${path.slice(oldPath.length)}`] = files[path] as MockChapter;
+            delete files[path];
+          }
+        }
+        for (const overlay of Object.values(overlays)) {
+          for (const path of Object.keys(overlay)) {
+            if (path === oldPath) {
+              overlay[newPath] = overlay[path] as string;
+              delete overlay[path];
+            } else if (path.startsWith(`${oldPath}/`)) {
+              overlay[`${newPath}${path.slice(oldPath.length)}`] = overlay[path] as string;
+              delete overlay[path];
+            }
+          }
+        }
+      };
+      const removeFromTree = (rel: string): boolean => {
+        const volumes = tree.books.flatMap((book: any) => book.volumes);
+        for (const parent of [tree, ...tree.books, ...volumes, ...allDirs(tree)]) {
+          for (const key of ["books", "chapters", "volumes", "directories", "documents"]) {
+            const list = parent[key] as any[] | undefined;
+            if (!Array.isArray(list)) continue;
+            const index = list.findIndex((item) => item.relPath === rel);
+            if (index !== -1) {
+              list.splice(index, 1);
+              return true;
+            }
+          }
+        }
+        return false;
+      };
+      const safeStem = (value: string): string =>
+        value
+          .trim()
+          .replace(/[\\/:*?"<>|]/g, "_")
+          .replace(/\.+$/g, "") || "未命名";
+      const chapterNode = (parentRel: string, title: string): any => {
+        const fileName = `${safeStem(title)}.md`;
+        const relPath = `${parentRel}/${fileName}`;
+        files[relPath] = { content: `# ${title}\n`, encoding: "UTF-8", newline: "lf", bom: false };
+        return { title, relPath, fileName };
+      };
+
       const encoder = new TextEncoder();
       const frame = (meta: Record<string, unknown>, content: string): ArrayBuffer => {
         const header = encoder.encode(JSON.stringify(meta));
@@ -309,8 +423,17 @@ export async function installTauriMock(
         },
         convertFileSrc: (path: string) => path,
         invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+          state.calls.push(cmd);
+          const forced = state.failNext[cmd];
+          if (forced) {
+            delete state.failNext[cmd];
+            throw forced;
+          }
           switch (cmd) {
             case "plugin:dialog|open":
+              if (state.dialogPaths.length > 0) {
+                return state.dialogPaths.shift() ?? null;
+              }
               return state.nextVaultPath ?? firstVault;
             case "plugin:window|show":
             case "plugin:window|set_focus":
@@ -353,14 +476,12 @@ export async function installTauriMock(
               state.appExited += 1;
               return undefined;
             case "scan_vault":
-              return vaultTree;
-            case "open_chapter": {
-              const chapter = chapters[String(args.relPath)];
+              return treeCopy();
+            case "open_file": {
+              const chapter = files[String(args.relPath)];
               if (!chapter || state.deleted.includes(String(args.relPath))) {
-                throw { code: "io", message: "chapter not found" };
+                throw { code: "not-found", message: "chapter not found" };
               }
-              // A slow disk: chapters listed in localStorage answer late, so
-              // several opens can overlap. Kept outside `state` to survive a reload.
               const delays = JSON.parse(
                 localStorage.getItem("__loreMockOpenDelays") ?? "{}",
               ) as Record<string, number>;
@@ -368,9 +489,15 @@ export async function installTauriMock(
               if (delay > 0) {
                 await new Promise((resolve) => setTimeout(resolve, delay));
               }
+              const relPath = String(args.relPath);
+              const relForContent = relPath;
+              const isChapter =
+                /^[^/]+\/正文\/(?:[^/]+\/)?[^/]+\.md$/i.test(relPath) &&
+                tree.books.some((book: any) => relPath.startsWith(`${book.relPath}/`));
               return frame(
                 {
-                  relPath: args.relPath,
+                  relPath,
+                  kind: isChapter ? "chapter" : "document",
                   encoding: chapter.encoding,
                   newline: chapter.newline,
                   bom: chapter.bom,
@@ -378,20 +505,239 @@ export async function installTauriMock(
                   mtimeMs: 1000,
                   hash: "hash-1",
                 },
-                // The other vault's file under the same path has different text.
-                args.vaultPath === secondVault
-                  ? chapter.content.replace("正文第一行。", "另一个书库的同一章。")
-                  : chapter.content,
+                (() => {
+                  const vaultKey = String(args.vaultPath);
+                  const base =
+                    vaultKey === secondVault &&
+                    !(overlays[vaultKey] && relForContent in overlays[vaultKey])
+                      ? chapter.content.replace("正文第一行。", "另一个书库的同一章。")
+                      : chapter.content;
+                  return contentAt(vaultKey, relForContent, base);
+                })(),
               );
             }
-            case "save_chapter": {
+            case "save_file": {
               const saved = args as unknown as MockState["saved"][number];
               state.saved.push(saved);
               if (state.conflictNext) {
                 state.conflictNext = false;
                 throw { code: "conflict", message: "file changed on disk" };
               }
+              overlayFor(String(args.vaultPath))[String(args.relPath)] = String(args.content);
               return { mtimeMs: 1000 + state.saved.length, hash: `hash-${state.saved.length + 1}` };
+            }
+            case "create_book": {
+              const name = String(args.name);
+              if (tree.books.some((book: any) => book.name === name || book.relPath === name)) {
+                throw { code: "already-exists", message: "already exists" };
+              }
+              tree.books.push({
+                name,
+                relPath: name,
+                chapters: [],
+                volumes: [],
+                directories: [],
+                documents: [],
+              });
+              return { tree: treeCopy(), relPath: name };
+            }
+            case "create_volume": {
+              const book = tree.books.find(
+                (item: any) => item.relPath === String(args.bookRelPath),
+              );
+              if (!book) throw { code: "not-found", message: "book not found" };
+              const name = String(args.name);
+              if (book.volumes.some((item: any) => item.name === name)) {
+                throw { code: "already-exists", message: "already exists" };
+              }
+              const relPath = `${book.relPath}/正文/${name}`;
+              book.volumes.push({ name, relPath, chapters: [] });
+              return { tree: treeCopy(), relPath };
+            }
+            case "create_chapter": {
+              const book = tree.books.find(
+                (item: any) => item.relPath === String(args.bookRelPath),
+              );
+              if (!book) throw { code: "not-found", message: "book not found" };
+              const title = String(args.title);
+              if (args.volume) {
+                const volume = book.volumes.find((item: any) => item.name === String(args.volume));
+                if (!volume) throw { code: "not-found", message: "volume not found" };
+                const fileName = `${safeStem(title)}.md`;
+                if (volume.chapters.some((item: any) => item.fileName === fileName)) {
+                  throw { code: "already-exists", message: "already exists" };
+                }
+                const node = chapterNode(volume.relPath, title);
+                volume.chapters.push(node);
+                return { tree: treeCopy(), relPath: node.relPath };
+              }
+              const fileName = `${safeStem(title)}.md`;
+              if (book.chapters.some((item: any) => item.fileName === fileName)) {
+                throw { code: "already-exists", message: "already exists" };
+              }
+              const node = chapterNode(`${book.relPath}/正文`, title);
+              book.chapters.push(node);
+              return { tree: treeCopy(), relPath: node.relPath };
+            }
+            case "create_directory": {
+              const name = String(args.name);
+              const parentRel = args.parentRelPath === null ? null : String(args.parentRelPath);
+              const parent = findDir(parentRel);
+              if (!parent) throw { code: "not-found", message: "parent not found" };
+              const relPath = parentRel === null ? name : `${parentRel}/${name}`;
+              if (parent.directories.some((item: any) => item.name === name)) {
+                throw { code: "already-exists", message: "already exists" };
+              }
+              parent.directories.push({ name, relPath, directories: [], documents: [] });
+              return { tree: treeCopy(), relPath };
+            }
+            case "create_document": {
+              const title = String(args.title);
+              const parentRel = args.parentRelPath === null ? null : String(args.parentRelPath);
+              if (!findDir(parentRel)) throw { code: "not-found", message: "parent not found" };
+              const fileName = `${safeStem(title)}.md`;
+              const relPath = parentRel === null ? fileName : `${parentRel}/${fileName}`;
+              if (files[relPath]) throw { code: "already-exists", message: "already exists" };
+              files[relPath] = { content: "", encoding: "UTF-8", newline: "lf", bom: false };
+              addDocument(parentRel, { title, relPath, fileName });
+              return { tree: treeCopy(), relPath };
+            }
+            case "rename_entry": {
+              const oldPath = String(args.relPath);
+              const parent = oldPath.includes("/")
+                ? oldPath.slice(0, oldPath.lastIndexOf("/"))
+                : null;
+              const newName = String(args.newName).replace(/\.md$/i, "");
+              const isFile = Boolean(files[oldPath]);
+              const fileName = isFile ? `${safeStem(newName)}.md` : safeStem(newName);
+              const newPath = parent === null ? fileName : `${parent}/${fileName}`;
+              if (newPath !== oldPath && files[newPath]) {
+                throw { code: "already-exists", message: "already exists" };
+              }
+              let target: any;
+              collectObjects(tree, (item) => {
+                if (item.relPath === oldPath) target = item;
+              });
+              if (!target) throw { code: "not-found", message: "entry not found" };
+              const oldStem = oldPath.split("/").pop()!.replace(/\.md$/i, "");
+              target.relPath = newPath;
+              if (target.name !== undefined) target.name = fileName;
+              if (target.fileName !== undefined) target.fileName = fileName;
+              if (target.title !== undefined && target.title === oldStem) {
+                target.title = fileName.replace(/\.md$/i, "");
+              }
+              replacePrefix(oldPath, newPath);
+              if (
+                tree.books.some((book: any) => book.relPath === newPath && oldPath === book.name)
+              ) {
+                // book matched above before prefix replacement; handled by relPath
+              }
+              return { tree: treeCopy(), relPath: newPath };
+            }
+            case "rename_chapter_title": {
+              const relPath = String(args.relPath);
+              const title = String(args.title);
+              const file = files[relPath];
+              if (!file) throw { code: "not-found", message: "chapter not found" };
+              const vaultOverlay = overlayFor(String(args.vaultPath));
+              const current = contentAt(String(args.vaultPath), relPath, file.content);
+              vaultOverlay[relPath] = current.startsWith("# ")
+                ? current.replace(/^# [^\n]*/, `# ${title}`)
+                : `# ${title}\n\n${current}`;
+              collectObjects(tree, (item) => {
+                if (item.relPath === relPath && item.title !== undefined) item.title = title;
+              });
+              return { tree: treeCopy() };
+            }
+            case "delete_entry": {
+              const relPath = String(args.relPath);
+              removeFromTree(relPath);
+              for (const path of Object.keys(files)) {
+                if (path === relPath || path.startsWith(`${relPath}/`)) delete files[path];
+              }
+              for (const overlay of Object.values(overlays)) {
+                for (const path of Object.keys(overlay)) {
+                  if (path === relPath || path.startsWith(`${relPath}/`)) delete overlay[path];
+                }
+              }
+              return { tree: treeCopy() };
+            }
+            case "import_book_from_txt": {
+              const name = String(args.name);
+              if (tree.books.some((book: any) => book.relPath === name)) {
+                throw { code: "already-exists", message: "already exists" };
+              }
+              const book: any = {
+                name,
+                relPath: name,
+                chapters: [],
+                volumes: [],
+                directories: [],
+                documents: [],
+              };
+              tree.books.push(book);
+              const first = chapterNode(`${name}/正文`, "第1章 导入一");
+              first.title = "第1章 导入一";
+              book.chapters.push(first);
+              const second = chapterNode(`${name}/正文`, "第2章 导入二");
+              second.title = "第2章 导入二";
+              book.chapters.push(second);
+              const volumeRel = `${name}/正文/第一卷 导入卷`;
+              book.volumes.push({ name: "第一卷 导入卷", relPath: volumeRel, chapters: [] });
+              const third = chapterNode(volumeRel, "第3章 导入三");
+              third.title = "第3章 导入三";
+              book.volumes[0].chapters.push(third);
+              return {
+                tree: treeCopy(),
+                relPath: name,
+                report: {
+                  sourceEncoding: "GB18030",
+                  sourceNewline: "crlf",
+                  sourceBom: false,
+                  lossy: false,
+                  chapters: 3,
+                  volumes: 1,
+                  isBook: true,
+                  usedFallback: false,
+                  warnings: [],
+                },
+              };
+            }
+            case "import_document": {
+              const source = String(args.sourcePath).split(/[\\/]/).pop() ?? "导入文档";
+              const stem = source.replace(/\.[^.]+$/, "") || "导入文档";
+              const parentRel = args.parentRelPath === null ? null : String(args.parentRelPath);
+              if (!findDir(parentRel)) throw { code: "not-found", message: "parent not found" };
+              let fileName = `${stem}.md`;
+              let relPath = parentRel === null ? fileName : `${parentRel}/${fileName}`;
+              let suffix = 2;
+              while (files[relPath]) {
+                fileName = `${stem} (${suffix}).md`;
+                relPath = parentRel === null ? fileName : `${parentRel}/${fileName}`;
+                suffix += 1;
+              }
+              files[relPath] = {
+                content: "**导入正文**\n",
+                encoding: "UTF-8",
+                newline: "lf",
+                bom: false,
+              };
+              addDocument(parentRel, { title: stem, relPath, fileName });
+              return {
+                tree: treeCopy(),
+                relPath,
+                report: {
+                  sourceEncoding: "UTF-8",
+                  sourceNewline: "lf",
+                  sourceBom: false,
+                  lossy: false,
+                  chapters: 1,
+                  volumes: 0,
+                  isBook: false,
+                  usedFallback: false,
+                  warnings: [],
+                },
+              };
             }
             case "list_mods": {
               const response = await fetch("/mods/index.json");

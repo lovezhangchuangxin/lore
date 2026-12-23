@@ -5,22 +5,29 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 
 import { HostError, toHostError } from "./errors";
+import type { CreateResult } from "./generated/CreateResult";
+import type { ImportBookResult } from "./generated/ImportBookResult";
+import type { ImportDocumentResult } from "./generated/ImportDocumentResult";
 import type { OpenChapterMeta } from "./generated/OpenChapterMeta";
+import type { RenameResult } from "./generated/RenameResult";
 import type { SaveResult } from "./generated/SaveResult";
+import type { TreeResult } from "./generated/TreeResult";
 import type { VaultTree } from "./generated/VaultTree";
 
-export interface OpenedChapter {
-  meta: OpenChapterMeta;
+export interface OpenedDocument {
+  meta: OpenChapterMeta & { kind: "chapter" | "document" };
   content: string;
 }
 
-export interface SaveChapterInput {
+export interface SaveFileInput {
   vaultPath: string;
   relPath: string;
   content: string;
   /** mtime the file had when opened; `null` skips the on-disk change check. */
   expectedMtimeMs: number | null;
 }
+
+export type ImportSourceKind = "book" | "document";
 
 /** One Mod package discovered under the app data `mods/` directory. */
 export interface HostModEntry {
@@ -34,8 +41,37 @@ export interface HostBridge {
   /** Open the native folder picker. Returns `null` when cancelled. */
   pickVaultFolder(): Promise<string | null>;
   scanVault(vaultPath: string): Promise<VaultTree>;
-  openChapter(vaultPath: string, relPath: string): Promise<OpenedChapter>;
-  saveChapter(input: SaveChapterInput): Promise<SaveResult>;
+  pickImportFile(kind: ImportSourceKind): Promise<string | null>;
+  openFile(vaultPath: string, relPath: string): Promise<OpenedDocument>;
+  saveFile(input: SaveFileInput): Promise<SaveResult>;
+  createBook(vaultPath: string, name: string): Promise<CreateResult>;
+  createVolume(vaultPath: string, bookRelPath: string, name: string): Promise<CreateResult>;
+  createChapter(
+    vaultPath: string,
+    bookRelPath: string,
+    title: string,
+    volume: string | null,
+  ): Promise<CreateResult>;
+  createDirectory(
+    vaultPath: string,
+    parentRelPath: string | null,
+    name: string,
+  ): Promise<CreateResult>;
+  createDocument(
+    vaultPath: string,
+    parentRelPath: string | null,
+    title: string,
+  ): Promise<CreateResult>;
+  renameEntry(vaultPath: string, relPath: string, newName: string): Promise<RenameResult>;
+  renameChapterTitle(vaultPath: string, relPath: string, title: string): Promise<TreeResult>;
+  deleteEntry(vaultPath: string, relPath: string): Promise<TreeResult>;
+  importBookFromTxt(vaultPath: string, sourcePath: string, name: string): Promise<ImportBookResult>;
+  importDocument(
+    vaultPath: string,
+    sourcePath: string,
+    parentRelPath: string | null,
+    name: string | null,
+  ): Promise<ImportDocumentResult>;
   listMods(): Promise<HostModEntry[]>;
   readModFile(modId: string, version: string, relativePath: string): Promise<string>;
   showMainWindow(): Promise<void>;
@@ -65,8 +101,8 @@ function frameBytes(data: ArrayBuffer | Uint8Array | number[]): ArrayBuffer {
   return bytes.buffer;
 }
 
-/** Decode the binary frame returned by the `open_chapter` command. */
-export function decodeOpenChapterFrame(data: ArrayBuffer | Uint8Array | number[]): OpenedChapter {
+/** Decode the binary frame returned by the `open_file` command. */
+export function decodeOpenChapterFrame(data: ArrayBuffer | Uint8Array | number[]): OpenedDocument {
   const buffer = frameBytes(data);
   if (buffer.byteLength < 4) {
     throw new HostError("protocol", "chapter response is truncated");
@@ -90,6 +126,7 @@ export function decodeOpenChapterFrame(data: ArrayBuffer | Uint8Array | number[]
   const header = rawHeader as Record<string, unknown>;
   if (
     typeof header.relPath !== "string" ||
+    (header.kind !== "chapter" && header.kind !== "document") ||
     typeof header.encoding !== "string" ||
     (header.newline !== "lf" && header.newline !== "crlf" && header.newline !== "cr") ||
     typeof header.bom !== "boolean" ||
@@ -99,7 +136,7 @@ export function decodeOpenChapterFrame(data: ArrayBuffer | Uint8Array | number[]
   ) {
     throw new HostError("protocol", "invalid chapter header: missing or invalid fields");
   }
-  const meta = header as unknown as OpenChapterMeta;
+  const meta = header as unknown as OpenChapterMeta & { kind: "chapter" | "document" };
   const contentBytes = new Uint8Array(buffer, 4 + headerLength);
   return { meta, content: decoder.decode(contentBytes) };
 }
@@ -150,20 +187,92 @@ export function createHostBridge(): HostBridge {
       return call<VaultTree>("scan_vault", { vaultPath });
     },
 
-    async openChapter(vaultPath, relPath) {
-      const data = await call<ArrayBuffer | Uint8Array | number[]>("open_chapter", {
+    async pickImportFile(kind) {
+      try {
+        const selected = await open({
+          directory: false,
+          multiple: false,
+          title:
+            kind === "book" ? "选择要导入为书的 TXT 文件" : "选择要导入的 TXT 或 Markdown 文件",
+          filters:
+            kind === "book"
+              ? [{ name: "TXT 文本", extensions: ["txt"] }]
+              : [{ name: "TXT / Markdown", extensions: ["txt", "md"] }],
+        });
+        return typeof selected === "string" ? selected : null;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // tauri-plugin-dialog rejects with this text when the picker is cancelled.
+        if (/cancel/i.test(message)) {
+          return null;
+        }
+        throw toHostError(error);
+      }
+    },
+
+    async openFile(vaultPath, relPath) {
+      const data = await call<ArrayBuffer | Uint8Array | number[]>("open_file", {
         vaultPath,
         relPath,
       });
       return decodeOpenChapterFrame(data);
     },
 
-    saveChapter(input) {
-      return call<SaveResult>("save_chapter", {
+    saveFile(input) {
+      return call<SaveResult>("save_file", {
         vaultPath: input.vaultPath,
         relPath: input.relPath,
         content: input.content,
         expectedMtimeMs: input.expectedMtimeMs,
+      });
+    },
+
+    createBook(vaultPath, name) {
+      return call<CreateResult>("create_book", { vaultPath, name });
+    },
+
+    createVolume(vaultPath, bookRelPath, name) {
+      return call<CreateResult>("create_volume", { vaultPath, bookRelPath, name });
+    },
+
+    createChapter(vaultPath, bookRelPath, title, volume) {
+      return call<CreateResult>("create_chapter", { vaultPath, bookRelPath, title, volume });
+    },
+
+    createDirectory(vaultPath, parentRelPath, name) {
+      return call<CreateResult>("create_directory", { vaultPath, parentRelPath, name });
+    },
+
+    createDocument(vaultPath, parentRelPath, title) {
+      return call<CreateResult>("create_document", { vaultPath, parentRelPath, title });
+    },
+
+    renameEntry(vaultPath, relPath, newName) {
+      return call<RenameResult>("rename_entry", { vaultPath, relPath, newName });
+    },
+
+    renameChapterTitle(vaultPath, relPath, title) {
+      return call<TreeResult>("rename_chapter_title", { vaultPath, relPath, title });
+    },
+
+    deleteEntry(vaultPath, relPath) {
+      return call<TreeResult>("delete_entry", { vaultPath, relPath });
+    },
+
+    importBookFromTxt(vaultPath, sourcePath, name) {
+      return call<ImportBookResult>("import_book_from_txt", {
+        vaultPath,
+        sourcePath,
+        name,
+      });
+    },
+
+    importDocument(vaultPath, sourcePath, parentRelPath, name) {
+      return call<ImportDocumentResult>("import_document", {
+        vaultPath,
+        sourcePath,
+        parentRelPath,
+        name,
       });
     },
 

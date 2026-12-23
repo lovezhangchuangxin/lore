@@ -1873,6 +1873,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tauri-plugin-fs",
  "tauri-plugin-log",
  "tauri-plugin-single-instance",
 ]
@@ -1893,8 +1894,10 @@ dependencies = [
 name = "lore-vault"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
  "lore-core",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "ts-rs",
 ]

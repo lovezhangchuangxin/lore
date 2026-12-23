@@ -134,7 +134,7 @@ export class EditorService extends Service implements EditorApi {
 
     const documents = kernel.documents;
     documents.events.on("open", (id) => {
-      this.backend?.openDocument(id, documents.getText(id));
+      this.backend?.openDocument(id, documents.getText(id), documents.getKind(id) ?? undefined);
     });
     documents.events.on("activate", (id) => {
       if (id !== null) {
@@ -244,7 +244,7 @@ export class EditorService extends Service implements EditorApi {
     backend.setDecorationProviders(this.wrappedProviders());
     const documents = this.documents;
     for (const tab of documents.snapshot().tabs) {
-      backend.openDocument(tab.id, documents.getText(tab.id));
+      backend.openDocument(tab.id, documents.getText(tab.id), tab.kind);
     }
     const activeId = documents.getActiveId();
     if (activeId !== null) {

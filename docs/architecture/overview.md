@@ -38,7 +38,7 @@
 ## 内容模型与编辑模式
 
 - **书（小说）**只放在书库顶层，结构为书 → 卷（可选）→ 章；`正文/` 下的 `.md` 是章节，使用章节语法（标题、粗体、斜体、段落）。写作视图直接显示格式效果（所见即所得），不设单独的 Markdown 预览；右侧“预览”是手机阅读预览。
-- **普通目录和普通文档**可在书库根目录、任意普通目录或书目录的 `正文/` 以外创建；普通目录可任意嵌套。普通文档支持完整 Markdown（CommonMark + GFM），使用文档视图所见即所得编辑；原始 HTML 按文本显示，frontmatter 不特殊解析。
+- **普通目录和普通文档**可在书库根目录、任意普通目录或书目录的 `正文/` 以外创建；普通目录可任意嵌套。普通文档的完整 Markdown（CommonMark + GFM）所见即所得编辑是后续目标；当前阶段先提供基础原文编辑，原始 HTML 按文本显示，frontmatter 不特殊解析。
 - 两类文件按路径决定编辑模式，共用 CM6 / EditorKernel 基础，但使用独立的解析器、装饰配置和验收项（ADR-0006、0007）。
 - 导入导出按目标区分：TXT 导入为书会拆分卷 / 章，导入为普通文档保持单文档；Markdown 导入为普通目录保留完整 Markdown，导入为书规范化到章节语法。规则见 [data-model.md](data-model.md)。
 
@@ -47,13 +47,13 @@
 **打开并编辑一章**
 
 ```
-点章节 → 界面 → ctx.documents.open() → DocumentStore → host.openChapter() → Rust 读文件（探测编码、返回 mtime）
+点章节 → 界面 → ctx.documents.open() → DocumentStore → host.openFile() → Rust 读文件（探测编码、返回 mtime 与 kind）
 → editor 服务把 open 事件转给 EditorKernel，由它建立 EditorState 并挂载章节写作视图
 → 打字在 CM6 内部完成（不走 IPC，不触发 Vue 重渲染）
-→ 停止输入后，documents 服务经 DocumentStore 调 host.saveChapter() → Rust 原子写并核对 mtime → 状态栏显示“已保存”
+→ 停止输入后，documents 服务经 DocumentStore 调 host.saveFile() → Rust 原子写并核对 mtime → 状态栏显示“已保存”
 ```
 
-普通文档走同样的 HostBridge / EditorKernel 流程，只是挂载文档视图配置和完整 Markdown 解析。
+普通文档走同样的 HostBridge / EditorKernel 流程；当前阶段挂载原文编辑配置，完整 Markdown 解析后续接入。
 
 **外部修改了文件**
 

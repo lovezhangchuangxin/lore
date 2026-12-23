@@ -16,6 +16,7 @@ function buildFrame(header: unknown, content: string): ArrayBuffer {
 
 const validHeader = {
   relPath: "示例书/正文/第1章.md",
+  kind: "chapter",
   encoding: "UTF-8",
   newline: "lf",
   bom: false,
@@ -41,6 +42,16 @@ describe("decodeOpenChapterFrame", () => {
     const frame = new Uint8Array(8);
     new DataView(frame.buffer).setUint32(0, 100, true);
     expect(() => decodeOpenChapterFrame(frame)).toThrow(/header length/);
+  });
+
+  it("rejects a missing or unknown document kind", () => {
+    const { kind: _kind, ...withoutKind } = validHeader;
+    expect(() => decodeOpenChapterFrame(buildFrame(withoutKind, "正文"))).toThrow(
+      /missing or invalid fields/,
+    );
+    expect(() =>
+      decodeOpenChapterFrame(buildFrame({ ...validHeader, kind: "unknown" }, "正文")),
+    ).toThrow(/missing or invalid fields/);
   });
 
   it("rejects malformed headers", () => {

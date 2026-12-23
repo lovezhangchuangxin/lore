@@ -120,3 +120,26 @@ export function listedMods(page: Page): Promise<Array<[string, string]>> {
     return runtime.kernel.listMods().map((mod) => [mod.id, mod.status]);
   });
 }
+
+/** Queue results for `pickImportFile`; `null` simulates cancelling the picker. */
+export function queueDialogPaths(page: Page, paths: Array<string | null>): Promise<void> {
+  return page.evaluate((values) => {
+    (window as unknown as { __loreMock: MockState }).__loreMock.dialogPaths.push(...values);
+  }, paths);
+}
+
+export function failNextCommand(page: Page, command: string, code = "io"): Promise<void> {
+  return page.evaluate(
+    ({ name, errorCode }) => {
+      (window as unknown as { __loreMock: MockState }).__loreMock.failNext[name] = {
+        code: errorCode,
+        message: "forced failure",
+      };
+    },
+    { name: command, errorCode: code },
+  );
+}
+
+export function calledCommands(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window as unknown as { __loreMock: MockState }).__loreMock.calls);
+}

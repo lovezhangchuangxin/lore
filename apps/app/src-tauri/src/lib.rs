@@ -59,7 +59,8 @@ fn is_quit_label(label: &str) -> bool {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init());
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let builder = builder.menu(build_menu).on_menu_event(|app, event| {
@@ -80,9 +81,19 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             commands::vault::scan_vault,
-            commands::vault::open_chapter,
-            commands::vault::save_chapter,
+            commands::vault::open_file,
+            commands::vault::save_file,
             commands::vault::dev_vault_dir,
+            commands::library::create_book,
+            commands::library::create_volume,
+            commands::library::create_chapter,
+            commands::library::create_directory,
+            commands::library::create_document,
+            commands::library::rename_entry,
+            commands::library::rename_chapter_title,
+            commands::library::delete_entry,
+            commands::library::import_book_from_txt,
+            commands::library::import_document,
             commands::mods::list_mods,
             commands::mods::read_mod_file
         ])

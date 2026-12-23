@@ -87,11 +87,11 @@ pnpm lint:rust      # cargo clippy --workspace --all-targets -- -D warnings
 
 ## 5. 当前脚手架包含什么
 
-- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_chapter`（二进制帧）、`save_chapter`（原子写 + 可选 mtime 校验，不核对即覆盖写）、`list_mods` / `read_mod_file`（Mod 同步、路径校验，Android 用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
-- `crates/lore-core` / `crates/lore-vault`：章节路径与编码规则、原子写、书库扫描（`.lore/book.json`、`正文/` 卷章）。
+- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_file`（二进制帧，含 `kind`）、`save_file`（原子写 + 可选 mtime 校验，不核对即覆盖写）、`create_book` / `create_volume` / `create_chapter` / `create_directory` / `create_document`、`rename_entry` / `rename_chapter_title` / `delete_entry`、`import_book_from_txt` / `import_document`，以及 `list_mods` / `read_mod_file`（Mod 同步、路径校验，Android 用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
+- `crates/lore-core` / `crates/lore-vault`：章节路径与编码规则、原子写与防覆盖新建、书库扫描（`.lore/book.json`、`正文/` 卷章、普通目录 / 文档树与扫描提示）、文件操作、TXT 拆章导入与单文件普通文档导入。
 - `packages/host`：`HostBridge`，唯一引用 `@tauri-apps/*`；生成类型在 `src/generated/`。
 - `packages/editor-kernel`：`EditorCore`（单个 `EditorView` + 每文档一个 `EditorState`，实现 `EditorBackend`；章节语法装饰、组字冻结），导出 `CODEMIRROR_SHARED_MODULES`。
-- `packages/ui`：PC 三栏 / 移动端页面栈外壳、侧栏、状态栏、确认弹窗；`useWorkbench` 只管书库状态并把 `documents` 快照绑定到 Vue；`runtime.ts` 创建 `EditorCore` 并 `attach` 给 `ctx.editor`，接收共享模块表后异步加载 Mod。
+- `packages/ui`：PC 三栏 / 移动端页面栈外壳、侧栏书库树、普通目录 / 文档页面、状态栏、名称 / 删除 / 导入结果弹窗；`useWorkbench` 管书库状态、文件操作与受影响标签的保存关闭重开，并把 `documents` 快照绑定到 Vue；`runtime.ts` 创建 `EditorCore` 并 `attach` 给 `ctx.editor`，接收共享模块表后异步加载 Mod。
 - `packages/kernel`：Cordis 封装、错误上报、共享模块表、脚本加载（Blob 执行、同步 factory、导出规范化）、热重载、原版模式，以及根服务 `ctx.slots` / `ctx.commands` / `ctx.documents` / `ctx.editor`。
 - `packages/mod-api`：清单 / 整合包 / 面板 schema、公开 slot 声明、`defineMod`、`defineEvents`、命令契约、`documents` / `editor` 接口、`SlotsApi`。
 - `packages/ui-slots` / `packages/ui-renderer-vue`：框架无关 slot 核心与 Vue 渲染 / 错误边界。
@@ -100,7 +100,7 @@ pnpm lint:rust      # cargo clippy --workspace --all-targets -- -D warnings
 - `mods/dialogue`：官方 Mod `@loreapp/mod-dialogue`（对话分色），经 `ctx.editor` 注册装饰来源和主题扩展，带一条切换命令。
 - `scripts/gen-fixtures.mjs`：生成开发 / 性能测试书库；`scripts/sync-mod-resources.mjs`：原子同步官方 Mod 到 `apps/app/src-tauri/bundled-mods/` 并清理过期文件。
 
-尚未实现：普通文档视图（`kind: "document"` 的配置还是空的）与普通目录 UI、虚拟列表、SQLite 索引与搜索、快照 / 高亮 / 恢复日志、冲突合并与文件监听、SAF 移动端书库访问。
+普通文档当前先提供基础原文编辑（不渲染完整 Markdown 表格 / 列表等富文本块），与章节共用自动保存、冲突、编码确认与会话恢复。尚未实现：完整 Markdown 文档 WYSIWYG、Markdown 目录 / 导入为书、导出、全局目标选择器、虚拟列表、SQLite 索引与搜索、快照 / 高亮 / 恢复日志、冲突合并与文件监听、SAF 移动端书库访问。
 
 - Android 文件夹选择（开发期临时方案）：`tauri-plugin-dialog` 移动端不支持目录选择，`HostBridge` 捕获 `Folder picker is not implemented on mobile` 后改用 `dev_vault_dir` 返回的应用私有目录 `/data/user/0/app.lore.desktop/vault`。调试 APK 可用 `adb shell "run-as app.lore.desktop sh -c '...'"` 写入测试书库；正式方案是 SAF，见 `docs/architecture/mobile.md`（待写）。
 

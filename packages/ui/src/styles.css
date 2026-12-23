@@ -998,3 +998,233 @@ code {
   min-width: 0;
   border-bottom: none;
 }
+
+/* ---------- Library actions, forms and document controls ---------- */
+.lore-sidebar-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--lore-border, rgba(127, 127, 127, 0.18));
+}
+.lore-sidebar-toolbar .lore-ghost-button {
+  font-size: 12px;
+  padding: 4px 6px;
+}
+.lore-tree-section,
+.lore-book-docs {
+  margin-top: 8px;
+}
+.lore-tree-heading {
+  margin: 6px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  opacity: 0.68;
+  text-transform: uppercase;
+}
+.lore-tree-list,
+.lore-book .lore-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.lore-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.lore-tree-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 5px 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lore-tree-main:hover,
+.lore-row-more:hover {
+  background: rgba(127, 127, 127, 0.12);
+}
+.lore-tree-toggle,
+.lore-document-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lore-tree-chevron {
+  display: inline-block;
+  transform: rotate(0deg);
+  transition: transform 0.12s ease;
+  opacity: 0.6;
+}
+.lore-tree-chevron.open {
+  transform: rotate(90deg);
+}
+.lore-tree-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lore-row-more {
+  flex: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 5px;
+  padding: 4px 6px;
+  opacity: 0.7;
+}
+.lore-tree-list .lore-tree-dir > .lore-tree-list,
+.lore-tree-list .lore-tree-dir > ul {
+  margin-left: 12px;
+}
+.lore-chapter-list .lore-tree-row {
+  padding-right: 4px;
+}
+.lore-chapter-list .lore-tree-main {
+  width: auto;
+}
+.lore-volume-row {
+  padding: 2px 4px 2px 8px;
+}
+.lore-volume-row .lore-volume-name {
+  flex: 1;
+  margin: 0;
+  padding: 4px 0;
+  font-size: 12px;
+}
+.lore-scan-notices {
+  margin: 10px 10px 0;
+  padding: 8px 8px 8px 20px;
+  border-radius: 6px;
+  background: rgba(180, 130, 40, 0.1);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.lore-kind-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.16);
+  font-size: 11px;
+  opacity: 0.85;
+}
+.lore-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.lore-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.lore-field input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgba(127, 127, 127, 0.35);
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.lore-danger-button {
+  border: 0;
+  border-radius: 7px;
+  padding: 7px 14px;
+  background: #c94436;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.lore-danger-button:disabled,
+.lore-primary-button:disabled,
+.lore-ghost-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.lore-action-dialog {
+  min-width: min(340px, 88vw);
+}
+.lore-action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 60vh;
+  overflow: auto;
+}
+.lore-action-item {
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  padding: 10px 12px;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.lore-action-item:hover {
+  background: rgba(127, 127, 127, 0.13);
+}
+.lore-action-item.danger {
+  color: #c94436;
+}
+.lore-import-warnings {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.lore-sheet-form,
+.lore-action-sheet {
+  padding: 18px 16px 20px;
+  box-sizing: border-box;
+}
+.lore-sheet-form h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+.lore-sheet-form .lore-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.lore-mobile-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lore-mobile-row,
+.lore-mobile-doc-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.lore-mobile-row .lore-mobile-chapter-item,
+.lore-mobile-doc-row .lore-mobile-chapter-item {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.lore-mobile-doc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

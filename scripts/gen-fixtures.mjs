@@ -93,7 +93,10 @@ function writeFile(filePath, content) {
 function createBook(vaultDir, bookName) {
   const bookDir = path.join(vaultDir, bookName);
   fs.mkdirSync(path.join(bookDir, ".lore"), { recursive: true });
-  writeFile(path.join(bookDir, ".lore", "book.json"), `${JSON.stringify({ name: bookName })}\n`);
+  writeFile(
+    path.join(bookDir, ".lore", "book.json"),
+    `${JSON.stringify({ version: 1, title: bookName })}\n`,
+  );
   fs.mkdirSync(path.join(bookDir, "正文"), { recursive: true });
   return bookDir;
 }
