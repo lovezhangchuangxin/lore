@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseChapterDocument, parseChapterLine } from "./syntax";
+import { parseChapterDocument, parseChapterLine } from "../syntax";
 
 function kinds(text: string): string[] {
   return parseChapterLine(text, 0, true).marks.map(

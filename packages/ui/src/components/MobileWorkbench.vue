@@ -7,8 +7,8 @@ import { PanelMetaSchema, localizeText, type PanelMeta, type SlotEntry } from "@
 import type { BookSummary, ChapterSummary } from "@loreapp/host";
 
 import ChapterEditor from "./ChapterEditor.vue";
-import { getWorkbenchRuntime } from "./runtime";
-import { useWorkbench } from "./useWorkbench";
+import { getWorkbenchRuntime } from "../runtime";
+import { useWorkbench } from "../workbench/useWorkbench";
 
 const {
   errorMessage,

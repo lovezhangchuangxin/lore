@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { HostBridge, HostModEntry } from "@loreapp/host";
 
-import { loadHostModSources } from "./mods";
+import { loadHostModSources } from "../mods";
 
 function createHost(entries: HostModEntry[], files: Record<string, string>): HostBridge {
   return {

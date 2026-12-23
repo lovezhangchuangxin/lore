@@ -78,7 +78,7 @@ pnpm lint:rust      # cargo clippy --workspace --all-targets -- -D warnings
 
 ## 5. 当前脚手架包含什么
 
-- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_chapter`（二进制帧）、`save_chapter`（原子写 + mtime 校验）、`list_mods` / `read_mod_file`（Mod 同步、路径校验，Android 用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
+- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_chapter`（二进制帧）、`save_chapter`（原子写 + mtime 校验）、`list_mods` / `read_mod_file`（Mod 同步、路径校验，Android 用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
 - `crates/lore-core` / `crates/lore-vault`：章节路径与编码规则、原子写、书库扫描（`.lore/book.json`、`正文/` 卷章）。
 - `packages/host`：`HostBridge`，唯一引用 `@tauri-apps/*`；生成类型在 `src/generated/`。
 - `packages/editor-kernel`：CM6 编辑器封装（章节语法装饰、组字冻结），导出 `CODEMIRROR_SHARED_MODULES`。

@@ -5,8 +5,8 @@ import { useSlotSnapshot } from "@loreapp/ui-renderer-vue";
 import { PanelMetaSchema, localizeText, type PanelMeta, type SlotEntry } from "@loreapp/mod-api";
 
 import ChapterEditor from "./ChapterEditor.vue";
-import { getWorkbenchRuntime } from "./runtime";
-import { useWorkbench } from "./useWorkbench";
+import { getWorkbenchRuntime } from "../runtime";
+import { useWorkbench } from "../workbench/useWorkbench";
 
 const {
   errorMessage,

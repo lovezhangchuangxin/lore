@@ -4,7 +4,7 @@ import { KERNEL_SHARED_MODULES } from "@loreapp/kernel";
 import { SHARED_MODULES } from "@loreapp/mod-build";
 import * as Vue from "vue";
 
-import { createAppSharedModuleTable } from "./shared-modules";
+import { createAppSharedModuleTable } from "../shared-modules";
 
 describe("host shared module table", () => {
   it("wires every shared module expected by the Mod build preset", () => {

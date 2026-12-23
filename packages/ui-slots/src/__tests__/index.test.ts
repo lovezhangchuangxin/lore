@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { SlotError, SlotRegistry } from "./index";
+import { SlotError, SlotRegistry } from "../index";
 
-declare module "./index" {
+declare module "../index" {
   interface SlotMap {
     "test.single": { kind: "single"; props: { label: string } };
     "test.list": { kind: "list"; props: { label: string } };

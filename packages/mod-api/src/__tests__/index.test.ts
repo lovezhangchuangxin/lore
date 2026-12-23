@@ -9,7 +9,7 @@ import {
   localizeText,
   resolveModManifest,
   type SlotEntryInput,
-} from "./index";
+} from "../index";
 
 const packageJson = {
   name: "hello-mod",

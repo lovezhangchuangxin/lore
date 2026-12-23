@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MOD_LOADER_GLOBAL, SHARED_MODULES, createModConfig } from "./index";
+import { MOD_LOADER_GLOBAL, SHARED_MODULES, createModConfig } from "../index";
 
 describe("createModConfig", () => {
   it("externalizes exact shared modules and rejects subpath imports", () => {

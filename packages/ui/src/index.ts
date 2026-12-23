@@ -1,6 +1,6 @@
 import "./styles.css";
 
-export { default as LoreWorkbench } from "./LoreWorkbench.vue";
+export { default as LoreWorkbench } from "./components/LoreWorkbench.vue";
 export { detectShellKind, type ShellKind } from "./platform";
 export {
   configureWorkbenchRuntime,
@@ -10,4 +10,4 @@ export {
   type WorkbenchRuntime,
   type WorkbenchRuntimeOptions,
 } from "./runtime";
-export { useWorkbench } from "./useWorkbench";
+export { useWorkbench } from "./workbench/useWorkbench";

@@ -1,7 +1,7 @@
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
 
-import { loreModsPlugin } from "./lore-mods-plugin.ts";
+import { loreModsPlugin } from "./scripts/lore-mods-plugin.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 

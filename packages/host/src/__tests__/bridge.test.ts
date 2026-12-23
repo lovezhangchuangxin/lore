@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeOpenChapterFrame } from "./bridge";
-import { HostError } from "./errors";
+import { decodeOpenChapterFrame } from "../bridge";
+import { HostError } from "../errors";
 
 function buildFrame(header: unknown, content: string): ArrayBuffer {
   const encoder = new TextEncoder();

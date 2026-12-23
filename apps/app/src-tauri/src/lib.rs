@@ -20,12 +20,12 @@ pub fn run() {
 
     builder
         .invoke_handler(tauri::generate_handler![
-            commands::scan_vault,
-            commands::open_chapter,
-            commands::save_chapter,
-            commands::dev_vault_dir,
-            commands::list_mods,
-            commands::read_mod_file
+            commands::vault::scan_vault,
+            commands::vault::open_chapter,
+            commands::vault::save_chapter,
+            commands::vault::dev_vault_dir,
+            commands::mods::list_mods,
+            commands::mods::read_mod_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lore");

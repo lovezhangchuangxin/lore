@@ -1,0 +1,36 @@
+# 目录与测试约定
+
+## 目录
+
+- `src/` 只放生产代码；`src/index.ts` 只做公开导出，不放实现。
+- 文件变多后按职责 / 领域建子目录（如 `kernel/src/loader/`、`ui/src/components/`、`ui/src/workbench/`）；小包保持扁平，不造空目录。
+- 不使用 `utils/`、`helpers/`、`common/` 这类含义不清的目录。
+- 只在开发 / 构建期运行的 Node 脚本放 `apps/app/scripts/`，不混入 WebView 的 `src/`。
+- 生成的类型放 `packages/host/src/generated/`，不手改、不移动。
+
+## 测试
+
+- **前端单元测试**：`src/**/__tests__/*.test.ts`，优先与被测模块同目录；测试 import 使用相对路径指向 `../`。
+- **fixture**：放在使用它的 `__tests__/fixtures/` 下。
+- **跨模块集成测试**：需要时放包级 `tests/`。
+- **端到端测试**：根目录 `e2e/`。
+- **Rust**：单元测试用 `#[cfg(test)] mod tests;`，测试代码放同模块目录的 `tests.rs`（如 `commands/mods/tests.rs`）；跨 crate 集成测试放 `crates/*/tests/`。
+- `vitest.config.ts` 的 `include` 覆盖 `packages/*/src`、`apps/*/src`、`apps/*/scripts`、`mods/*/src`；新增测试目录时同步更新。
+
+## 当前布局
+
+```text
+apps/app/
+  src/                  WebView 生产代码
+    __tests__/          应用侧单元测试
+  scripts/              开发 / 构建脚本与测试
+  src-tauri/src/
+    commands/           Tauri 命令：vault、mods 及各自 tests
+packages/kernel/src/
+  loader/               注册脚本 Blob 执行器
+  __tests__/            单元测试与 fixtures
+packages/ui/src/
+  components/           外壳与编辑器组件
+  workbench/            useWorkbench 状态逻辑
+  __tests__/            运行时单元测试
+```

@@ -14,7 +14,7 @@ interface OfficialModPackage {
 
 function resolveRepoRoot(): string {
   try {
-    return resolve(fileURLToPath(new URL("../..", import.meta.url)));
+    return resolve(fileURLToPath(new URL("../../..", import.meta.url)));
   } catch {
     return process.cwd();
   }

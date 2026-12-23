@@ -4,7 +4,7 @@ import { defineComponent, h, nextTick } from "vue";
 
 import { SlotRegistry } from "@loreapp/ui-slots";
 
-import { createSlotRenderer, type SlotRenderError } from "./index";
+import { createSlotRenderer, type SlotRenderError } from "../index";
 
 declare module "@loreapp/ui-slots" {
   interface SlotMap {

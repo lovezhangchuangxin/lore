@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import * as Vue from "vue";
 
-import { createWorkbenchRuntime } from "./runtime";
+import { createWorkbenchRuntime } from "../runtime";
 
 describe("workbench runtime", () => {
   it("loads a registered Mod script through the host shared module table", async () => {

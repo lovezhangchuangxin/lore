@@ -6,8 +6,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Component } from "cordis";
 
-import type { KernelErrorReport } from "./errors";
-import { Kernel, ModLoadError } from "./index";
+import type { KernelErrorReport } from "../errors";
+import { Kernel, ModLoadError } from "../index";
 
 declare module "@loreapp/ui-slots" {
   interface SlotMap {

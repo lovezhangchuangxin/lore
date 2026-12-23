@@ -3,8 +3,8 @@ import { ref } from "vue";
 
 import DesktopWorkbench from "./DesktopWorkbench.vue";
 import MobileWorkbench from "./MobileWorkbench.vue";
-import { detectShellKind } from "./platform";
-import { getWorkbenchRuntime } from "./runtime";
+import { detectShellKind } from "../platform";
+import { getWorkbenchRuntime } from "../runtime";
 
 // Shell selection is fixed for the app session: desktop gets the three-column
 // PC shell, Android/iOS get the page-stack mobile shell.
