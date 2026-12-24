@@ -8,6 +8,7 @@ import type {
   ImportReport,
   VaultChangedEvent,
   VaultTree,
+  VolumeSummary,
 } from "@loreapp/host";
 import type { DocumentId, DocumentsSnapshot, DocumentStatus } from "@loreapp/mod-api";
 
@@ -64,6 +65,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions = {}) {
   const pathChange = ref<PathChange | null>(null);
   const lastCreatedPath = ref<string | null>(null);
   const expandedBooks = ref<Record<string, boolean>>({});
+  const expandedVolumes = ref<Record<string, boolean>>({});
   const snapshot = shallowRef<DocumentsSnapshot>(documents.snapshot());
   documents.subscribe((next) => {
     snapshot.value = next;
@@ -110,6 +112,16 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions = {}) {
       }
     }
     expandedBooks.value = books;
+    // Volumes follow the same size rule as books. State of volumes that no
+    // longer exist is dropped; a renamed volume starts over at the default.
+    const volumes: Record<string, boolean> = {};
+    for (const book of next.books) {
+      for (const volume of book.volumes) {
+        volumes[volume.relPath] =
+          expandedVolumes.value[volume.relPath] ?? bookChapterCount(book) <= 100;
+      }
+    }
+    expandedVolumes.value = volumes;
   }
 
   let refreshQueue: Promise<void> = Promise.resolve();
@@ -280,6 +292,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions = {}) {
       vaultPath.value = null;
       tree.value = null;
       expandedBooks.value = {};
+      expandedVolumes.value = {};
 
       if (watchingVault) {
         try {
@@ -390,6 +403,17 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions = {}) {
     };
   }
 
+  function isVolumeExpanded(book: BookSummary, volume: VolumeSummary): boolean {
+    return expandedVolumes.value[volume.relPath] ?? bookChapterCount(book) <= 100;
+  }
+
+  function toggleVolume(book: BookSummary, volume: VolumeSummary): void {
+    expandedVolumes.value = {
+      ...expandedVolumes.value,
+      [volume.relPath]: !isVolumeExpanded(book, volume),
+    };
+  }
+
   function persistCurrentSession(): void {
     sessionStore.persist(documents.getVaultPath(), documents.snapshot());
   }
@@ -403,6 +427,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions = {}) {
     loading,
     tree,
     expandedBooks,
+    expandedVolumes,
     errorMessage,
     pathChange,
     lastCreatedPath,
@@ -463,6 +488,8 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions = {}) {
     exitApp,
     isBookExpanded,
     toggleBook,
+    isVolumeExpanded,
+    toggleVolume,
     bookChapterCount,
     chapterSubtitle,
     tabs,

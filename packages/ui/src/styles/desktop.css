@@ -32,6 +32,12 @@
 }
 
 .lore-sidebar {
+  /* Tree grid: distance from the sidebar edge, indent per level, and the width
+     of the column that holds a row's disclosure chevron. */
+  --lore-tree-edge: 4px;
+  --lore-tree-indent: 17px;
+  --lore-tree-twisty: 18px;
+
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -108,27 +114,42 @@
   list-style: none;
 }
 
+/* Rows one level down: chapters without a volume, volumes, and the contents of
+   the documents section. Margin, guide line and padding add up to the indent. */
 .lore-tree-dir > .lore-tree-list {
   margin-left: 13px;
   padding-left: 3px;
   border-left: 1px solid color-mix(in srgb, var(--lore-border) 70%, transparent);
 }
 
+/* Every row is [disclosure][icon][label]; leaves keep an empty disclosure column
+   so their icons line up with the folders next to them. The highlight sits on the
+   row so that it reaches under the "more" button, as in the reference app. */
 .lore-tree-row {
   display: flex;
   align-items: center;
   min-width: 0;
   padding: 1px 0;
+  border-radius: 7px;
+  transition: background-color var(--lore-motion-fast) var(--lore-ease);
+}
+
+.lore-tree-row:hover {
+  background: var(--lore-hover);
+}
+
+.lore-tree-row:has(> .lore-tree-main.active) {
+  background: color-mix(in srgb, var(--lore-primary-container) 52%, transparent);
 }
 
 .lore-tree-main {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex: 1;
   min-width: 0;
   height: 30px;
-  padding: 0 8px;
+  padding: 0 4px 0 var(--lore-tree-edge);
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -138,30 +159,36 @@
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
-  transition: background-color var(--lore-motion-fast) var(--lore-ease);
-}
-
-.lore-tree-main:hover {
-  background: var(--lore-hover);
-}
-
-.lore-tree-main.active {
-  background: color-mix(in srgb, var(--lore-primary-container) 52%, transparent);
 }
 
 .lore-tree-main:focus-visible {
   outline-offset: -2px;
 }
 
+.lore-tree-twisty {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--lore-tree-twisty);
+  height: 100%;
+  color: var(--lore-on-surface-variant);
+}
+
 .lore-tree-icon {
   flex: none;
   color: var(--lore-on-surface-variant);
-  opacity: 0.78;
+  opacity: 0.84;
 }
 
-.lore-tree-icon--book {
+/* Type colours follow the reference tree: books and chapters take the primary
+   colour, volumes the secondary one. */
+.lore-tree-icon--book,
+.lore-tree-icon--chapter {
   color: var(--lore-primary);
-  opacity: 0.92;
+}
+
+.lore-tree-icon--volume {
+  color: var(--lore-secondary);
 }
 
 .lore-tree-main.active .lore-tree-icon {
@@ -169,9 +196,7 @@
 }
 
 .lore-tree-chevron {
-  flex: none;
-  color: var(--lore-on-surface-variant);
-  opacity: 0.62;
+  opacity: 0.72;
   transition: transform var(--lore-motion-fast) var(--lore-ease);
 }
 
@@ -185,8 +210,8 @@
   text-overflow: ellipsis;
 }
 
-.lore-book-header {
-  padding-left: 5px;
+.lore-tree-main.active .lore-tree-label {
+  font-weight: 600;
 }
 
 .lore-book-name {
@@ -207,35 +232,18 @@
   font-variant-numeric: tabular-nums;
 }
 
-.lore-chapter-list .lore-tree-main {
-  padding-left: 14px;
+/* Level one: directly under a book, or at the root of the documents section. */
+.lore-book > .lore-chapter-list .lore-tree-main,
+.lore-volume > .lore-tree-row .lore-tree-main,
+.lore-tree-section > .lore-tree-list > .lore-tree-doc .lore-tree-main,
+.lore-book-docs .lore-tree-list > .lore-tree-doc .lore-tree-main,
+.lore-tree-dir .lore-tree-main {
+  padding-left: calc(var(--lore-tree-edge) + var(--lore-tree-indent));
 }
 
-.lore-volume {
-  margin-top: 1px;
-}
-
-.lore-volume-row {
-  padding-left: 2px;
-}
-
-.lore-volume-name {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex: 1;
-  min-width: 0;
-  height: 28px;
-  margin: 0;
-  padding: 0 8px 0 11px;
-  color: var(--lore-muted);
-  font-size: 12px;
-  font-weight: 500;
-  overflow: hidden;
-}
-
-.lore-volume .lore-chapter-list .lore-tree-main {
-  padding-left: 29px;
+/* Level two: chapters inside a volume. */
+.lore-volume > .lore-chapter-list .lore-tree-main {
+  padding-left: calc(var(--lore-tree-edge) + var(--lore-tree-indent) * 2);
 }
 
 .lore-book-docs {
@@ -781,7 +789,7 @@
 @media (prefers-reduced-motion: reduce) {
   .lore-tree-chevron,
   .lore-tab,
-  .lore-tree-main {
+  .lore-tree-row {
     transition: none;
   }
 

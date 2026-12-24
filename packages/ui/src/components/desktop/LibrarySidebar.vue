@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-import type { BookSummary, ChapterSummary, DocumentSummary, VaultTree } from "@loreapp/host";
+import type {
+  BookSummary,
+  ChapterSummary,
+  DocumentSummary,
+  VaultTree,
+  VolumeSummary,
+} from "@loreapp/host";
 
 import DirectoryBranch from "./DirectoryBranch.vue";
 import {
@@ -22,6 +28,7 @@ const props = defineProps<{
   activeId: string | null;
   busy: boolean;
   isBookExpanded: (book: BookSummary) => boolean;
+  isVolumeExpanded: (book: BookSummary, volume: VolumeSummary) => boolean;
   bookChapterCount: (book: BookSummary) => number;
   chapterSubtitle: (chapter: ChapterSummary) => string;
 }>();
@@ -32,6 +39,7 @@ const emit = defineEmits<{
   switchVault: [];
   collapse: [];
   toggleBook: [book: BookSummary];
+  toggleVolume: [book: BookSummary, volume: VolumeSummary];
   selectChapter: [chapter: ChapterSummary];
   openDocument: [document: DocumentSummary];
   action: [target: EntryTarget, actionId: string];
@@ -112,13 +120,15 @@ function emitAction(target: EntryTarget, actionId: string): void {
             :aria-expanded="isBookExpanded(book)"
             @click="emit('toggleBook', book)"
           >
-            <UiIcon
-              class="lore-tree-chevron"
-              :class="{ open: isBookExpanded(book) }"
-              name="chevron-right"
-              :size="14"
-            />
-            <UiIcon class="lore-tree-icon lore-tree-icon--book" name="book-open" :size="16" />
+            <span class="lore-tree-twisty">
+              <UiIcon
+                class="lore-tree-chevron"
+                :class="{ open: isBookExpanded(book) }"
+                name="chevron-right"
+                :size="16"
+              />
+            </span>
+            <UiIcon class="lore-tree-icon lore-tree-icon--book" name="book-open" :size="18" />
             <span class="lore-book-name lore-tree-label">{{ book.name }}</span>
             <span class="lore-book-count">{{ bookChapterCount(book) }} 章</span>
           </button>
@@ -136,7 +146,8 @@ function emitAction(target: EntryTarget, actionId: string): void {
                 :title="chapterSubtitle(chapter)"
                 @click="emit('selectChapter', chapter)"
               >
-                <UiIcon class="lore-tree-icon" name="notebook" :size="16" />
+                <span class="lore-tree-twisty" aria-hidden="true"></span>
+                <UiIcon class="lore-tree-icon lore-tree-icon--chapter" name="article" :size="18" />
                 <span class="lore-tree-label">{{ chapter.title }}</span>
               </button>
               <EntryMenu :target="chapterTarget(chapter)" @action="emitAction" />
@@ -144,17 +155,35 @@ function emitAction(target: EntryTarget, actionId: string): void {
           </ul>
 
           <div v-for="volume in book.volumes" :key="volume.relPath" class="lore-volume">
-            <div class="lore-tree-row lore-volume-row">
-              <h3 class="lore-volume-name">
-                <UiIcon class="lore-tree-icon" name="folder" :size="15" />
+            <div class="lore-tree-row">
+              <button
+                type="button"
+                class="lore-volume-toggle lore-tree-main"
+                :aria-expanded="isVolumeExpanded(book, volume)"
+                :title="volume.name"
+                @click="emit('toggleVolume', book, volume)"
+              >
+                <span class="lore-tree-twisty">
+                  <UiIcon
+                    class="lore-tree-chevron"
+                    :class="{ open: isVolumeExpanded(book, volume) }"
+                    name="chevron-right"
+                    :size="16"
+                  />
+                </span>
+                <UiIcon
+                  class="lore-tree-icon lore-tree-icon--volume"
+                  :name="isVolumeExpanded(book, volume) ? 'folder-open' : 'folder'"
+                  :size="18"
+                />
                 <span class="lore-tree-label">{{ volume.name }}</span>
-              </h3>
+              </button>
               <EntryMenu
                 :target="volumeTarget(book, volume.name, volume.relPath)"
                 @action="emitAction"
               />
             </div>
-            <ul v-if="volume.chapters.length > 0" class="lore-chapter-list">
+            <ul v-if="isVolumeExpanded(book, volume)" class="lore-chapter-list">
               <li v-for="chapter in volume.chapters" :key="chapter.relPath" class="lore-tree-row">
                 <button
                   type="button"
@@ -164,7 +193,12 @@ function emitAction(target: EntryTarget, actionId: string): void {
                   :title="chapterSubtitle(chapter)"
                   @click="emit('selectChapter', chapter)"
                 >
-                  <UiIcon class="lore-tree-icon" name="notebook" :size="16" />
+                  <span class="lore-tree-twisty" aria-hidden="true"></span>
+                  <UiIcon
+                    class="lore-tree-icon lore-tree-icon--chapter"
+                    name="article"
+                    :size="18"
+                  />
                   <span class="lore-tree-label">{{ chapter.title }}</span>
                 </button>
                 <EntryMenu :target="chapterTarget(chapter)" @action="emitAction" />
@@ -196,7 +230,8 @@ function emitAction(target: EntryTarget, actionId: string): void {
                     :title="document.fileName"
                     @click="emit('openDocument', document)"
                   >
-                    <UiIcon class="lore-tree-icon" name="file-text" :size="16" />
+                    <span class="lore-tree-twisty" aria-hidden="true"></span>
+                    <UiIcon class="lore-tree-icon" name="file-text" :size="18" />
                     <span class="lore-tree-label">{{ document.title }}</span>
                   </button>
                   <EntryMenu :target="documentTarget(document)" @action="emitAction" />
@@ -230,7 +265,8 @@ function emitAction(target: EntryTarget, actionId: string): void {
                 :title="document.fileName"
                 @click="emit('openDocument', document)"
               >
-                <UiIcon class="lore-tree-icon" name="file-text" :size="16" />
+                <span class="lore-tree-twisty" aria-hidden="true"></span>
+                <UiIcon class="lore-tree-icon" name="file-text" :size="18" />
                 <span class="lore-tree-label">{{ document.title }}</span>
               </button>
               <EntryMenu :target="documentTarget(document)" @action="emitAction" />

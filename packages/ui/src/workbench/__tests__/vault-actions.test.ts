@@ -72,6 +72,7 @@ function setup(initialTabs: DocumentStatus[]) {
     loading: ref(false),
     tree: ref<VaultTree | null>(null),
     expandedBooks: ref<Record<string, boolean>>({}),
+    expandedVolumes: ref<Record<string, boolean>>({}),
     errorMessage,
     pathChange,
     lastCreatedPath: ref<string | null>(null),

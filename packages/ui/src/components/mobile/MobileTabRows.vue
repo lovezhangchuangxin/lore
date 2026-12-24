@@ -18,7 +18,7 @@ const emit = defineEmits<{ select: [id: string]; close: [id: string] }>();
       v-for="tab in tabs"
       :key="tab.id"
       :label="tab.title"
-      :icon="tab.kind === 'chapter' ? 'notebook' : 'file-text'"
+      :icon="tab.kind === 'chapter' ? 'article' : 'file-text'"
       :active="tab.id === activeId"
       :action-label="`关闭 ${tab.title}`"
       :action-title="`关闭 ${tab.title}`"

@@ -44,6 +44,8 @@ const {
   exitApp,
   isBookExpanded,
   toggleBook,
+  isVolumeExpanded,
+  toggleVolume,
   bookChapterCount,
   activeId,
   chapterSubtitle,
@@ -333,6 +335,7 @@ onBeforeUnmount(() => {
             :active-id="activeId"
             :busy="busy"
             :is-book-expanded="isBookExpanded"
+            :is-volume-expanded="isVolumeExpanded"
             :book-chapter-count="bookChapterCount"
             :chapter-subtitle="chapterSubtitle"
             @create="onSidebarCreate"
@@ -340,6 +343,7 @@ onBeforeUnmount(() => {
             @switch-vault="chooseVault"
             @collapse="collapseSidebarWithFocus"
             @toggle-book="toggleBook"
+            @toggle-volume="toggleVolume"
             @select-chapter="openBookChapter"
             @open-document="openBookDocument"
             @action="performAction"

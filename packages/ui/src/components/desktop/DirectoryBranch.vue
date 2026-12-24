@@ -41,13 +41,15 @@ function forwardAction(target: EntryTarget, actionId: string): void {
         :aria-expanded="expanded"
         @click="expanded = !expanded"
       >
-        <UiIcon
-          class="lore-tree-chevron"
-          :class="{ open: expanded }"
-          name="chevron-right"
-          :size="14"
-        />
-        <UiIcon class="lore-tree-icon" :name="expanded ? 'folder-open' : 'folder'" :size="16" />
+        <span class="lore-tree-twisty">
+          <UiIcon
+            class="lore-tree-chevron"
+            :class="{ open: expanded }"
+            name="chevron-right"
+            :size="16"
+          />
+        </span>
+        <UiIcon class="lore-tree-icon" :name="expanded ? 'folder-open' : 'folder'" :size="18" />
         <span class="lore-tree-label">{{ directory.name }}</span>
       </button>
       <EntryMenu :target="directoryTargetValue()" @action="forwardAction" />
@@ -71,7 +73,8 @@ function forwardAction(target: EntryTarget, actionId: string): void {
             :title="document.fileName"
             @click="emit('selectDocument', document)"
           >
-            <UiIcon class="lore-tree-icon" name="file-text" :size="16" />
+            <span class="lore-tree-twisty" aria-hidden="true"></span>
+            <UiIcon class="lore-tree-icon" name="file-text" :size="18" />
             <span class="lore-tree-label">{{ document.title }}</span>
           </button>
           <EntryMenu :target="documentTargetValue(document)" @action="forwardAction" />

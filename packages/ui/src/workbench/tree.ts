@@ -4,6 +4,7 @@ import type {
   DirectorySummary,
   DocumentSummary,
   VaultTree,
+  VolumeSummary,
 } from "@loreapp/host";
 
 export function bookChapters(book: BookSummary): ChapterSummary[] {
@@ -101,6 +102,14 @@ export function findDirectory(
     }
   }
   return undefined;
+}
+
+export function findVolume(
+  tree: VaultTree | null,
+  bookRelPath: string,
+  name: string,
+): VolumeSummary | undefined {
+  return findBook(tree, bookRelPath)?.volumes.find((volume) => volume.name === name);
 }
 
 export function pathBasename(relPath: string): string {

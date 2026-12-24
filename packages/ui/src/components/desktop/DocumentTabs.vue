@@ -133,7 +133,7 @@ watch(
       >
         <UiIcon
           class="lore-tab-icon"
-          :name="tab.kind === 'chapter' ? 'notebook' : 'file-text'"
+          :name="tab.kind === 'chapter' ? 'article' : 'file-text'"
           :size="15"
         />
         <span class="lore-tab-title">{{ tab.title }}</span>

@@ -5,7 +5,7 @@ import type { EditorCore } from "@loreapp/editor-kernel";
 import type { DocumentId } from "@loreapp/mod-api";
 import type { DocumentsService } from "@loreapp/kernel";
 
-import { mapPath, pathAffected, titleLookup } from "./tree";
+import { findVolume, mapPath, pathAffected, titleLookup } from "./tree";
 
 function errorText(error: unknown): string {
   if (error instanceof HostError) {
@@ -46,6 +46,7 @@ export interface VaultActionsDeps {
   readonly loading: Ref<boolean>;
   readonly tree: Ref<VaultTree | null>;
   readonly expandedBooks: Ref<Record<string, boolean>>;
+  readonly expandedVolumes: Ref<Record<string, boolean>>;
   readonly errorMessage: Ref<string | null>;
   readonly pathChange: Ref<PathChange | null>;
   readonly lastCreatedPath: Ref<string | null>;
@@ -72,6 +73,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
     loading,
     tree,
     expandedBooks,
+    expandedVolumes,
     errorMessage,
     pathChange,
     lastCreatedPath,
@@ -229,6 +231,11 @@ export function createVaultActions(deps: VaultActionsDeps) {
       const result = await bridge.createChapter(vaultPath.value, bookRelPath, title, volume);
       applyTree(result.tree);
       expandedBooks.value = { ...expandedBooks.value, [bookRelPath]: true };
+      // Open the volume the chapter landed in, so that the new row is in view.
+      const target = volume === null ? undefined : findVolume(tree.value, bookRelPath, volume);
+      if (target) {
+        expandedVolumes.value = { ...expandedVolumes.value, [target.relPath]: true };
+      }
       lastCreatedPath.value = result.relPath;
       await openEntry(result.relPath, titleLookup(tree.value).get(result.relPath) ?? title);
       return true;

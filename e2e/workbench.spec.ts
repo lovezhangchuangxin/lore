@@ -6,6 +6,7 @@ import {
   FIRST_VAULT,
   SECOND_CHAPTER_CONTENT,
   installTauriMock,
+  type MockBookSummary,
   type MockVaultTree,
 } from "./fixtures/tauri-mock";
 import { chooseMockVault, mockState } from "./helpers";
@@ -90,4 +91,50 @@ test("超大书默认折叠，侧栏其他书不会被挤出视野", async ({ pa
   await largeBook.click();
   await expect(largeBook).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator(".lore-chapter-item")).toHaveCount(120);
+});
+
+function mockVolume(book: string, volume: string): MockBookSummary {
+  return {
+    name: volume,
+    relPath: `${book}/正文/${volume}`,
+    chapters: Array.from({ length: 60 }, (_, index) => ({
+      title: `第${index + 1}章 ${volume}`,
+      relPath: `${book}/正文/${volume}/第${index + 1}章 ${volume}.md`,
+      fileName: `第${index + 1}章 ${volume}.md`,
+    })),
+    volumes: [],
+  };
+}
+
+test("大书展开后卷仍默认折叠，点开一卷只显示该卷章节", async ({ page }) => {
+  const largeVault: MockVaultTree = {
+    books: [
+      {
+        name: "分卷目录",
+        relPath: "分卷目录",
+        chapters: [],
+        volumes: [mockVolume("分卷目录", "第一卷 起势"), mockVolume("分卷目录", "第二卷 风起")],
+      },
+      { name: "示例书", relPath: "示例书", chapters: [], volumes: [] },
+    ],
+  };
+  await installTauriMock(page, { vaultTree: largeVault });
+  await chooseMockVault(page, "分卷目录");
+  await page.getByRole("button", { name: /^分卷目录/ }).click();
+
+  const firstVolume = page.getByRole("button", { name: "第一卷 起势", exact: true });
+  const secondVolume = page.getByRole("button", { name: "第二卷 风起", exact: true });
+  await expect(firstVolume).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".lore-chapter-item")).toHaveCount(0);
+
+  await firstVolume.click();
+  await expect(firstVolume).toHaveAttribute("aria-expanded", "true");
+  await expect(secondVolume).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".lore-chapter-item")).toHaveCount(60);
+  await expect(page.getByRole("button", { name: "第1章 第一卷 起势", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "第1章 第二卷 风起", exact: true })).toHaveCount(0);
+
+  await firstVolume.click();
+  await expect(firstVolume).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".lore-chapter-item")).toHaveCount(0);
 });

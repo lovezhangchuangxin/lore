@@ -1,7 +1,7 @@
 import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { HostBridge, VaultChangedEvent, VaultTree } from "@loreapp/host";
+import type { BookSummary, HostBridge, VaultChangedEvent, VaultTree } from "@loreapp/host";
 import { Kernel, type DocumentStore, type StoredRecovery } from "@loreapp/kernel";
 
 import type { WorkbenchRuntime } from "../../runtime";
@@ -83,6 +83,11 @@ interface BridgeOptions {
   readonly startWatchingError?: Error;
   readonly stopWatchingError?: Error;
   readonly scan?: (vaultPath: string) => Promise<VaultTree>;
+  readonly createChapter?: (
+    bookRelPath: string,
+    title: string,
+    volume: string | null,
+  ) => Promise<{ tree: VaultTree; relPath: string }>;
 }
 
 function createBridge(options: BridgeOptions = {}) {
@@ -133,6 +138,17 @@ function createBridge(options: BridgeOptions = {}) {
           handler = null;
         }
       };
+    },
+    async createChapter(
+      _vaultPath: string,
+      bookRelPath: string,
+      title: string,
+      volume: string | null,
+    ) {
+      if (!options.createChapter) {
+        throw new Error("测试桥没有配置 createChapter");
+      }
+      return options.createChapter(bookRelPath, title, volume);
     },
     async openFile(_vaultPath: string, relPath: string) {
       calls.opened += 1;
@@ -191,6 +207,63 @@ async function flushMicrotasks(times = 8): Promise<void> {
   for (let index = 0; index < times; index += 1) {
     await Promise.resolve();
   }
+}
+
+function treeChapter(volume: string, index: number) {
+  const name = `第${index + 1}章 故事`;
+  return { title: name, relPath: `示例书/正文/${volume}/${name}.md`, fileName: `${name}.md` };
+}
+
+function treeVolume(book: BookSummary, index: number) {
+  const found = book.volumes[index];
+  if (!found) {
+    throw new Error("卷不存在");
+  }
+  return found;
+}
+
+/** A book whose `count` chapters are spread evenly over two volumes. */
+function treeWithVolumes(count: number): VaultTree {
+  const half = count / 2;
+  const volume = (name: string) => ({
+    name,
+    relPath: `示例书/正文/${name}`,
+    chapters: Array.from({ length: half }, (_, index) => treeChapter(name, index)),
+  });
+  return {
+    ...TREE,
+    books: [
+      {
+        ...TREE.books[0],
+        chapters: [],
+        volumes: [volume("第一卷 起势"), volume("第二卷 风起")],
+      },
+    ],
+  } as unknown as VaultTree;
+}
+
+/** The same book with one more chapter at the end of `volume`. */
+function treeWithNewChapter(base: VaultTree, volume: string, title: string): VaultTree {
+  const book = base.books[0];
+  if (!book) {
+    throw new Error("书不存在");
+  }
+  const created = {
+    title,
+    relPath: `示例书/正文/${volume}/${title}.md`,
+    fileName: `${title}.md`,
+  };
+  return {
+    ...base,
+    books: [
+      {
+        ...book,
+        volumes: book.volumes.map((entry) =>
+          entry.name === volume ? { ...entry, chapters: [...entry.chapters, created] } : entry,
+        ),
+      },
+    ],
+  } as unknown as VaultTree;
 }
 
 const kernels: Kernel[] = [];
@@ -514,6 +587,128 @@ describe("useWorkbench store", () => {
       expect(store.docFor(CHAPTER_A)).toBe("外部重载");
     });
     expect(runtime.editorCore.flushPendingChanges).toHaveBeenCalled();
+  });
+
+  it("opens the volumes of small books, closes those of large ones and keeps toggles", async () => {
+    const context = createBridge({
+      scan: async (path) => (path === "/vault" ? treeWithVolumes(120) : treeWithVolumes(4)),
+    });
+    localStorage.setItem("lore.vaultPath", "/vault");
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createWorkbenchStore({
+      bridge: context.bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    store.initialize();
+    const onlyBook = () => {
+      const book = store.tree.value?.books[0];
+      if (!book) {
+        throw new Error("书还没有出现在树里");
+      }
+      return book;
+    };
+    const isOpen = (index: number) =>
+      store.isVolumeExpanded(onlyBook(), treeVolume(onlyBook(), index));
+    await vi.waitFor(() => {
+      expect(onlyBook().volumes).toHaveLength(2);
+      expect(store.loading.value).toBe(false);
+    });
+
+    // A large book is closed, and so are its volumes.
+    expect(store.isBookExpanded(onlyBook())).toBe(false);
+    expect(isOpen(0)).toBe(false);
+    expect(isOpen(1)).toBe(false);
+    store.toggleVolume(onlyBook(), treeVolume(onlyBook(), 0));
+    expect(isOpen(0)).toBe(true);
+    expect(isOpen(1)).toBe(false);
+
+    // A rescan keeps what the user opened.
+    context.emitVaultChanged({
+      vaultPath: "/vault",
+      changes: [{ relPath: "示例书/正文/第一卷 起势/第1章 故事.md", kind: "modified" }],
+    });
+    await vi.waitFor(() => {
+      expect(context.calls.scans.length).toBeGreaterThanOrEqual(2);
+    });
+    expect(isOpen(0)).toBe(true);
+    expect(isOpen(1)).toBe(false);
+
+    // Another vault starts from the defaults: a small book shows its volumes open.
+    context.setPicker("/small");
+    await store.chooseVault();
+    await vi.waitFor(() => {
+      expect(store.vaultPath.value).toBe("/small");
+      expect(onlyBook().name).toBe("示例书");
+      expect(store.loading.value).toBe(false);
+    });
+    expect(store.isBookExpanded(onlyBook())).toBe(true);
+    // Both volumes are open: nothing carried over from the other vault, where the
+    // second volume was still closed.
+    expect(isOpen(0)).toBe(true);
+    expect(isOpen(1)).toBe(true);
+
+    // A volume the user closed stays closed when the tree is read again.
+    store.toggleVolume(onlyBook(), treeVolume(onlyBook(), 0));
+    expect(isOpen(0)).toBe(false);
+    const scansBefore = context.calls.scans.length;
+    context.emitVaultChanged({
+      vaultPath: "/small",
+      changes: [{ relPath: "示例书/正文/第二卷 风起/第1章 故事.md", kind: "modified" }],
+    });
+    await vi.waitFor(() => {
+      expect(context.calls.scans.length).toBeGreaterThan(scansBefore);
+    });
+    expect(isOpen(0)).toBe(false);
+    expect(isOpen(1)).toBe(true);
+  });
+
+  it("opens the volume a new chapter is created in", async () => {
+    // A large book starts with its volumes closed.
+    let tree = treeWithVolumes(120);
+    const context = createBridge({
+      scan: async () => tree,
+      createChapter: async (_bookRelPath, title, volume) => {
+        if (volume === null) {
+          throw new Error("这一步应当指定卷");
+        }
+        tree = treeWithNewChapter(tree, volume, title);
+        return { tree, relPath: `示例书/正文/${volume}/${title}.md` };
+      },
+    });
+    localStorage.setItem("lore.vaultPath", "/vault");
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createWorkbenchStore({
+      bridge: context.bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    store.initialize();
+    await vi.waitFor(() => {
+      expect(store.tree.value?.books[0]?.volumes).toHaveLength(2);
+      expect(store.loading.value).toBe(false);
+    });
+    const book = store.tree.value?.books[0];
+    if (!book) {
+      throw new Error("书还没有出现在树里");
+    }
+    expect(store.isVolumeExpanded(book, treeVolume(book, 0))).toBe(false);
+
+    await expect(store.createChapter("示例书", "第61章 新篇", "第一卷 起势")).resolves.toBe(true);
+
+    const updated = store.tree.value?.books[0];
+    if (!updated) {
+      throw new Error("书不在树里");
+    }
+    expect(treeVolume(updated, 0).chapters.map((chapter) => chapter.title)).toContain(
+      "第61章 新篇",
+    );
+    // The volume with the new chapter is open so that its row is in view; the
+    // other one is left as it was.
+    expect(store.isVolumeExpanded(updated, treeVolume(updated, 0))).toBe(true);
+    expect(store.isVolumeExpanded(updated, treeVolume(updated, 1))).toBe(false);
   });
 
   it("derives a stable isolated fallback vault id", () => {

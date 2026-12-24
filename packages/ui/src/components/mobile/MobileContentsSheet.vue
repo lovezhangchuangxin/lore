@@ -62,7 +62,7 @@ const emit = defineEmits<{
         v-for="chapter in chapters"
         :key="chapter.relPath"
         :label="chapter.title"
-        icon="notebook"
+        icon="article"
         :active="chapter.relPath === activeId"
         @select="emit('selectChapter', chapter)"
       />

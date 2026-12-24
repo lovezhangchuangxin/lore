@@ -15,7 +15,7 @@ const segments = computed(() => props.path.split(/[\\/]/).filter(Boolean));
   <div class="lore-pathbar" role="group" :aria-label="`当前文件路径：${path}`" :title="path">
     <UiIcon
       class="lore-pathbar-icon"
-      :name="kind === 'chapter' ? 'notebook' : 'file-text'"
+      :name="kind === 'chapter' ? 'article' : 'file-text'"
       :size="15"
     />
     <span class="lore-pathbar-path">
