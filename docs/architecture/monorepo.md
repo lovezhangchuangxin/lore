@@ -1,6 +1,6 @@
 # 仓库结构
 
-脚手架已建立（2026-12-22），见 [ADR-0009](../adr/0009-scaffold-toolchain.md)。下面是目标结构，改动要同步更新本文件。npm 组织：**`@loreapp`**。当前已建：`apps/app`、`packages/host`、`packages/editor-kernel`、`packages/ui`、`packages/kernel`、`packages/mod-api`、`packages/ui-slots`、`packages/ui-renderer-vue`、`packages/mod-build`、`mods/word-count`、`mods/dialogue`、`crates/lore-core`、`crates/lore-vault`；其余包在对应阶段接入时创建。
+脚手架已建立（2026-12-22），见 [ADR-0009](../adr/0009-scaffold-toolchain.md)。下面是目标结构，改动要同步更新本文件。npm 组织：**`@loreapp`**。当前已建：`apps/app`、`packages/host`、`packages/editor-kernel`、`packages/ui`、`packages/kernel`、`packages/mod-api`、`packages/ui-slots`、`packages/ui-renderer-vue`、`packages/mod-build`、`mods/word-count`、`mods/dialogue`、`crates/lore-core`、`crates/lore-vault`、`crates/lore-mods`；其余包在对应阶段接入时创建。
 
 ## 目录
 
@@ -25,6 +25,7 @@ lore/
 ├── crates/
 │   ├── lore-core/              书库内容模型、md / txt 编解码、导入导出转换、`.lore/` 管理、原子写、快照
 │   ├── lore-vault/             扫描、书籍标记与普通目录识别、章节解析、文件监听、冲突处理
+│   ├── lore-mods/              官方 Mod 同步与修剪、.official.json 注册表、列表与文件读取
 │   ├── lore-index/             SQLite FTS5 索引、字数、搜索
 │   ├── lore-automation/        自动化总线、网关、权限、审计、MCP 核心逻辑
 │   └── lore-cli/               `lore` 命令（含 `lore mcp`，与 `lore-automation` 共用逻辑）

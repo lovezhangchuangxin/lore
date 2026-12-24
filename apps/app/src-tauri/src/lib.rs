@@ -6,7 +6,7 @@ use tauri::Manager;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::{
     Emitter,
-    menu::{Menu, MenuItem, MenuItemKind},
+    menu::{Menu, MenuItem, MenuItemKind, Submenu},
 };
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -14,34 +14,88 @@ const QUIT_MENU_ID: &str = "lore-quit";
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 const QUIT_REQUESTED_EVENT: &str = "lore://quit-requested";
 
-/// Replace the native desktop Quit item with one that asks the WebView to flush first.
-/// The predefined item calls `terminate:` on macOS and `PostQuitMessage` on Windows,
-/// so it would bypass the guard. Both default menus put it at the end of their first
-/// submenu (the application menu on macOS, File on Windows); Linux has no such item.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let menu = Menu::default(app)?;
-    let roots = menu.items()?;
-    let Some(MenuItemKind::Submenu(quit_menu)) = roots.first() else {
-        panic!("default menu has no submenu to inspect for the Quit item");
-    };
-    let items = quit_menu.items()?;
-    let Some(MenuItemKind::Predefined(quit)) = items.last() else {
-        panic!("default menu does not end with a predefined Quit item");
-    };
-    let label = quit.text()?;
-    if !is_quit_label(&label) {
-        panic!("default menu's last item is not the expected Quit label: {label}");
+fn find_quit_item<R: tauri::Runtime>(
+    submenu: &Submenu<R>,
+) -> tauri::Result<Option<(Submenu<R>, usize, String)>> {
+    let items = submenu.items()?;
+    for (index, item) in items.iter().enumerate().rev() {
+        match item {
+            MenuItemKind::Predefined(predefined) => {
+                let label = predefined.text()?;
+                if is_quit_label(&label) {
+                    return Ok(Some((submenu.clone(), index, label)));
+                }
+            }
+            MenuItemKind::Submenu(nested) => {
+                if let Some(found) = find_quit_item(nested)? {
+                    return Ok(Some(found));
+                }
+            }
+            _ => {}
+        }
     }
-    let index = items.len() - 1;
-    quit_menu.remove_at(index)?;
+    Ok(None)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn find_quit_in_menu<R: tauri::Runtime>(
+    menu: &Menu<R>,
+) -> tauri::Result<Option<(Submenu<R>, usize, String)>> {
+    for item in menu.items()?.iter().rev() {
+        if let MenuItemKind::Submenu(submenu) = item
+            && let Some(found) = find_quit_item(submenu)?
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// Swap the predefined Quit item for one that asks the WebView to flush first.
+/// The predefined item calls `terminate:` on macOS and `PostQuitMessage` on
+/// Windows, so it would bypass the guard. The default menu layout is discovered
+/// at runtime instead of assumed; if no matching item exists the default menu
+/// is kept and a warning is logged, so an upstream Tauri menu change degrades
+/// the guard rather than crashing startup.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn replace_quit_item<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    menu: &Menu<R>,
+) -> tauri::Result<bool> {
+    let Some((parent, index, label)) = find_quit_in_menu(menu)? else {
+        return Ok(false);
+    };
     // Preserve the platform's native accelerator: Cmd+Q on macOS, none on Windows.
     #[cfg(target_os = "macos")]
     let accelerator = Some("CmdOrCtrl+Q");
     #[cfg(target_os = "windows")]
     let accelerator: Option<&str> = None;
     let item = MenuItem::with_id(app, QUIT_MENU_ID, label, true, accelerator)?;
-    quit_menu.append(&item)?;
+    let previous = parent.remove_at(index)?;
+    if let Err(err) = parent.insert(&item, index) {
+        if let Some(previous) = previous
+            && let Err(restore_err) = parent.insert(&previous, index)
+        {
+            log::warn!("failed to restore native Quit menu item: {restore_err}");
+        }
+        return Err(err);
+    }
+    Ok(true)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let menu = Menu::default(app)?;
+    match replace_quit_item(app, &menu) {
+        Ok(true) => {}
+        Ok(false) => {
+            log::warn!("default menu has no predefined Quit item; native Quit bypasses flush");
+        }
+        Err(err) => {
+            log::warn!("failed to replace native Quit menu item: {err}");
+        }
+    }
     Ok(menu)
 }
 
@@ -99,4 +153,27 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lore");
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_platform_quit_labels() {
+        #[cfg(target_os = "macos")]
+        {
+            assert!(is_quit_label("Quit"));
+            assert!(is_quit_label("Quit Lore"));
+            assert!(!is_quit_label("Close"));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            assert!(is_quit_label("&Exit"));
+            assert!(is_quit_label("Exit"));
+            assert!(is_quit_label("&Quit"));
+            assert!(is_quit_label("Quit"));
+            assert!(!is_quit_label("Close"));
+        }
+    }
 }

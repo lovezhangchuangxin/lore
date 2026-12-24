@@ -16,7 +16,9 @@ tauri-build.workspace = true
 
 [dependencies]
 lore-core.workspace = true
+lore-mods.workspace = true
 lore-vault.workspace = true
+log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true

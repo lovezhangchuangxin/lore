@@ -14,7 +14,7 @@
 - **fixture**：放在使用它的 `__tests__/fixtures/` 下。
 - **跨模块集成测试**：需要时放包级 `tests/`。
 - **端到端测试**：根目录 `e2e/`，按领域拆成 `*.spec.ts`；共享的 Tauri mock 放 `fixtures/`，通用操作放 `helpers.ts`。
-- **Rust**：单元测试用模块内 `#[cfg(test)] mod tests`（默认内联；测试多时用 `mod tests;` 拆到同模块目录 `tests.rs`，如 `commands/mods/tests.rs`）；集成测试放 crate 根 `tests/`，只测公开 API（如 `crates/lore-core/tests/*.rs`）。
+- **Rust**：单元测试用模块内 `#[cfg(test)] mod tests`（默认内联；测试多时用 `mod tests;` 拆到同模块目录 `tests.rs`，如 `crates/lore-mods/src/tests.rs`）；集成测试放 crate 根 `tests/`，只测公开 API（如 `crates/lore-core/tests/*.rs`）。
 - `vitest.config.ts` 的 `include` 覆盖 `packages/*/src`、`apps/*/src`、`apps/*/scripts`、`mods/*/src`；新增测试目录时同步更新。
 
 ## 当前布局
@@ -25,7 +25,8 @@ apps/app/
     __tests__/          应用侧单元测试
   scripts/              开发 / 构建脚本与测试
   src-tauri/src/
-    commands/           Tauri 命令：vault、mods 及各自 tests
+    commands/           Tauri 命令：vault、library、mods（仅平台装配）
+crates/lore-mods/src/   官方 Mod 同步、读取与 tests.rs
 packages/kernel/src/
   loader/               Mod 加载（URL import、注册脚本执行 / 串行队列、导出规范化）与 Blob 执行器
   __tests__/            单元测试与 fixtures

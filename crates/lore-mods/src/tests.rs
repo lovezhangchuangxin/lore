@@ -1,4 +1,5 @@
 use super::*;
+use crate::scan::compare_semver;
 use std::cmp::Ordering;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,7 +10,7 @@ fn temp_dir(tag: &str) -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!(
-        "lore-app-cmd-test-{tag}-{}-{nanos}",
+        "lore-mods-test-{tag}-{}-{nanos}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
@@ -36,7 +37,7 @@ fn syncs_bundled_mods_and_lists_them_from_app_data() {
     assert_eq!(entries[0].version, "0.1.0");
     assert!(entries[0].official);
     assert_eq!(
-        read_mod_file_in(&mods, "@loreapp/mod-word-count", "0.1.0", "dist/index.js").unwrap(),
+        read_mod_file(&mods, "@loreapp/mod-word-count", "0.1.0", "dist/index.js").unwrap(),
         "script v1"
     );
 
@@ -59,7 +60,7 @@ fn syncs_bundled_mods_and_lists_them_from_app_data() {
         vec![("@loreapp/mod-word-count", true), ("community", false)]
     );
     assert_eq!(
-        read_mod_file_in(&mods, "@loreapp/mod-word-count", "0.1.0", "dist/index.js").unwrap(),
+        read_mod_file(&mods, "@loreapp/mod-word-count", "0.1.0", "dist/index.js").unwrap(),
         "script v2"
     );
 
@@ -85,7 +86,7 @@ fn syncs_embedded_bundled_mods_for_mobile_shells() {
     assert_eq!(entries.len(), 1);
     assert!(entries[0].official);
     assert_eq!(
-        read_mod_file_in(&mods, "@loreapp/mod-word-count", "0.1.0", "dist/index.js").unwrap(),
+        read_mod_file(&mods, "@loreapp/mod-word-count", "0.1.0", "dist/index.js").unwrap(),
         "script embedded"
     );
     // Re-syncing unchanged content is a no-op.
@@ -99,18 +100,18 @@ fn rejects_mod_file_paths_outside_the_mods_directory() {
     let mod_dir = mods.join("community").join("1.0.0");
     std::fs::create_dir_all(&mod_dir).unwrap();
     std::fs::write(mod_dir.join("index.js"), "ok").unwrap();
-    assert!(read_mod_file_in(&mods, "community", "1.0.0", "index.js").is_ok());
-    assert!(read_mod_file_in(&mods, "community", "1.0.0", "../1.0.0/index.js").is_err());
-    assert!(read_mod_file_in(&mods, "community", "1.0.0", "/etc/passwd").is_err());
-    assert!(read_mod_file_in(&mods, "../outside", "1.0.0", "index.js").is_err());
+    assert!(read_mod_file(&mods, "community", "1.0.0", "index.js").is_ok());
+    assert!(read_mod_file(&mods, "community", "1.0.0", "../1.0.0/index.js").is_err());
+    assert!(read_mod_file(&mods, "community", "1.0.0", "/etc/passwd").is_err());
+    assert!(read_mod_file(&mods, "../outside", "1.0.0", "index.js").is_err());
 
     #[cfg(unix)]
     {
         let outside = temp_dir("mod-outside");
         std::fs::write(outside.join("secret.js"), "outside").unwrap();
         std::os::unix::fs::symlink(&outside, mod_dir.join("linked")).unwrap();
-        let err = read_mod_file_in(&mods, "community", "1.0.0", "linked/secret.js").unwrap_err();
-        assert_eq!(err.code, "invalid-path");
+        let err = read_mod_file(&mods, "community", "1.0.0", "linked/secret.js").unwrap_err();
+        assert_eq!(err.code(), "invalid-path");
         std::fs::remove_dir_all(outside).unwrap();
     }
     std::fs::remove_dir_all(mods).unwrap();
@@ -190,5 +191,45 @@ fn ignores_forged_official_markers_and_broken_entries() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].id, "community");
     assert!(!entries[0].official);
+    std::fs::remove_dir_all(mods).unwrap();
+}
+
+#[test]
+fn refresh_prefers_bundled_directory_and_falls_back_to_embedded() {
+    let missing = temp_dir("missing-bundled");
+    std::fs::remove_dir_all(&missing).unwrap();
+    let mods = temp_dir("refresh");
+    let embedded: &[EmbeddedModPackage<'_>] = &[(
+        "word-count",
+        &[
+            (
+                "package.json",
+                br#"{"name":"@loreapp/mod-word-count","version":"0.1.0"}"#,
+            ),
+            ("dist/index.js", b"embedded"),
+        ],
+    )];
+    refresh_bundled_mods(Some(&missing), &mods, embedded).unwrap();
+    assert_eq!(
+        read_mod_file(&mods, "@loreapp/mod-word-count", "0.1.0", "dist/index.js").unwrap(),
+        "embedded"
+    );
+
+    let bundled = temp_dir("present-bundled");
+    let package = bundled.join("word-count");
+    std::fs::create_dir_all(package.join("dist")).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"@loreapp/mod-word-count","version":"0.1.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(package.join("dist/index.js"), "bundled").unwrap();
+    refresh_bundled_mods(Some(&bundled), &mods, embedded).unwrap();
+    assert_eq!(
+        read_mod_file(&mods, "@loreapp/mod-word-count", "0.1.0", "dist/index.js").unwrap(),
+        "bundled"
+    );
+
+    std::fs::remove_dir_all(bundled).unwrap();
     std::fs::remove_dir_all(mods).unwrap();
 }

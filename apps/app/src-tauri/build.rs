@@ -50,9 +50,7 @@ fn generate_embedded_mods() {
     }
 
     let mut generated = String::from(
-        "pub type EmbeddedModFile<'a> = (&'a str, &'a [u8]);\n\
-         pub type EmbeddedModPackage<'a> = (&'a str, &'a [EmbeddedModFile<'a>]);\n\
-         pub const EMBEDDED_BUNDLED_MODS: &[EmbeddedModPackage<'static>] = &[\n",
+        "pub const EMBEDDED_BUNDLED_MODS: &[lore_mods::EmbeddedModPackage<'static>] = &[\n",
     );
     for (package, entries) in packages {
         generated.push_str(&format!("    ({package:?}, &[\n"));

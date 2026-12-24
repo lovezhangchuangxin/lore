@@ -3,6 +3,7 @@ pub mod mods;
 pub mod vault;
 
 use lore_core::CoreError;
+use lore_mods::ModError;
 use lore_vault::VaultError;
 use serde::Serialize;
 
@@ -33,6 +34,12 @@ impl From<CoreError> for CommandError {
 
 impl From<VaultError> for CommandError {
     fn from(err: VaultError) -> Self {
+        Self::new(err.code(), err.to_string())
+    }
+}
+
+impl From<ModError> for CommandError {
+    fn from(err: ModError) -> Self {
         Self::new(err.code(), err.to_string())
     }
 }
