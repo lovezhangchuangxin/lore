@@ -33,26 +33,11 @@
 
 ## 实现要点
 
-### Rust（不依赖 Tauri，位于 `crates/*`）
-
-- `lore-core`：`write_text_atomic_checked` 在 mtime 校验之外核对规范化正文的 SHA-256 哈希；`expected_mtime_ms: None` 跳过全部磁盘校验，保持覆盖语义。原子写临时文件使用进程内序号 + `create_new` 重试避免同目录并发碰撞；`write_text_new` 同样经临时文件硬链接 / 排他创建发布。
-- `lore-vault`：
-  - `paths.rs` / `ops.rs`：新增 `resolve_path_allow_missing_last` 与 `resolve_content_path_allow_missing`，供显式覆盖在父目录存在、无符号链接且扩展名为 `.md` 时解析缺失的最终文件；受校验保存仍要求文件存在。
-  - `config.rs`：`config.json` 保存设备标识（`deviceId` / `deviceName`）与书库 ID 注册表，按规范化书库路径复用 ID；缺少版本 / 字段的旧配置宽容迁移并保留身份与表项；高版本配置按只读使用身份与表项、拒绝新增注册且不覆盖原文件；损坏文件按 `config.json.bak`、`.bak.1`… 保留第一份备份后重建；进程内互斥锁串行化读写；设备名优先取主机名环境变量 / `gethostname`（Android 取 `ro.product.model`），旧配置中的占位“未知设备”按缺失处理并替换为解析到的名称，保留 `deviceId` 与书库注册表。
-  - `recovery.rs`：章节日志写 `<书>/.lore/recovery/<相对正文路径>.json`（`book.json` 丢失但 `.lore/` 仍在时仍保持书内位置），普通文档写 `<应用数据目录>/recovery/<书库ID>/<书库相对路径>.json`；临时文件 + 原子重命名写 JSON；读取计算 `fromOtherDevice` 与 `stale`（写入时间 `<=` 磁盘 mtime，同设备或其他设备都适用）；损坏 / 路径不匹配 / 更高版本日志保留原文件并返回可读错误；清理日志并修剪空父目录；拒绝越界、绝对路径、反斜杠、隐藏组件、非法书库 ID 与符号链接逃逸。
-  - `watch.rs`：`notify` 递归监听；待处理路径用 `HashSet` 去重并防抖合并（默认 120 ms，持续事件最多等待 1 s 必出批），忽略隐藏 / 临时文件；保存 / 改标题后记录哈希，批次到达时重新读取文件哈希匹配则抑制（记录保留到 TTL 或哈希不匹配，读取失败保守抑制），未消费记录过期清理。
-- `apps/app/src-tauri`：仅命令装配：`register_vault`、`read_recovery`、`write_recovery`、`clear_recovery`、`start_watching`、`stop_watching`；`save_file` 增加可选 `expectedHash` 并在成功后通知监听器记录自身写入；`expectedMtimeMs: null` 时走允许缺失最终文件的解析路径以重建被外部删除的文件；`rename_chapter_title` 改写后也登记自身写入；`WatchState` 用 generation 串行化停止 / 启动 / 替换，过期启动结果直接丢弃；`lore://vault-changed` 事件上报 `{ vaultPath, changes }`。
-
-### 前端
-
-- `@loreapp/host`：新增配置 / 恢复 / 监听命令与 `onVaultChanged` 事件订阅（含清理与完整载荷校验：路径与每个变化的 `relPath` / `kind`）；`SaveFileInput` 增加 `expectedHash`。
-- `@loreapp/kernel`：`DocumentsService` 增加恢复日志状态、`recoveryError` 与外部变化处理：
-  - 打开文档检查恢复日志：与磁盘一致直接清理；不一致进入 `recovery` 提示状态（保留来源设备、时间、其他设备与过期标记）；读取失败记录 `recoveryError` 并保留磁盘正文。
-  - 恢复 / 丢弃 / 稍后处理；稍后处理只隐藏提示（`recoveryDismissed`），内部保留未决日志数据：编辑、冲突保存失败 / 外部冲突不覆盖它，关闭标签 / 重命名 / 自动重载不删除它；重开标签、再次外部重载或重开文档时重新提示；只有丢弃或成功保存当前版本才清理；恢复后继续自动保存与编码转换确认流程。
-  - 本会话编辑防抖（400 ms）写恢复日志，保存成功 / 失败 / 放弃 / 关闭按串行队列写或清理（未决日志存在时跳过本会话写入）；写入 / 清理失败记录 `recoveryError`，后续成功清理错误。
-  - `applyExternalChanges`：支持编辑器组字 `ExternalChangeGuard`，读取磁盘前后都等待组字结束并复查；无未保存修改自动重载（保留未决恢复日志并重新提示）；有修改保留本地、立即写恢复日志并进入冲突；磁盘内容等于本地时视为已保存（仍保留未决日志）；外部删除始终按冲突并拒绝退出；保存传入 mtime + 哈希，覆盖写入传 `null`。
-- `@loreapp/editor-kernel`：`EditorCore` 增加 `isComposing` / `whenCompositionSettled`，跟踪 composition 事件与 compositionend 后的延迟正文同步，丢弃 / 切换视图时结算等待者。
-- `@loreapp/ui`：桌面与移动外壳都接入 `RecoveryDialog`（展示来源设备 / 时间 / 中性较早修改说明、恢复内容 / 丢弃日志 / 稍后处理）；移动端返回键与 Escape 先关闭恢复提示为稍后处理；`useWorkbench` 加载书库注册 ID（失败用确定性本地标识降级并提示）、桌面按生命周期停止 / 启动监听（失败提示）、订阅变化刷新树与文档（等待组字结束并 flush 后再处理外部变化）、移动端回到前台重扫目录树并核对打开文档（加载 / 动作中记下待补跑）；切换书库先等待旧刷新、保存并卸载旧文档再等待注册 / 停止监听，避免过渡期编辑丢失；`recoveryPrompt` 只选择活动标签；恢复日志错误显示在桌面状态栏与移动端错误条。
+- `lore-core`：`write_text_atomic_checked` 同时校验 mtime 与规范化正文 SHA-256；`expected_mtime_ms: None` 跳过校验（覆盖写入）。原子写用进程内序号 + `create_new` 防临时文件碰撞；`write_text_new` 同样经唯一临时文件排他发布。
+- `lore-vault`：`config.rs` 管理设备 / 书库注册表与宽容迁移、只读高版本、损坏备份、进程锁、设备名（含旧占位替换）；`recovery.rs` 实现章节 / 普通文档日志路径、原子写与清理、路径安全、`stale` 与损坏保留；`watch.rs` 用 `notify` 去重防抖、最长 1 s 出批、自身写入哈希抑制与过期清理；`paths.rs` / `ops.rs` 支持覆盖写入时解析缺失的最终文件。
+- `apps/app/src-tauri`：只做命令装配（`register_vault`、恢复日志、`start_watching` / `stop_watching`、`save_file` 的 `expectedHash` 与 `expectedMtimeMs: null`、改标题登记自身写入）；`WatchState` 用 generation 串行化启停，推送 `lore://vault-changed`。
+- `@loreapp/host`：新增配置 / 恢复 / 监听命令与 `onVaultChanged` 订阅，校验完整事件载荷；`saveFile` 增加 `expectedHash`。
+- `@loreapp/kernel` / `editor-kernel` / `ui`：`DocumentsService` 接入恢复日志读写清、错误状态、稍后处理与恢复 / 丢弃、mtime + 哈希冲突与覆盖重建、外部变化状态机及组字 guard；`EditorCore` 提供组字等待 / 结算；`@loreapp/ui` 接入 `RecoveryDialog`、失败提示、切换书库卸载顺序与移动端前台重扫补跑。行为细节见 [rust-core.md](../../architecture/rust-core.md)、[mobile.md](../../architecture/mobile.md)、[frontend.md](../../architecture/frontend.md)。
 
 ## 步骤与验证结果
 
@@ -134,4 +119,4 @@ pnpm tauri android dev   # 需设置 ANDROID_HOME / NDK_HOME / JAVA_HOME 并连�
 
 ## 结论
 
-应用配置 / 书库 ID、章节与普通文档恢复日志、mtime + 哈希冲突校验、Rust 防抖监听与自身写入抑制、桌面 / 移动外壳恢复提示与外部变化处理已实现。审查发现的问题已全部处理：覆盖写入可重建被外部删除的文件（父目录仍需存在）；“稍后处理”保留未决日志，关闭 / 重命名 / 本地编辑 / 外部自动重载不静默删除或覆盖，重开或再次重载重新提示，只有丢弃或成功保存当前版本才清理；自动重载等待组字提交并在读盘后复查；恢复提示只针对活动标签；配置宽容迁移 / 未来版本只读 / 损坏备份 / 进程锁，旧占位设备名加载时替换且保留身份与注册表；同设备或另一设备较早日志统一标 `stale` 且文案中性；恢复日志路径不因书标记临时丢失漂移，无法识别日志报错保留；自身写入登记覆盖改标题，监听去重且有最大等待；临时文件并发碰撞与监听 generation 竞态修复；恢复日志 / 注册 / 监听失败向用户提示并降级；移动端前台重扫在加载 / 动作中记下补跑；切换书库先保存卸载旧文档避免竞态；Bridge 载荷完整校验。`pnpm check`、81 项 Rust 单测、245 项前端单测与 57 项 e2e 通过；Android 目标 `cargo check` 通过。macOS 历史真机回归与最新修复后的 Android 真机复测通过（Android 含外部删除覆盖重建、恢复提示返回键 / 稍后处理 / 丢弃、真实退后台回前台重载、组字中外部修改、恢复日志失败提示与设备名迁移）；IME 逐项矩阵、SAF 具体 provider 适配、启动孤立日志扫描与冲突合并留待后续。
+数据安全三件套已实现并验证：保存同时校验 mtime 与哈希，覆盖可重建已删除文件；编辑防抖写恢复日志，打开 / 会话恢复时提示，稍后处理保留未决日志，只有丢弃或成功保存当前版本才清理；配置宽容迁移并保留身份 / 注册表；桌面 `notify` 监听与移动端前台重扫共用外部变化状态机，等待组字提交并抑制自身写入；失败向用户提示并降级。`pnpm check`（81 项 Rust / 245 项前端）、57 项 e2e 与 Android 目标 `cargo check` 通过；macOS 历史真机回归与修复后 Android 真机复测通过。剩余限制见上：IME 逐项矩阵、SAF provider、启动孤立日志扫描、冲突合并，以及性能与 Windows / Linux 未验证。
