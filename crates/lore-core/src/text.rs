@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE};
@@ -306,6 +307,17 @@ pub fn read_text_file(path: &Path) -> Result<TextFile, crate::CoreError> {
     })
 }
 
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn temp_name(prefix: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}{}-{nanos}-{seq}.tmp", std::process::id())
+}
+
 fn temp_sibling(path: &Path) -> Result<std::path::PathBuf, crate::CoreError> {
     let parent = path
         .parent()
@@ -313,11 +325,7 @@ fn temp_sibling(path: &Path) -> Result<std::path::PathBuf, crate::CoreError> {
     if path.file_name().is_none() {
         return Err(crate::CoreError::InvalidPath(path.display().to_string()));
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    Ok(parent.join(format!(".lore-{}-{nanos}.tmp", std::process::id())))
+    Ok(parent.join(temp_name(".lore-")))
 }
 
 /// Publish `text` as UTF-8 without BOM and LF line endings, failing with
@@ -404,8 +412,22 @@ pub fn write_text_atomic(
     text: &str,
     expected_mtime_ms: Option<i64>,
 ) -> Result<SaveResult, crate::CoreError> {
+    write_text_atomic_checked(path, text, expected_mtime_ms, None)
+}
+
+/// Atomically write `text`, checking both the modification time and (when
+/// provided) the SHA-256 hash of the normalized decoded on-disk text.
+///
+/// A `None` `expected_mtime_ms` keeps the overwrite semantics: no on-disk
+/// check is performed at all (the hash is then ignored as well).
+pub fn write_text_atomic_checked(
+    path: &Path,
+    text: &str,
+    expected_mtime_ms: Option<i64>,
+    expected_hash: Option<&str>,
+) -> Result<SaveResult, crate::CoreError> {
     if let Some(expected) = expected_mtime_ms {
-        let actual = match mtime_ms(path) {
+        let actual_ms = match mtime_ms(path) {
             Ok(actual) => actual,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return Err(crate::CoreError::Conflict {
@@ -415,11 +437,29 @@ pub fn write_text_atomic(
             }
             Err(err) => return Err(crate::CoreError::Io(err).with_path(path)),
         };
-        if actual != expected {
+        if actual_ms != expected {
             return Err(crate::CoreError::Conflict {
                 expected_ms: expected,
-                actual_ms: actual,
+                actual_ms,
             });
+        }
+        if let Some(expected_hash) = expected_hash {
+            let current = match read_text_file(path) {
+                Ok(file) => file,
+                Err(crate::CoreError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(crate::CoreError::Conflict {
+                        expected_ms: expected,
+                        actual_ms: 0,
+                    });
+                }
+                Err(err) => return Err(err),
+            };
+            if current.hash != expected_hash {
+                return Err(crate::CoreError::Conflict {
+                    expected_ms: expected,
+                    actual_ms: current.mtime_ms,
+                });
+            }
         }
     }
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -432,15 +472,28 @@ pub fn write_text_atomic(
     }
     let existing_permissions = fs::metadata(path).ok().map(|meta| meta.permissions());
 
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp_name = format!(".lore-{}-{nanos}.tmp", std::process::id());
-    let tmp_path = parent.join(tmp_name);
+    // `create_new` + a per-process counter keeps concurrent atomic writers in
+    // the same directory from ever truncating or adopting each other's temp file.
+    let (tmp_path, mut file) = {
+        let mut attempts = 0;
+        loop {
+            let candidate = parent.join(temp_name(".lore-"));
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(file) => break (candidate, file),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempts < 8 => {
+                    attempts += 1;
+                    continue;
+                }
+                Err(err) => return Err(crate::CoreError::Io(err).with_path(path)),
+            }
+        }
+    };
 
     let write_result = (|| -> Result<(), std::io::Error> {
-        let mut file = fs::File::create(&tmp_path)?;
         file.write_all(bytes)?;
         if let Some(permissions) = existing_permissions {
             fs::set_permissions(&tmp_path, permissions)?;
@@ -630,6 +683,44 @@ mod tests {
     }
 
     #[test]
+    fn hash_catches_same_mtime_content_changes_and_allows_matching_hash() {
+        let dir = temp_dir("hash-conflict");
+        let path = dir.join("a.md");
+        fs::write(&path, "原始内容").unwrap();
+        let opened = read_text_file(&path).unwrap();
+
+        // Same mtime, different content: mtime-only checks would miss this.
+        fs::write(&path, "外部修改").unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(opened.mtime_ms as u64))
+            .unwrap();
+        drop(file);
+        assert_eq!(mtime_ms(&path).unwrap(), opened.mtime_ms);
+        let conflict =
+            write_text_atomic_checked(&path, "本地修改", Some(opened.mtime_ms), Some(&opened.hash))
+                .unwrap_err();
+        assert!(matches!(conflict, crate::CoreError::Conflict { .. }));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "外部修改");
+
+        // Matching hash and mtime succeeds.
+        let saved = write_text_atomic_checked(
+            &path,
+            "本地修改\r\n第二行",
+            Some(opened.mtime_ms),
+            Some(&read_text_file(&path).unwrap().hash),
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "本地修改\n第二行");
+        assert_eq!(saved.hash, read_text_file(&path).unwrap().hash);
+
+        // The overwrite semantics skip both checks.
+        let overwrite = write_text_atomic_checked(&path, "覆盖", None, Some("stale-hash")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "覆盖");
+        assert_eq!(overwrite.hash, read_text_file(&path).unwrap().hash);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn missing_file_on_save_is_a_conflict() {
         let dir = temp_dir("missing");
         let path = dir.join("a.md");
@@ -641,6 +732,38 @@ mod tests {
             conflict,
             crate::CoreError::Conflict { actual_ms: 0, .. }
         ));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_atomic_writes_do_not_collide_or_leave_temp_files() {
+        use std::sync::{Arc, Barrier};
+
+        let dir = temp_dir("concurrent");
+        let path = dir.join("a.md");
+        fs::write(&path, "seed").unwrap();
+        let barrier = Arc::new(Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|index| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    write_text_atomic(&path, &format!("内容 {index}"), None).unwrap();
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("内容 "));
+        let leftovers = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".lore-"))
+            .count();
+        assert_eq!(leftovers, 0);
         fs::remove_dir_all(dir).unwrap();
     }
 

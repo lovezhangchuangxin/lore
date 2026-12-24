@@ -82,6 +82,47 @@ fn create_book_chapter_directory_document_and_rename_delete() {
 }
 
 #[test]
+fn overwrite_path_allows_missing_file_but_checks_parents_and_symlinks() {
+    let root = temp_vault("overwrite-path");
+    create_book(&root, "书").unwrap();
+    let chapter = create_chapter(&root, "书", "第1章 初入", None).unwrap();
+    let rel = chapter.rel_path.clone();
+    let file = root.join(&rel);
+    fs::remove_file(&file).unwrap();
+
+    let (resolved, kind) = resolve_content_path_allow_missing(&root, &rel).unwrap();
+    assert_eq!(resolved, fs::canonicalize(&root).unwrap().join(&rel));
+    assert_eq!(kind, FileKind::Chapter);
+    // A missing parent directory cannot be recreated implicitly.
+    assert!(matches!(
+        resolve_content_path_allow_missing(&root, "书/正文/不存在的卷/第2章.md"),
+        Err(VaultError::NotFound(_))
+    ));
+    assert!(matches!(
+        resolve_content_path_allow_missing(&root, "书/正文/笔记.txt"),
+        Err(VaultError::UnsupportedFormat(_))
+    ));
+    assert!(matches!(
+        resolve_content_path_allow_missing(&root, "../逃逸.md"),
+        Err(VaultError::InvalidPath(_))
+    ));
+
+    #[cfg(unix)]
+    {
+        let outside = temp_vault("overwrite-outside");
+        let linked_dir = outside.join("linked");
+        fs::create_dir(&linked_dir).unwrap();
+        std::os::unix::fs::symlink(&linked_dir, root.join("书/设定")).unwrap();
+        assert!(matches!(
+            resolve_content_path_allow_missing(&root, "书/设定/逃逸.md"),
+            Err(VaultError::InvalidPath(_))
+        ));
+        fs::remove_dir_all(outside).unwrap();
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn rejects_traversal_absolute_symlink_and_overwrite() {
     let root = temp_vault("safe");
     create_book(&root, "书").unwrap();

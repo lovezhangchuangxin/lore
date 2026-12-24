@@ -7,8 +7,8 @@ use crate::error::VaultError;
 use crate::model::{BookMeta, CreateResult, RenameResult, TreeResult, VaultTree};
 use crate::paths::{
     CONTENT_DIR, LORE_DIR, canonical_root, child_path, clean_title, exists, is_real_dir,
-    is_real_file, resolve_dir, resolve_path, sanitize_stem, strip_md_extension, trash_sibling,
-    unique_child, validate_entry_name,
+    is_real_file, resolve_dir, resolve_path, resolve_path_allow_missing_last, sanitize_stem,
+    strip_md_extension, trash_sibling, unique_child, validate_entry_name,
 };
 use crate::scan::{has_book_marker, scan_vault};
 
@@ -42,6 +42,34 @@ pub fn resolve_content_path(root: &Path, rel: &str) -> Result<(PathBuf, FileKind
     if !is_real_file(&path) {
         return Err(VaultError::NotFound(rel.to_string()));
     }
+    if lore_core::md_stem(&parts.last().cloned().unwrap_or_default()).is_none() {
+        return Err(VaultError::UnsupportedFormat(format!(
+            "只有 .md 文件可以在编辑器中打开：{rel}"
+        )));
+    }
+    let kind = if parts.len() >= 3 && book_is_valid(&real_root, &parts[0]) {
+        let book_rel: PathBuf = parts[1..].iter().collect();
+        if chapter_location(&book_rel).is_some() {
+            FileKind::Chapter
+        } else {
+            FileKind::Document
+        }
+    } else {
+        FileKind::Document
+    };
+    Ok((path, kind))
+}
+
+/// Resolve a Markdown content path for an explicit overwrite. Same validation
+/// and kind classification as [`resolve_content_path`], except the final file
+/// may be absent (recreating a file removed externally); its parent directory
+/// chain must still exist and be free of symlinks.
+pub fn resolve_content_path_allow_missing(
+    root: &Path,
+    rel: &str,
+) -> Result<(PathBuf, FileKind), VaultError> {
+    let real_root = canonical_root(root)?;
+    let (path, parts) = resolve_path_allow_missing_last(&real_root, rel)?;
     if lore_core::md_stem(&parts.last().cloned().unwrap_or_default()).is_none() {
         return Err(VaultError::UnsupportedFormat(format!(
             "只有 .md 文件可以在编辑器中打开：{rel}"

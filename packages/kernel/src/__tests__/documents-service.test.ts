@@ -318,7 +318,9 @@ describe("DocumentsService", () => {
 
     expect(documents.getActiveId()).toBe(CHAPTER_B);
     // Leaving A saved it at once instead of waiting for the autosave timer.
-    expect(store.saved).toEqual([{ relPath: CHAPTER_A, content: "A 改", expectedMtimeMs: 1000 }]);
+    expect(store.saved).toEqual([
+      { relPath: CHAPTER_A, content: "A 改", expectedMtimeMs: 1000, expectedHash: "hash" },
+    ]);
     await kernel.dispose();
   });
 
@@ -350,7 +352,12 @@ describe("DocumentsService", () => {
 
     await vi.advanceTimersByTimeAsync(1);
     expect(store.saved).toEqual([
-      { relPath: CHAPTER_A, content: "原文新内容", expectedMtimeMs: 1000 },
+      {
+        relPath: CHAPTER_A,
+        content: "原文新内容",
+        expectedMtimeMs: 1000,
+        expectedHash: "hash",
+      },
     ]);
     expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
       saveState: "saved",
@@ -519,6 +526,7 @@ describe("DocumentsService", () => {
       relPath: CHAPTER_A,
       content: "本地第二次",
       expectedMtimeMs: null,
+      expectedHash: null,
     });
     expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
       saveState: "saved",
@@ -997,7 +1005,7 @@ describe("DocumentsService", () => {
     expect(opened).toEqual([`${CHAPTER_A}=乙书库`]);
     // Only the new vault's file is written, with its own text.
     expect(storeB.saved).toEqual([
-      { relPath: CHAPTER_A, content: "乙书库！", expectedMtimeMs: 1000 },
+      { relPath: CHAPTER_A, content: "乙书库！", expectedMtimeMs: 1000, expectedHash: "hash" },
     ]);
     expect(storeA.saved).toEqual([]);
     await kernel.dispose();

@@ -9,6 +9,7 @@ import DiscardChangesDialog from "./DiscardChangesDialog.vue";
 import ImportReportDialog from "./ImportReportDialog.vue";
 import NormalizeFormatDialog from "./NormalizeFormatDialog.vue";
 import PromptDialog from "./PromptDialog.vue";
+import RecoveryDialog from "./RecoveryDialog.vue";
 
 withDefaults(
   defineProps<{
@@ -19,6 +20,7 @@ withDefaults(
     importReport: ImportReport | null;
     discardPrompt: { readonly title: string; readonly message: string } | null;
     normalizePrompt: DocumentStatus | null;
+    recoveryPrompt: DocumentStatus | null;
   }>(),
   { sheet: false },
 );
@@ -34,6 +36,9 @@ const emit = defineEmits<{
   cancelNormalize: [];
   confirmNormalize: [];
   discardNormalize: [];
+  restoreRecovery: [];
+  discardRecovery: [];
+  dismissRecovery: [];
 }>();
 </script>
 
@@ -86,5 +91,14 @@ const emit = defineEmits<{
     @cancel="emit('cancelNormalize')"
     @confirm="emit('confirmNormalize')"
     @discard="emit('discardNormalize')"
+  />
+  <RecoveryDialog
+    v-if="recoveryPrompt?.recovery"
+    :sheet="sheet"
+    :title="recoveryPrompt.title"
+    :recovery="recoveryPrompt.recovery"
+    @restore="emit('restoreRecovery')"
+    @discard="emit('discardRecovery')"
+    @cancel="emit('dismissRecovery')"
   />
 </template>

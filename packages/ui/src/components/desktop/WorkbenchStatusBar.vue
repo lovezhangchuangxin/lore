@@ -61,6 +61,14 @@ const stateIcon = computed<IconName>(() => {
           <span>{{ saveStateLabel(activeTab) }}</span>
         </span>
         <span
+          v-if="activeTab.recoveryError"
+          class="lore-status-recovery-error"
+          role="alert"
+          :title="activeTab.recoveryError"
+        >
+          {{ activeTab.recoveryError }}
+        </span>
+        <span
           v-if="activeTab.saveState === 'error' && activeTab.saveError"
           class="lore-status-save-error"
           :title="activeTab.saveError"

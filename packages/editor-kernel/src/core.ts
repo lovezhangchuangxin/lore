@@ -63,6 +63,16 @@ export interface EditorCore extends EditorBackend {
    * document's current text to the kernel before saving on exit.
    */
   flushPendingChanges(): Promise<void>;
+  /**
+   * True while an IME composition or its pending text reconciliation is in
+   * flight; an automatic reload must wait instead of replacing the preedit.
+   */
+  isComposing(): boolean;
+  /**
+   * Resolves once an in-progress composition has committed and its confirmed
+   * text reached the kernel. Resolves immediately when nothing is composing.
+   */
+  whenCompositionSettled(): Promise<void>;
   /** Scroll the active selection into view, e.g. after the editor area was resized. */
   revealSelection(): void;
 }
@@ -141,6 +151,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   let composition: CompositionSnapshot | null = null;
   let restoreFrame: number | null = null;
   const pendingCompositionSyncs = new Set<Promise<void>>();
+  const compositionWaiters = new Set<() => void>();
 
   const source: DecorationSource = {
     providers: () => {
@@ -191,6 +202,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
               syncActiveText(documentId, targetView);
             } finally {
               pendingCompositionSyncs.delete(pending);
+              settleCompositionWaiters();
               finish();
             }
           }, 0);
@@ -267,6 +279,35 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
         }
       }
     }
+    settleCompositionWaiters();
+  }
+
+  function isComposingNow(): boolean {
+    return (
+      composition !== null ||
+      pendingCompositionSyncs.size > 0 ||
+      (view !== null && (view.composing || view.compositionStarted))
+    );
+  }
+
+  function settleCompositionWaiters(): void {
+    if (isComposingNow() || compositionWaiters.size === 0) {
+      return;
+    }
+    const waiters = Array.from(compositionWaiters);
+    compositionWaiters.clear();
+    for (const resolve of waiters) {
+      resolve();
+    }
+  }
+
+  function whenCompositionSettled(): Promise<void> {
+    if (!isComposingNow()) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      compositionWaiters.add(resolve);
+    });
   }
 
   /** Report the active view's current text if it changed during a composition. */
@@ -299,6 +340,12 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     if (view !== null && activeId !== null) {
       syncActiveText(activeId, view);
     }
+    settleCompositionWaiters();
+  }
+
+  /** Re-check waiters after an operation that discards or replaces the view. */
+  function afterViewChange(): void {
+    settleCompositionWaiters();
   }
 
   function editorHasFocus(): boolean {
@@ -427,6 +474,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     view.contentDOM.blur();
     view.destroy();
     view = null;
+    afterViewChange();
   }
 
   /** Replace the view with a fresh one showing `state`, wherever `setState` is not safe. */
@@ -442,6 +490,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       oldView.destroy();
     }
     view = parent === null ? null : new EditorView({ state, parent });
+    afterViewChange();
   }
 
   function openDocument(id: string, text: string, kind: EditorViewKind = "chapter"): void {
@@ -470,6 +519,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
         view.setState(state);
       }
     }
+    afterViewChange();
   }
 
   function showDocument(id: string): void {
@@ -512,10 +562,12 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
           revealInitialCaret(view);
         }
       }
+      afterViewChange();
       return;
     }
     view.setState(entry.state);
     restoreScroll(view, scroll);
+    afterViewChange();
   }
 
   function closeDocument(id: string): void {
@@ -532,6 +584,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     if (activeId === id) {
       activeId = null;
     }
+    afterViewChange();
   }
 
   function setContent(id: string, text: string): void {
@@ -624,6 +677,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
         }
       }
       view?.contentDOM.blur();
+      afterViewChange();
     },
     revealSelection() {
       // Dispatching a scroll transaction while the IME is composing can
@@ -642,6 +696,8 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       });
     },
     flushPendingChanges,
+    isComposing: isComposingNow,
+    whenCompositionSettled,
     openDocument,
     showDocument,
     closeDocument,

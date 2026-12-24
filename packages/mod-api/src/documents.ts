@@ -20,6 +20,17 @@ export interface DocumentEncoding {
   readonly lossy: boolean;
 }
 
+/** A recovery log found on disk that differs from the file currently open. */
+export interface DocumentRecovery {
+  readonly content: string;
+  readonly savedAtMs: number;
+  readonly deviceId: string;
+  readonly deviceName: string;
+  readonly fromOtherDevice: boolean;
+  /** Written earlier than the current on-disk file (same or other device). */
+  readonly stale: boolean;
+}
+
 /** Immutable status of one open document, published in {@link DocumentsSnapshot}. */
 export interface DocumentStatus extends DocumentEncoding {
   readonly id: DocumentId;
@@ -36,6 +47,10 @@ export interface DocumentStatus extends DocumentEncoding {
   /** The last save was refused because the file changed on disk. */
   readonly conflict: boolean;
   readonly pending: DocumentPending | null;
+  /** Pending recovery log that differs from disk, awaiting a user decision. */
+  readonly recovery: DocumentRecovery | null;
+  /** Last recovery-log read / write / clear failure; local text is still in the editor. */
+  readonly recoveryError: string | null;
 }
 
 export interface DocumentsSnapshot {
@@ -100,6 +115,12 @@ export interface DocumentsApi {
    * failed; the document status carries the reason.
    */
   save(id: DocumentId, options?: SaveDocumentOptions): Promise<boolean>;
+  /** Put the recovery log's text into the editor and continue normal saving. */
+  restoreRecovery(id: DocumentId): void;
+  /** Delete the recovery log and keep the text from disk. */
+  discardRecovery(id: DocumentId): void;
+  /** Hide the prompt for now without deleting the recovery log. */
+  dismissRecovery(id: DocumentId): void;
 }
 
 declare module "cordis" {

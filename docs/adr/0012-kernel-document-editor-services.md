@@ -12,9 +12,9 @@
 ### 1. `documents` 是内核服务，界面只做绑定
 
 - `@loreapp/kernel` 提供 `DocumentsService`，与 `slots` / `commands` 一样挂在根上下文。它持有打开文档的全部状态（内容、已保存内容、mtime、编码、定时器、保存状态、待用户决定的事项），不依赖 Vue 和 DOM。
-- 文件读写通过注入的 `DocumentStore`（`open` / `save`）完成，由界面层用 `@loreapp/host` 适配；kernel 不引用 host。`save` 的 `expectedMtimeMs` 为 `null` 表示不核对磁盘修改。
-- 对外发布**不可变快照**（标签状态数组、当前标签、版本号），做法同 slot 核心；界面的 `useWorkbench` 只保留书库级状态，并对快照做 Vue 绑定。
-- Mod 面向 `DocumentsApi`：`events`、`snapshot()`、`getText()`、`getActiveId()`、`open()`、`activate()`、`close()`、`save(id, { overwrite? })`。事件为 `open` / `activate` / `change`（打字触发的状态同步按 150 ms 节流，保存和重载后立即发出，带状态）/ `save` / `close` / `reload`，经 Service 属性 `ctx.documents.events` 暴露，监听器归属调用方 Mod 的 fiber。离开书库时对每个文档发 `close`、最后发 `activate(null)`，编辑器后端和 Mod 据此丢弃每文档状态；后端收到的 `open` 总是指刚从磁盘读入的内容。
+- 文件读写通过注入的 `DocumentStore`（`open` / `save`，以及可选的恢复日志 `readRecovery` / `writeRecovery` / `clearRecovery`）完成，由界面层用 `@loreapp/host` 适配；kernel 不引用 host。`save` 同时携带 `expectedMtimeMs` 与 `expectedHash`，`null` 表示不核对磁盘修改并覆盖写入。
+- 对外发布**不可变快照**（标签状态数组、当前标签、版本号），标签状态含恢复提示；界面的 `useWorkbench` 只保留书库级状态，并对快照做 Vue 绑定。
+- Mod 面向 `DocumentsApi`：`events`、`snapshot()`、`getText()`、`getKind()`、`getActiveId()`、`open()`、`activate()`、`close()`、`save(id, { overwrite? })`、`retry()`、`reload()`、`acceptNormalization()`、`discardAndClose()`、`cancelPending()`、`restoreRecovery()`、`discardRecovery()`、`dismissRecovery()`、`applyExternalChanges()`。事件为 `open` / `activate` / `change`（打字触发的状态同步按 150 ms 节流，保存和重载后立即发出，带状态）/ `save` / `close` / `reload`，经 Service 属性 `ctx.documents.events` 暴露，监听器归属调用方 Mod 的 fiber。离开书库时对每个文档发 `close`、最后发 `activate(null)`，编辑器后端和 Mod 据此丢弃每文档状态；后端收到的 `open` 总是指刚从磁盘读入的内容。
 - `open()` 的并发语义：不同路径各开一个标签，标签按请求顺序排列，与文件读回的先后无关；只有“哪个标签在前”取最后一次要求激活的请求，失败的请求不算。同一路径还在读取时的重复调用与它合并。`activate: false` 在后台打开；会话恢复用它并行打开，结束时才激活上次的当前标签，恢复期间用户点开了别的就保留用户的选择。
 - 需要用户决定的事（编码转换确认、放弃未保存修改）是文档状态上的 `pending`，由两个外壳渲染并回调 `acceptNormalization` / `discardAndClose` / `cancelPending`；界面不再自己保存这些状态。两种确认里都有“不保存并关闭”：此时磁盘上的文件没有被写过，关闭只丢掉内存里的修改，所以按钮放在一边并写明后果。
 - `flushAll(purpose)` 在离开书库、关闭窗口或退出应用前保存所有未保存修改：多轮检查以覆盖保存期间其他标签的新编辑；遇到 `pending` 时不替用户决定，保存失败时不丢修改，都返回含标签标题的原因由外壳留在应用内展示。外壳在 flush 前先让编辑器后端等待刚提交的组字文本同步到内核（`flushPendingChanges`）。桌面关闭窗口、桌面退出和 Android 根页返回共用同一个退出闸门：只有 flush 成功才 `destroy()` 窗口或退出应用，进行中的重复触发共享一次 flush 和首个触发的最终动作（关闭窗口或退出应用）。桌面关闭请求经 `@loreapp/host` 拦截并 `preventDefault`；macOS / Windows 默认菜单的退出项改为事件进入同一流程，避免原生 `terminate:` / `PostQuitMessage` 绕过保存。
@@ -45,7 +45,7 @@
 
 ### 6. 保存冲突的两个出口
 
-Rust `save_chapter` 的 `expected_mtime_ms` 改为可选：`None` 表示不核对 mtime（覆盖写）。冲突后界面提供“覆盖磁盘（保留本地）”和“加载磁盘版本”，“合并”留到冲突处理完整实现时。冲突判定目前只比对 mtime；`hash` 已随读写结果带回但不参与比较，和合并、文件监听一起放到冲突处理那一步。
+Rust `save_file` 的 `expected_mtime_ms` 改为可选：`None` 表示跳过磁盘校验并覆盖写（父目录存在时可重建被外部删除的文件）。冲突后界面提供“覆盖磁盘（保留本地）”和“加载磁盘版本”，“合并”留到冲突处理完整实现时。冲突判定同时比对 mtime 与内容哈希（`expected_hash` 可选）；恢复日志与文件监听已由 ADR-0013 接入，详见 `architecture/rust-core.md`。
 
 ## 理由
 

@@ -59,35 +59,37 @@ fn save_file_checks_mtime_but_can_overwrite() {
     std::fs::write(&file, "旧内容").unwrap();
     let vault_path = vault.to_str().unwrap().to_string();
 
-    let stale = tauri::async_runtime::block_on(save_file(
-        vault_path.clone(),
-        rel.to_string(),
-        "本地修改".to_string(),
-        Some(1),
-    ))
-    .unwrap_err();
+    let stale = save_content(&vault_path, rel, "本地修改".to_string(), Some(1), None).unwrap_err();
     assert_eq!(stale.code, "conflict");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "旧内容");
 
-    let saved = tauri::async_runtime::block_on(save_file(
-        vault_path.clone(),
-        rel.to_string(),
+    // Same mtime but a different content hash is also a conflict.
+    let opened = lore_core::read_text_file(&file).unwrap();
+    let stale_hash = save_content(
+        &vault_path,
+        rel,
         "本地修改".to_string(),
-        None,
-    ))
+        Some(opened.mtime_ms),
+        Some("wrong-hash"),
+    )
+    .unwrap_err();
+    assert_eq!(stale_hash.code, "conflict");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "旧内容");
+
+    let (saved, _) = save_content(
+        &vault_path,
+        rel,
+        "本地修改".to_string(),
+        Some(opened.mtime_ms),
+        Some(&opened.hash),
+    )
     .unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "本地修改");
     assert_eq!(saved.mtime_ms, lore_core::mtime_ms(&file).unwrap());
 
     let doc = "示例书/笔记.md";
     std::fs::write(vault.join(doc), "旧").unwrap();
-    tauri::async_runtime::block_on(save_file(
-        vault_path,
-        doc.to_string(),
-        "新".to_string(),
-        None,
-    ))
-    .unwrap();
+    save_content(&vault_path, doc, "新".to_string(), None, None).unwrap();
     assert_eq!(std::fs::read_to_string(vault.join(doc)).unwrap(), "新");
     std::fs::remove_dir_all(vault).unwrap();
 }
@@ -117,19 +119,39 @@ fn rejects_unsafe_paths_and_symlinked_content() {
 }
 
 #[test]
-fn saving_an_externally_deleted_file_is_a_conflict() {
+fn saving_an_externally_deleted_file_is_a_conflict_unless_overwriting() {
     let vault = temp_dir("missing-save");
     make_book(&vault);
     let rel = "示例书/正文/第1章 初入.md";
-    std::fs::write(vault.join(rel), "旧内容").unwrap();
-    std::fs::remove_file(vault.join(rel)).unwrap();
-    let err = tauri::async_runtime::block_on(save_file(
-        vault.to_str().unwrap().to_string(),
-        rel.to_string(),
+    let file = vault.join(rel);
+    std::fs::write(&file, "旧内容").unwrap();
+    let opened = lore_core::read_text_file(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let vault_path = vault.to_str().unwrap().to_string();
+    let err = save_content(
+        &vault_path,
+        rel,
         "本地内容".to_string(),
-        Some(1),
-    ))
+        Some(opened.mtime_ms),
+        Some(&opened.hash),
+    )
     .unwrap_err();
     assert_eq!(err.code, "conflict");
+    assert!(!file.exists());
+
+    // An explicit overwrite (`expected_mtime_ms: None`) recreates the file
+    // under the existing parent directory and returns the new metadata.
+    let (saved, _) = save_content(&vault_path, rel, "本地内容".to_string(), None, None).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "本地内容");
+    assert_eq!(saved.mtime_ms, lore_core::mtime_ms(&file).unwrap());
+    assert_eq!(lore_core::read_text_file(&file).unwrap().hash, saved.hash);
+
+    // Overwrite cannot recreate a file whose parent directory disappeared.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::remove_dir(vault.join("示例书/正文")).unwrap();
+    let missing_parent =
+        save_content(&vault_path, rel, "本地内容".to_string(), None, None).unwrap_err();
+    assert_eq!(missing_parent.code, "conflict");
+    assert!(!file.exists());
     std::fs::remove_dir_all(vault).unwrap();
 }

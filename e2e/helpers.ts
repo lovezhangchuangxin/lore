@@ -13,7 +13,11 @@ export function mockState(page: Page): Promise<MockState> {
   return page.evaluate(() => (window as unknown as { __loreMock: MockState }).__loreMock);
 }
 
-export function mockEmit(page: Page, event: keyof MockEmitter, times = 1): Promise<void> {
+export function mockEmit(
+  page: Page,
+  event: "windowClose" | "appQuit" | "backButton",
+  times = 1,
+): Promise<void> {
   return page.evaluate(
     ({ event: name, times: count }) => {
       const emitter = (window as unknown as { __loreMockEmit: MockEmitter }).__loreMockEmit;
@@ -158,6 +162,62 @@ export function failNextCommand(page: Page, command: string, code = "io"): Promi
     },
     { name: command, errorCode: code },
   );
+}
+
+export async function externalEdit(
+  page: Page,
+  vaultPath: string,
+  relPath: string,
+  content: string,
+  emit = true,
+): Promise<void> {
+  await page.evaluate(
+    (input) => {
+      (
+        window as unknown as { __loreMockEmit: import("./fixtures/tauri-mock").MockEmitter }
+      ).__loreMockEmit.externalWrite(input);
+    },
+    { vaultPath, relPath, content, emit },
+  );
+}
+
+export async function externalDelete(
+  page: Page,
+  vaultPath: string,
+  relPath: string,
+  emit = true,
+): Promise<void> {
+  await page.evaluate(
+    (input) => {
+      (
+        window as unknown as { __loreMockEmit: import("./fixtures/tauri-mock").MockEmitter }
+      ).__loreMockEmit.externalDelete(input);
+    },
+    { vaultPath, relPath, emit },
+  );
+}
+
+export function storedRecoveryLogs(
+  page: Page,
+): Promise<Record<string, { content: string; deviceName: string; savedAtMs: number }>> {
+  return page.evaluate(() => {
+    try {
+      return JSON.parse(localStorage.getItem("__loreMockRecovery") ?? "{}");
+    } catch {
+      return {};
+    }
+  });
+}
+
+export async function seedRecovery(
+  page: Page,
+  input: import("./fixtures/tauri-mock").MockRecoverySeed,
+): Promise<void> {
+  await page.evaluate((value) => {
+    (
+      window as unknown as { __loreMockEmit: import("./fixtures/tauri-mock").MockEmitter }
+    ).__loreMockEmit.seedRecovery(value);
+  }, input);
 }
 
 export function calledCommands(page: Page): Promise<string[]> {

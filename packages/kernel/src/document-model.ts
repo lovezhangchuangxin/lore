@@ -2,6 +2,7 @@ import type {
   DocumentEncoding,
   DocumentId,
   DocumentPending,
+  DocumentRecovery,
   DocumentSaveState,
   DocumentStatus,
   EditorViewKind,
@@ -22,6 +23,18 @@ export interface SaveDocumentInput {
   readonly content: string;
   /** `null` skips the on-disk change check and overwrites the file. */
   readonly expectedMtimeMs: number | null;
+  /** `null` skips the content hash check (used with overwrite). */
+  readonly expectedHash: string | null;
+}
+
+/** Recovery log returned by the host when opening a document. */
+export interface StoredRecovery extends DocumentRecovery {}
+
+export type ExternalChangeKind = "modified" | "deleted";
+
+export interface ExternalChange {
+  readonly relPath: DocumentId;
+  readonly kind: ExternalChangeKind;
 }
 
 export interface DocRecord {
@@ -41,6 +54,18 @@ export interface DocRecord {
   saveError: string | null;
   conflict: boolean;
   pending: DocumentPending | null;
+  /** Pending recovery log that differs from disk, awaiting a user decision. */
+  recovery: DocumentRecovery | null;
+  /** The user chose "稍后处理": keep the prompt data and log, hide the dialog. */
+  recoveryDismissed: boolean;
+  /** User-visible last recovery-log failure (read / write / clear), or null. */
+  recoveryError: string | null;
+  /** Debounce timer for writing the recovery log. */
+  recoveryTimer: Timer | null;
+  /** Serializes recovery log writes and clears for this document. */
+  recoveryOps: Promise<void>;
+  /** Disk file disappeared; local text must not be treated as saved. */
+  externalMissing: boolean;
   /** Remove the tab once the pending decision is accepted. */
   closing: boolean;
   /** Request order of the `open` that added the tab; tabs are arranged by it. */
@@ -79,6 +104,14 @@ export function isConflict(error: unknown): boolean {
   );
 }
 
+export function isNotFound(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "not-found"
+  );
+}
+
 export function encodingOf(stored: StoredDocument): DocumentEncoding {
   return {
     encoding: stored.encoding,
@@ -92,6 +125,13 @@ export function needsNormalization(encoding: DocumentEncoding): boolean {
   return (
     encoding.encoding !== "UTF-8" || encoding.newline !== "lf" || encoding.bom || encoding.lossy
   );
+}
+
+/** Local content exists that is not safely on disk yet. */
+export function isDirty(
+  doc: Pick<DocRecord, "content" | "savedContent" | "externalMissing">,
+): boolean {
+  return doc.content !== doc.savedContent || doc.externalMissing;
 }
 
 export function createDocRecord(
@@ -117,6 +157,12 @@ export function createDocRecord(
     saveError: null,
     conflict: false,
     pending: null,
+    recovery: null,
+    recoveryDismissed: false,
+    recoveryError: null,
+    recoveryTimer: null,
+    recoveryOps: Promise.resolve(),
+    externalMissing: false,
     closing: false,
     openSeq: seq,
     wordCount: countWords(stored.content),
@@ -140,5 +186,7 @@ export function statusOf(doc: DocRecord): DocumentStatus {
     saveError: doc.saveError,
     conflict: doc.conflict,
     pending: doc.pending,
+    recovery: doc.recoveryDismissed ? null : doc.recovery,
+    recoveryError: doc.recoveryError,
   });
 }

@@ -200,6 +200,61 @@ describe("createEditorCore", () => {
     expect(core.getText(A)).toBe("甲乙");
   });
 
+  it("reports an active composition and settles waiters after its text reaches the kernel", async () => {
+    const { parent, core, changes } = setup();
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    expect(core.isComposing()).toBe(false);
+    await expect(core.whenCompositionSettled()).resolves.toBeUndefined();
+
+    const view = viewOf(parent);
+    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    view.dispatch({
+      changes: { from: 1, insert: "zhong" },
+      selection: { anchor: 6 },
+      userEvent: "input.type.compose",
+    });
+    expect(core.isComposing()).toBe(true);
+    let settled = false;
+    const waiting = core.whenCompositionSettled().then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    view.contentDOM.dispatchEvent(new Event("compositionend", { bubbles: true }));
+    await waiting;
+    expect(settled).toBe(true);
+    expect(core.isComposing()).toBe(false);
+    expect(changes).toEqual([[A, "甲zhong"]]);
+  });
+
+  it("settles composition waiters when switching tabs discards the preedit", async () => {
+    const { parent, core, changes } = setup();
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    core.openDocument(B, "乙");
+    const view = viewOf(parent);
+    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    view.dispatch({
+      changes: { from: 1, insert: "zhong" },
+      selection: { anchor: 6 },
+      userEvent: "input.type.compose",
+    });
+    expect(core.isComposing()).toBe(true);
+    let settled = false;
+    const waiting = core.whenCompositionSettled().then(() => {
+      settled = true;
+    });
+    core.showDocument(B);
+    await waiting;
+    expect(settled).toBe(true);
+    expect(core.isComposing()).toBe(false);
+    expect(core.getText(A)).toBe("甲");
+    expect(core.getText(B)).toBe("乙");
+    expect(changes).toEqual([]);
+  });
+
   it("shows a document for the first time in a fresh view, then switches in place", () => {
     const { parent, core } = setup();
     core.openDocument(A, "甲");

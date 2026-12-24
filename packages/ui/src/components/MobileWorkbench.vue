@@ -52,6 +52,10 @@ const {
   cancelNormalize,
   confirmNormalize,
   discardNormalizeClose,
+  recoveryPrompt,
+  restoreRecovery,
+  discardRecovery,
+  dismissRecovery,
   createBook,
   createVolume,
   createChapter,
@@ -283,6 +287,10 @@ let disposeBackButton: (() => void) | null = null;
 
 function handleBack(): void {
   if (busy.value) return;
+  if (recoveryPrompt.value) {
+    dismissRecovery(recoveryPrompt.value.id);
+    return;
+  }
   if (normalizePrompt.value) {
     cancelNormalize();
     return;
@@ -486,6 +494,7 @@ onBeforeUnmount(() => {
       :import-report="importReport"
       :discard-prompt="discardPrompt"
       :normalize-prompt="normalizePrompt"
+      :recovery-prompt="recoveryPrompt"
       @confirm-prompt="submitPrompt"
       @cancel-prompt="cancelPrompt"
       @confirm-confirm="submitConfirm"
@@ -496,6 +505,9 @@ onBeforeUnmount(() => {
       @cancel-normalize="cancelNormalize"
       @confirm-normalize="confirmNormalize"
       @discard-normalize="discardNormalizeClose"
+      @restore-recovery="recoveryPrompt && restoreRecovery(recoveryPrompt.id)"
+      @discard-recovery="recoveryPrompt && discardRecovery(recoveryPrompt.id)"
+      @dismiss-recovery="recoveryPrompt && dismissRecovery(recoveryPrompt.id)"
     />
   </div>
 </template>

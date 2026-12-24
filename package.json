@@ -34,6 +34,7 @@
     "@commitlint/config-conventional": "catalog:",
     "@playwright/test": "catalog:",
     "@types/node": "catalog:",
+    "@vitejs/plugin-vue": "catalog:",
     "dependency-cruiser": "catalog:",
     "happy-dom": "catalog:",
     "lint-staged": "catalog:",

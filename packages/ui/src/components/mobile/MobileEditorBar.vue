@@ -28,6 +28,10 @@ const slotProps = computed(() => ({ shell: "mobile" as const, tabId: props.tab.i
 </script>
 
 <template>
+  <div v-if="tab.recoveryError" class="lore-mobile-save-error" role="alert">
+    <span class="lore-mobile-save-error-text">{{ tab.recoveryError }}</span>
+  </div>
+
   <div
     v-if="tab.saveState === 'error' && tab.saveError"
     class="lore-mobile-save-error"

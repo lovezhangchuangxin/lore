@@ -13,12 +13,33 @@ export interface MockChapter {
   bom: boolean;
 }
 
+export interface MockRecoveryLog {
+  version: number;
+  relPath: string;
+  kind: string;
+  content: string;
+  savedAtMs: number;
+  deviceId: string;
+  deviceName: string;
+}
+
+export interface MockRecoverySeed {
+  vaultPath: string;
+  relPath: string;
+  content: string;
+  savedAtMs?: number;
+  deviceId?: string;
+  deviceName?: string;
+  kind?: string;
+}
+
 export interface MockState {
   saved: Array<{
     vaultPath: string;
     relPath: string;
     content: string;
     expectedMtimeMs: number | null;
+    expectedHash: string | null;
   }>;
   /** When set, the next save is refused the way Rust refuses a stale mtime. */
   conflictNext: boolean;
@@ -36,6 +57,12 @@ export interface MockState {
   calls: string[];
   /** Force the next invocation of a command to fail. */
   failNext: Record<string, { code: string; message: string } | undefined>;
+  /** Recovery logs persisted across `page.reload()` via localStorage. */
+  recovery: Record<string, MockRecoveryLog>;
+  /** Vault currently passed to `start_watching`. */
+  watchedVaultPath: string | null;
+  deviceId: string;
+  deviceName: string;
 }
 
 /** Simulate native events delivered to the WebView. */
@@ -43,6 +70,18 @@ export interface MockEmitter {
   windowClose(times?: number): void;
   appQuit(times?: number): void;
   backButton(times?: number): void;
+  externalWrite(input: {
+    vaultPath: string;
+    relPath: string;
+    content: string;
+    emit?: boolean;
+  }): void;
+  externalDelete(input: { vaultPath: string; relPath: string; emit?: boolean }): void;
+  vaultChanged(event: {
+    vaultPath: string;
+    changes: Array<{ relPath: string; kind: "modified" | "deleted" }>;
+  }): void;
+  seedRecovery(input: MockRecoverySeed): void;
 }
 
 export interface MockChapterSummary {
@@ -212,6 +251,24 @@ export async function installTauriMock(
 ): Promise<void> {
   await page.addInitScript(
     ({ chapters, vaultTree, firstVault, secondVault }: MockScriptArgs) => {
+      const recoveryStorageKey = "__loreMockRecovery";
+      const loadRecovery = (): Record<string, MockRecoveryLog> => {
+        try {
+          const parsed: unknown = JSON.parse(localStorage.getItem(recoveryStorageKey) ?? "{}");
+          return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+            ? (parsed as Record<string, MockRecoveryLog>)
+            : {};
+        } catch {
+          return {};
+        }
+      };
+      const persistRecovery = (logs: Record<string, MockRecoveryLog>): void => {
+        try {
+          localStorage.setItem(recoveryStorageKey, JSON.stringify(logs));
+        } catch {
+          // Best effort like the real recovery log write.
+        }
+      };
       const state: MockState = {
         saved: [],
         conflictNext: false,
@@ -222,8 +279,23 @@ export async function installTauriMock(
         dialogPaths: [],
         calls: [],
         failNext: {},
+        recovery: loadRecovery(),
+        watchedVaultPath: null,
+        deviceId: "mock-device",
+        deviceName: "测试电脑",
       };
       (window as unknown as { __loreMock: MockState }).__loreMock = state;
+      const recoveryKey = (vaultPath: string, relPath: string): string =>
+        `${vaultPath}\u0000${relPath}`;
+      const vaultIdFor = (vaultPath: string): string => {
+        if (vaultPath === firstVault) return "vault-mock-1";
+        if (vaultPath === secondVault) return "vault-mock-2";
+        let hash = 0;
+        for (const ch of vaultPath) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+        return `vault-mock-${hash}`;
+      };
+      const isChapterPath = (relPath: string): boolean =>
+        /^[^/]+\/正文\/(?:[^/]+\/)?[^/]+\.md$/i.test(relPath);
 
       const callbacks = new Map<number, (payload: unknown) => void>();
       let nextCallback = 1;
@@ -265,6 +337,53 @@ export async function installTauriMock(
             emitBackButton();
           }
         },
+        externalWrite(input) {
+          overlayFor(input.vaultPath)[input.relPath] = input.content;
+          const vaultMetas = (metas[input.vaultPath] ??= {});
+          const previous = vaultMetas[input.relPath]?.mtimeMs ?? 1000;
+          vaultMetas[input.relPath] = {
+            mtimeMs: previous + 500,
+            hash: `hash-ext-${externalSeq}`,
+          };
+          externalSeq += 1;
+          if (input.emit !== false) {
+            emitPluginEvent("lore://vault-changed", {
+              vaultPath: input.vaultPath,
+              changes: [{ relPath: input.relPath, kind: "modified" }],
+            });
+          }
+        },
+        externalDelete(input) {
+          if (!state.deleted.includes(input.relPath)) {
+            state.deleted.push(input.relPath);
+          }
+          const overlay = overlays[input.vaultPath];
+          if (overlay) {
+            delete overlay[input.relPath];
+          }
+          if (input.emit !== false) {
+            emitPluginEvent("lore://vault-changed", {
+              vaultPath: input.vaultPath,
+              changes: [{ relPath: input.relPath, kind: "deleted" }],
+            });
+          }
+        },
+        vaultChanged(event) {
+          emitPluginEvent("lore://vault-changed", event);
+        },
+        seedRecovery(input) {
+          const log: MockRecoveryLog = {
+            version: 1,
+            relPath: input.relPath,
+            kind: input.kind ?? (isChapterPath(input.relPath) ? "chapter" : "document"),
+            content: input.content,
+            savedAtMs: input.savedAtMs ?? Date.now(),
+            deviceId: input.deviceId ?? state.deviceId,
+            deviceName: input.deviceName ?? state.deviceName,
+          };
+          state.recovery[recoveryKey(input.vaultPath, input.relPath)] = log;
+          persistRecovery(state.recovery);
+        },
       };
 
       const removeEventListener = (eventId: number): void => {
@@ -303,9 +422,15 @@ export async function installTauriMock(
       }
       const files: Record<string, MockChapter> = chapters as Record<string, MockChapter>;
       const overlays: Record<string, Record<string, string>> = {};
+      const metas: Record<string, Record<string, { mtimeMs: number; hash: string }>> = {};
+      let externalSeq = 1;
       const treeCopy = (): any => JSON.parse(JSON.stringify(tree));
       const overlayFor = (vaultPath: string): Record<string, string> =>
         (overlays[vaultPath] ??= {});
+      const metaFor = (vaultPath: string, relPath: string): { mtimeMs: number; hash: string } => {
+        const vaultMetas = (metas[vaultPath] ??= {});
+        return (vaultMetas[relPath] ??= { mtimeMs: 1000, hash: "hash-1" });
+      };
       const contentAt = (vaultPath: string, relPath: string, fallback: string): string => {
         const overlay = overlays[vaultPath];
         if (overlay && relPath in overlay) return overlay[relPath] as string;
@@ -477,6 +602,54 @@ export async function installTauriMock(
               return undefined;
             case "scan_vault":
               return treeCopy();
+            case "register_vault": {
+              const vaultPath = String(args.vaultPath);
+              return {
+                vaultId: vaultIdFor(vaultPath),
+                deviceId: state.deviceId,
+                deviceName: state.deviceName,
+              };
+            }
+            case "read_recovery": {
+              const vaultPath = String(args.vaultPath);
+              const relPath = String(args.relPath);
+              const log = state.recovery[recoveryKey(vaultPath, relPath)];
+              if (!log) return null;
+              const fromOtherDevice = log.deviceId !== state.deviceId;
+              const meta = metas[vaultPath]?.[relPath];
+              const diskMtime = meta?.mtimeMs ?? 1000;
+              const stale = log.savedAtMs <= diskMtime;
+              return { log, fromOtherDevice, stale };
+            }
+            case "write_recovery": {
+              const vaultPath = String(args.vaultPath);
+              const relPath = String(args.relPath);
+              const log: MockRecoveryLog = {
+                version: 1,
+                relPath,
+                kind: isChapterPath(relPath) ? "chapter" : "document",
+                content: String(args.content),
+                savedAtMs: Date.now(),
+                deviceId: state.deviceId,
+                deviceName: state.deviceName,
+              };
+              state.recovery[recoveryKey(vaultPath, relPath)] = log;
+              persistRecovery(state.recovery);
+              return log;
+            }
+            case "clear_recovery": {
+              const key = recoveryKey(String(args.vaultPath), String(args.relPath));
+              const existed = key in state.recovery;
+              delete state.recovery[key];
+              persistRecovery(state.recovery);
+              return existed;
+            }
+            case "start_watching":
+              state.watchedVaultPath = String(args.vaultPath);
+              return undefined;
+            case "stop_watching":
+              state.watchedVaultPath = null;
+              return undefined;
             case "open_file": {
               const chapter = files[String(args.relPath)];
               if (!chapter || state.deleted.includes(String(args.relPath))) {
@@ -494,6 +667,7 @@ export async function installTauriMock(
               const isChapter =
                 /^[^/]+\/正文\/(?:[^/]+\/)?[^/]+\.md$/i.test(relPath) &&
                 tree.books.some((book: any) => relPath.startsWith(`${book.relPath}/`));
+              const meta = metaFor(String(args.vaultPath), relPath);
               return frame(
                 {
                   relPath,
@@ -502,8 +676,8 @@ export async function installTauriMock(
                   newline: chapter.newline,
                   bom: chapter.bom,
                   lossy: false,
-                  mtimeMs: 1000,
-                  hash: "hash-1",
+                  mtimeMs: meta.mtimeMs,
+                  hash: meta.hash,
                 },
                 (() => {
                   const vaultKey = String(args.vaultPath);
@@ -523,8 +697,25 @@ export async function installTauriMock(
                 state.conflictNext = false;
                 throw { code: "conflict", message: "file changed on disk" };
               }
-              overlayFor(String(args.vaultPath))[String(args.relPath)] = String(args.content);
-              return { mtimeMs: 1000 + state.saved.length, hash: `hash-${state.saved.length + 1}` };
+              const vaultPath = String(args.vaultPath);
+              const relPath = String(args.relPath);
+              const expectedMtime = args.expectedMtimeMs as number | null | undefined;
+              const expectedHash = args.expectedHash as string | null | undefined;
+              if (expectedMtime !== null && expectedMtime !== undefined) {
+                const meta = metaFor(vaultPath, relPath);
+                if (meta.mtimeMs !== expectedMtime) {
+                  throw { code: "conflict", message: "file changed on disk" };
+                }
+                if (typeof expectedHash === "string" && meta.hash !== expectedHash) {
+                  throw { code: "conflict", message: "file changed on disk" };
+                }
+              }
+              overlayFor(vaultPath)[relPath] = String(args.content);
+              state.deleted = state.deleted.filter((path) => path !== relPath);
+              const mtimeMs = 1000 + state.saved.length;
+              const hash = `hash-${state.saved.length + 1}`;
+              (metas[vaultPath] ??= {})[relPath] = { mtimeMs, hash };
+              return { mtimeMs, hash };
             }
             case "create_book": {
               const name = String(args.name);

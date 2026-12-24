@@ -23,6 +23,8 @@ function tab(id: string, overrides: Partial<DocumentStatus> = {}): DocumentStatu
     saveError: null,
     conflict: false,
     pending: null,
+    recovery: null,
+    recoveryError: null,
     ...overrides,
   };
 }

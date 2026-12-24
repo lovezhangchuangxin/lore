@@ -159,6 +159,44 @@ describe("createHostBridge window close and quit", () => {
     expect(unlisten).toHaveBeenCalledTimes(1);
   });
 
+  it("listens for vault changes, ignores malformed payloads and cleans up", async () => {
+    const unlisten = vi.fn();
+    let registered: ((event: { payload: unknown }) => void) | undefined;
+    mocks.listen.mockImplementation(
+      async (event: string, handler: (event: { payload: unknown }) => void) => {
+        expect(event).toBe("lore://vault-changed");
+        registered = handler;
+        return unlisten;
+      },
+    );
+    const handler = vi.fn();
+    const bridge = createHostBridge();
+    const dispose = bridge.onVaultChanged(handler);
+    await flushMicrotasks();
+    expect(registered).toBeTypeOf("function");
+
+    const payload = {
+      vaultPath: "/vault",
+      changes: [{ relPath: "示例书/正文/第1章 初入.md", kind: "modified" }],
+    };
+    registered?.({ payload });
+    expect(handler).toHaveBeenCalledWith(payload);
+    registered?.({ payload: { vaultPath: "/vault", changes: "bad" } });
+    registered?.({
+      payload: { vaultPath: "/vault", changes: [{ relPath: "a.md", kind: "renamed" }] },
+    });
+    registered?.({
+      payload: { vaultPath: "/vault", changes: [{ relPath: 1, kind: "modified" }] },
+    });
+    registered?.({ payload: { vaultPath: "/vault", changes: [null] } });
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    dispose();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    registered?.({ payload });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
   it("warns without throwing when listener registration fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     mocks.onCloseRequested.mockRejectedValue(new Error("close ipc failed"));

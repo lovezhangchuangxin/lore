@@ -3,6 +3,7 @@ import { Service, type Context } from "cordis";
 import type {
   DocumentEncoding,
   DocumentId,
+  DocumentRecovery,
   DocumentsApi,
   DocumentsEvents,
   DocumentsSnapshot,
@@ -17,23 +18,30 @@ import {
   encodingOf,
   errorText,
   isConflict,
+  isDirty,
+  isNotFound,
   needsNormalization,
   statusOf,
   type DocRecord,
+  type ExternalChange,
   type PendingOpen,
   type SaveDocumentInput,
   type SaveOptions,
   type StoredDocument,
+  type StoredRecovery,
 } from "./document-model";
 import type { Kernel } from "./kernel";
 
 const AUTOSAVE_DELAY_MS = 2000;
+const RECOVERY_DELAY_MS = 400;
 const STATUS_SYNC_DELAY_MS = 150;
 /** Upper bound on tabs reopened from a stored session. */
 const MAX_RESTORED_TABS = 20;
 /** Re-check passes so edits made while a later tab saves are also written. */
 const MAX_FLUSH_PASSES = 4;
 const CONFLICT_MESSAGE = "文件已在外部修改。为保护你的内容，本次没有写入磁盘。";
+const EXTERNAL_MODIFIED_MESSAGE = "文件已在外部修改。本地修改已保留在编辑器中，尚未写入磁盘。";
+const EXTERNAL_DELETED_MESSAGE = "文件已在外部删除。本地内容已保留在编辑器中，尚未写入磁盘。";
 const SAVED_ENCODING: DocumentEncoding = {
   encoding: "UTF-8",
   newline: "lf",
@@ -45,11 +53,25 @@ const SAVED_ENCODING: DocumentEncoding = {
 export interface DocumentStore {
   open(relPath: DocumentId): Promise<StoredDocument>;
   save(input: SaveDocumentInput): Promise<{ readonly mtimeMs: number; readonly hash: string }>;
+  /** Optional recovery-log operations; absent in stores that do not support them. */
+  readRecovery?(relPath: DocumentId): Promise<StoredRecovery | null>;
+  writeRecovery?(relPath: DocumentId, content: string): Promise<void>;
+  clearRecovery?(relPath: DocumentId): Promise<void>;
 }
 
 export interface DocumentsSession {
   readonly tabs: readonly DocumentId[];
   readonly activeId: DocumentId | null;
+}
+
+/**
+ * Active IME composition gate for automatic reloads. The shell passes the
+ * editor core's stable methods so an external reload never replaces preedit
+ * text or text committed while the disk read was in flight.
+ */
+export interface ExternalChangeGuard {
+  isComposing(): boolean;
+  whenCompositionSettled(): Promise<void>;
 }
 
 export type FlushResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
@@ -115,6 +137,14 @@ export class DocumentsService extends Service implements DocumentsApi {
     }
     const activate = options.activate ?? true;
     if (this.docs.has(relPath)) {
+      const existing = this.docs.get(relPath) as DocRecord;
+      if (activate && existing.recovery !== null && existing.recoveryDismissed) {
+        // Re-opening a tab whose recovery prompt was deferred brings the
+        // undecided log back instead of silently forgetting it.
+        existing.recoveryDismissed = false;
+        this.publish();
+        this.events.emit("change", relPath, statusOf(existing));
+      }
       if (activate) {
         await this.activate(relPath);
       }
@@ -175,7 +205,7 @@ export class DocumentsService extends Service implements DocumentsApi {
       this.publish();
       return;
     }
-    if (doc.content !== doc.savedContent) {
+    if (isDirty(doc)) {
       if (doc.saveState === "error") {
         doc.closing = true;
         doc.pending = "discard";
@@ -198,7 +228,7 @@ export class DocumentsService extends Service implements DocumentsApi {
         this.publish();
         return;
       }
-      if (after.content !== after.savedContent) {
+      if (isDirty(after)) {
         return;
       }
     }
@@ -252,6 +282,18 @@ export class DocumentsService extends Service implements DocumentsApi {
       }, STATUS_SYNC_DELAY_MS);
     }
     this.clearTimer(doc, "saveTimer");
+    if (isDirty(doc)) {
+      // While a discovered recovery log is still undecided, local edits must
+      // not overwrite that log; a successful autosave owns the decision.
+      if (doc.recovery === null) {
+        this.scheduleRecovery(doc);
+      }
+    } else {
+      this.cancelRecoveryTimer(doc);
+      if (doc.recovery === null && this.store !== null) {
+        this.clearRecoveryLog(doc, this.store);
+      }
+    }
     // Error tabs need an explicit decision; do not hammer the disk with a stale
     // mtime on every keystroke.
     if (doc.saveState !== "error") {
@@ -290,6 +332,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     }
     this.clearTimer(doc, "statusTimer");
     this.clearTimer(doc, "saveTimer");
+    this.cancelRecoveryTimer(doc);
     doc.content = stored.content;
     doc.savedContent = stored.content;
     doc.mtimeMs = stored.mtimeMs;
@@ -300,9 +343,14 @@ export class DocumentsService extends Service implements DocumentsApi {
     doc.saveError = null;
     doc.conflict = false;
     doc.pending = null;
+    doc.recovery = null;
+    doc.recoveryDismissed = false;
+    doc.recoveryError = null;
+    doc.externalMissing = false;
     doc.closing = false;
     doc.hasUnsaved = false;
     doc.wordCount = countWords(stored.content);
+    this.clearRecoveryLog(doc, store);
     this.publish();
     this.events.emit("reload", id);
     this.events.emit("change", id, statusOf(doc));
@@ -347,6 +395,120 @@ export class DocumentsService extends Service implements DocumentsApi {
     this.publish();
   }
 
+  /** Put the recovery log text into the editor and continue normal saving. */
+  restoreRecovery(id: DocumentId): void {
+    const doc = this.docs.get(id);
+    if (!doc || doc.recovery === null) {
+      return;
+    }
+    const content = doc.recovery.content;
+    const wasMissing = doc.externalMissing;
+    doc.recovery = null;
+    doc.recoveryDismissed = false;
+    doc.recoveryError = null;
+    doc.content = content;
+    doc.wordCount = countWords(content);
+    this.clearTimer(doc, "statusTimer");
+    this.clearTimer(doc, "saveTimer");
+    this.cancelRecoveryTimer(doc);
+    if (wasMissing) {
+      // The file is still gone; keep the deletion conflict so the user
+      // resolves it with "覆盖磁盘", without flashing a saved state.
+      doc.conflict = true;
+      doc.saveState = "error";
+      doc.saveError = EXTERNAL_DELETED_MESSAGE;
+      doc.hasUnsaved = true;
+    } else {
+      doc.conflict = false;
+      doc.saveError = null;
+      doc.hasUnsaved = isDirty(doc);
+      doc.saveState = isDirty(doc) ? "dirty" : "saved";
+      if (isDirty(doc)) {
+        this.scheduleRecovery(doc);
+      } else if (this.store !== null) {
+        this.clearRecoveryLog(doc, this.store);
+      }
+    }
+    this.publish();
+    this.events.emit("reload", id);
+    this.events.emit("change", id, statusOf(doc));
+    if (!wasMissing && isDirty(doc)) {
+      doc.saveTimer = setTimeout(() => {
+        doc.saveTimer = null;
+        void this.saveRecord(id, { overwrite: false, bypassNormalization: false });
+      }, AUTOSAVE_DELAY_MS);
+    }
+  }
+
+  /** Delete the recovery log and keep the text that is on disk. */
+  discardRecovery(id: DocumentId): void {
+    const doc = this.docs.get(id);
+    if (!doc || doc.recovery === null) {
+      return;
+    }
+    doc.recovery = null;
+    doc.recoveryDismissed = false;
+    doc.recoveryError = null;
+    this.cancelRecoveryTimer(doc);
+    if (this.store !== null) {
+      this.clearRecoveryLog(doc, this.store);
+    }
+    this.publish();
+    this.events.emit("change", id, statusOf(doc));
+  }
+
+  /** Hide the recovery prompt without deciding; the log stays on disk. */
+  dismissRecovery(id: DocumentId): void {
+    const doc = this.docs.get(id);
+    if (!doc || doc.recovery === null || doc.recoveryDismissed) {
+      return;
+    }
+    doc.recoveryDismissed = true;
+    this.publish();
+    this.events.emit("change", id, statusOf(doc));
+  }
+
+  /**
+   * Apply debounced external filesystem changes. Clean documents reload from
+   * disk; dirty documents keep their text, write a recovery log and surface a
+   * conflict. Deleting an open file is always a conflict.
+   */
+  async applyExternalChanges(
+    changes: readonly ExternalChange[],
+    guard?: ExternalChangeGuard,
+  ): Promise<void> {
+    const store = this.store;
+    if (store === null || changes.length === 0) {
+      return;
+    }
+    for (const id of Array.from(this.order)) {
+      if (this.store !== store) {
+        return;
+      }
+      const doc = this.docs.get(id);
+      if (!doc) {
+        continue;
+      }
+      let deleted = false;
+      let modified = false;
+      for (const change of changes) {
+        if (
+          change.kind === "deleted" &&
+          (change.relPath === id || id.startsWith(`${change.relPath}/`))
+        ) {
+          deleted = true;
+        }
+        if (change.kind === "modified" && change.relPath === id) {
+          modified = true;
+        }
+      }
+      if (!deleted && !modified) {
+        continue;
+      }
+      await this.handleExternalChange(id, store, deleted, guard);
+    }
+  }
+
   /** Save the given document if it has unsaved edits; error tabs are left alone. */
   async flush(id: DocumentId | null): Promise<void> {
     if (id === null) {
@@ -360,7 +522,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     if (doc.saveState === "error") {
       return;
     }
-    if (doc.content !== doc.savedContent) {
+    if (isDirty(doc)) {
       await this.saveRecord(id, { overwrite: false, bypassNormalization: false });
     }
   }
@@ -370,10 +532,9 @@ export class DocumentsService extends Service implements DocumentsApi {
     const action = purpose === "exit" ? "退出" : "切换书库";
     const pendingRefusal = (doc: DocRecord): FlushResult => ({
       ok: false,
-      reason:
-        doc.content !== doc.savedContent
-          ? `“${doc.title}”有未保存的修改需要你先确认，已取消${action}。`
-          : `“${doc.title}”有未完成的确认需要你先回应，已取消${action}。`,
+      reason: isDirty(doc)
+        ? `“${doc.title}”有未保存的修改需要你先确认，已取消${action}。`
+        : `“${doc.title}”有未完成的确认需要你先回应，已取消${action}。`,
     });
     for (let pass = 0; pass < MAX_FLUSH_PASSES; pass += 1) {
       // An open confirmation owns the user's decision; never discard or
@@ -394,14 +555,17 @@ export class DocumentsService extends Service implements DocumentsApi {
         if (doc.pending !== null) {
           return pendingRefusal(doc);
         }
-        if (doc.content === doc.savedContent) {
+        if (!isDirty(doc)) {
           continue;
         }
         dirty = true;
         if (doc.saveState === "error") {
+          const detail = doc.saveError?.replace(/[。.!！\s]+$/u, "");
           return {
             ok: false,
-            reason: `当前书库有保存失败的标签：“${doc.title}”，已取消${action}。请先处理该标签。`,
+            reason: detail
+              ? `当前书库有保存失败的标签：“${doc.title}”（${detail}），已取消${action}。请先处理该标签。`
+              : `当前书库有保存失败的标签：“${doc.title}”，已取消${action}。请先处理该标签。`,
           };
         }
         await this.saveRecord(id, { overwrite: false, bypassNormalization: false });
@@ -528,8 +692,19 @@ export class DocumentsService extends Service implements DocumentsApi {
     }
   }
 
-  private insert(id: DocumentId, title: string, stored: StoredDocument, seq: number): DocRecord {
+  private insert(
+    id: DocumentId,
+    title: string,
+    stored: StoredDocument,
+    seq: number,
+    recovery: DocumentRecovery | null = null,
+    recoveryError: string | null = null,
+  ): DocRecord {
     const doc = createDocRecord(id, title, stored, seq);
+    if (recovery !== null) {
+      doc.recovery = recovery;
+    }
+    doc.recoveryError = recoveryError;
     this.docs.set(id, doc);
     // Tabs sit in request order even when their files arrive in another order:
     // before the first tab that was asked for later.
@@ -561,6 +736,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     for (const doc of this.docs.values()) {
       this.clearTimer(doc, "statusTimer");
       this.clearTimer(doc, "saveTimer");
+      this.cancelRecoveryTimer(doc);
     }
     const closed = [...this.order];
     this.docs.clear();
@@ -579,6 +755,13 @@ export class DocumentsService extends Service implements DocumentsApi {
     }
     this.clearTimer(doc, "statusTimer");
     this.clearTimer(doc, "saveTimer");
+    this.cancelRecoveryTimer(doc);
+    // Keep an undecided recovery log discovered at open (including one hidden
+    // by "稍后处理") even when the tab is closed; only session-owned logs for
+    // edits being discarded are cleared here.
+    if (doc.recovery === null && this.store !== null) {
+      this.clearRecoveryLog(doc, this.store);
+    }
     const index = this.order.indexOf(id);
     if (index === -1) {
       return;
@@ -611,8 +794,17 @@ export class DocumentsService extends Service implements DocumentsApi {
       if (store !== this.store) {
         return;
       }
+      const { recovery, error: recoveryError } = await this.loadRecovery(store, relPath);
+      if (store !== this.store) {
+        return;
+      }
+      const prompt = recovery !== null && recovery.content !== stored.content ? recovery : null;
       if (!this.docs.has(relPath)) {
-        this.insert(relPath, title ?? relPath, stored, request.seq);
+        this.insert(relPath, title ?? relPath, stored, request.seq, prompt, recoveryError);
+        if (recovery !== null && prompt === null) {
+          const doc = this.docs.get(relPath);
+          if (doc) this.clearRecoveryLog(doc, store);
+        }
       }
       // Several files may be loading at once: the one asked for last gets in
       // front, even when an earlier request finishes after it.
@@ -656,6 +848,15 @@ export class DocumentsService extends Service implements DocumentsApi {
     this.navigations += 1;
   }
 
+  private async waitForReload(guard: ExternalChangeGuard | undefined): Promise<void> {
+    if (guard === undefined) {
+      return;
+    }
+    while (guard.isComposing()) {
+      await guard.whenCompositionSettled();
+    }
+  }
+
   private clearTimer(doc: DocRecord, key: "statusTimer" | "saveTimer"): void {
     const timer = doc[key];
     if (timer !== null) {
@@ -669,7 +870,7 @@ export class DocumentsService extends Service implements DocumentsApi {
       return;
     }
     doc.wordCount = countWords(doc.content);
-    const dirty = doc.content !== doc.savedContent;
+    const dirty = isDirty(doc);
     doc.hasUnsaved = dirty;
     if (!dirty && doc.saveState === "dirty") {
       doc.saveState = "saved";
@@ -693,12 +894,12 @@ export class DocumentsService extends Service implements DocumentsApi {
       const again = this.docs.get(id);
       // A failed save needs an explicit user decision; retrying here would
       // hammer the disk again (and a conflict would fail with the same mtime).
-      if (again && again.saveState !== "error" && again.content !== again.savedContent) {
+      if (again && again.saveState !== "error" && isDirty(again)) {
         return this.saveRecord(id, options);
       }
       return this.isSettled(again);
     }
-    if (doc.content === doc.savedContent) {
+    if (!isDirty(doc)) {
       doc.hasUnsaved = false;
       if (doc.saveState !== "error") {
         doc.saveState = "saved";
@@ -726,6 +927,7 @@ export class DocumentsService extends Service implements DocumentsApi {
           relPath: id,
           content: snapshot,
           expectedMtimeMs: options.overwrite ? null : doc.mtimeMs,
+          expectedHash: options.overwrite ? null : doc.hash,
         });
         // The vault may have been switched or the tab closed while writing.
         if (store !== this.store || this.docs.get(id) !== doc) {
@@ -736,10 +938,19 @@ export class DocumentsService extends Service implements DocumentsApi {
         doc.savedContent = snapshot;
         doc.encoding = SAVED_ENCODING;
         doc.conflict = false;
+        doc.externalMissing = false;
+        doc.recovery = null;
+        doc.recoveryDismissed = false;
+        doc.recoveryError = null;
         doc.saveError = null;
         const stillDirty = doc.content !== snapshot;
         doc.hasUnsaved = stillDirty;
         doc.saveState = stillDirty ? "dirty" : "saved";
+        if (!stillDirty) {
+          this.clearRecoveryLog(doc, store);
+        } else if (doc.recoveryTimer === null) {
+          this.scheduleRecovery(doc);
+        }
         this.publish();
         this.events.emit("save", id, "saved");
         this.events.emit("change", id, statusOf(doc));
@@ -754,6 +965,10 @@ export class DocumentsService extends Service implements DocumentsApi {
         doc.hasUnsaved = true;
         doc.conflict = isConflict(error);
         doc.saveError = doc.conflict ? CONFLICT_MESSAGE : errorText(error);
+        this.cancelRecoveryTimer(doc);
+        if (doc.recovery === null) {
+          this.enqueueRecoveryWrite(doc, store, doc.content);
+        }
         this.publish();
         this.events.emit("save", id, "failed");
         this.events.emit("change", id, statusOf(doc));
@@ -772,5 +987,249 @@ export class DocumentsService extends Service implements DocumentsApi {
 
   private isSettled(doc: DocRecord | undefined): boolean {
     return doc !== undefined && doc.saveState !== "error" && doc.pending === null;
+  }
+
+  private async loadRecovery(
+    store: DocumentStore,
+    relPath: DocumentId,
+  ): Promise<{ recovery: DocumentRecovery | null; error: string | null }> {
+    if (store.readRecovery === undefined) {
+      return { recovery: null, error: null };
+    }
+    try {
+      const log = await store.readRecovery(relPath);
+      if (log === null) {
+        return { recovery: null, error: null };
+      }
+      return {
+        recovery: Object.freeze({
+          content: log.content,
+          savedAtMs: log.savedAtMs,
+          deviceId: log.deviceId,
+          deviceName: log.deviceName,
+          fromOtherDevice: log.fromOtherDevice,
+          stale: log.stale,
+        }),
+        error: null,
+      };
+    } catch (error) {
+      console.warn("[lore:documents] failed to read recovery log", error);
+      return { recovery: null, error: `读取恢复日志失败：${errorText(error)}` };
+    }
+  }
+
+  private cancelRecoveryTimer(doc: DocRecord): void {
+    if (doc.recoveryTimer !== null) {
+      clearTimeout(doc.recoveryTimer);
+      doc.recoveryTimer = null;
+    }
+  }
+
+  private enqueueRecovery(doc: DocRecord, what: string, action: () => Promise<void>): void {
+    const run = async (): Promise<void> => {
+      try {
+        await action();
+        if (this.docs.get(doc.id) === doc && doc.recoveryError !== null) {
+          doc.recoveryError = null;
+          this.publish();
+          this.events.emit("change", doc.id, statusOf(doc));
+        }
+      } catch (error) {
+        console.warn("[lore:documents] recovery log operation failed", error);
+        if (this.docs.get(doc.id) === doc) {
+          doc.recoveryError = `${what}失败：${errorText(error)}`;
+          this.publish();
+          this.events.emit("change", doc.id, statusOf(doc));
+        }
+      }
+    };
+    doc.recoveryOps = doc.recoveryOps.then(run, run);
+  }
+
+  private enqueueRecoveryWrite(doc: DocRecord, store: DocumentStore, content: string): void {
+    if (store.writeRecovery === undefined) {
+      return;
+    }
+    const id = doc.id;
+    this.enqueueRecovery(doc, "写入恢复日志", async () => {
+      if (this.store !== store || this.docs.get(id) !== doc) {
+        return;
+      }
+      await store.writeRecovery?.(id, content);
+    });
+  }
+
+  private clearRecoveryLog(doc: DocRecord, store: DocumentStore): void {
+    this.cancelRecoveryTimer(doc);
+    if (store.clearRecovery === undefined) {
+      return;
+    }
+    const id = doc.id;
+    this.enqueueRecovery(doc, "清理恢复日志", async () => {
+      await store.clearRecovery?.(id);
+    });
+  }
+
+  private scheduleRecovery(doc: DocRecord): void {
+    const store = this.store;
+    if (store?.writeRecovery === undefined) {
+      return;
+    }
+    this.cancelRecoveryTimer(doc);
+    doc.recoveryTimer = setTimeout(() => {
+      doc.recoveryTimer = null;
+      if (this.docs.get(doc.id) !== doc || this.store !== store) {
+        return;
+      }
+      if (doc.recovery !== null) {
+        // Never replace an undecided discovered log with current local edits.
+        return;
+      }
+      if (!isDirty(doc)) {
+        return;
+      }
+      this.enqueueRecoveryWrite(doc, store, doc.content);
+    }, RECOVERY_DELAY_MS);
+  }
+
+  private markExternalConflict(
+    doc: DocRecord,
+    store: DocumentStore,
+    message: string,
+    missing: boolean,
+  ): void {
+    this.clearTimer(doc, "saveTimer");
+    if (missing) {
+      doc.externalMissing = true;
+    }
+    doc.conflict = true;
+    doc.saveState = "error";
+    doc.saveError = message;
+    doc.hasUnsaved = true;
+    this.cancelRecoveryTimer(doc);
+    if (doc.recovery === null) {
+      this.enqueueRecoveryWrite(doc, store, doc.content);
+    }
+    this.publish();
+    this.events.emit("change", doc.id, statusOf(doc));
+  }
+
+  private async handleExternalChange(
+    id: DocumentId,
+    store: DocumentStore,
+    deleted: boolean,
+    guard: ExternalChangeGuard | undefined,
+  ): Promise<void> {
+    let doc = this.docs.get(id);
+    if (!doc || this.store !== store) {
+      return;
+    }
+    if (doc.saving !== null) {
+      await doc.saving;
+      if (this.store !== store) {
+        return;
+      }
+      doc = this.docs.get(id);
+      if (!doc) {
+        return;
+      }
+    }
+    if (deleted) {
+      this.markExternalConflict(doc, store, EXTERNAL_DELETED_MESSAGE, true);
+      return;
+    }
+    // Never replace text while an IME composition is active.
+    await this.waitForReload(guard);
+    if (this.store !== store || this.docs.get(id) !== doc) {
+      return;
+    }
+    let stored: StoredDocument;
+    try {
+      stored = await store.open(id);
+    } catch (error) {
+      if (this.store !== store || this.docs.get(id) !== doc) {
+        return;
+      }
+      if (isNotFound(error)) {
+        this.markExternalConflict(doc, store, EXTERNAL_DELETED_MESSAGE, true);
+      } else {
+        console.warn("[lore:documents] failed to reload externally changed file", error);
+      }
+      return;
+    }
+    if (this.store !== store || this.docs.get(id) !== doc) {
+      return;
+    }
+    // The user may have started or committed a composition while the disk
+    // read was in flight: wait for its text to reach the kernel, then compare
+    // against the fresh local state instead of overwriting that edit.
+    await this.waitForReload(guard);
+    if (this.store !== store || this.docs.get(id) !== doc) {
+      return;
+    }
+    const contentChanged = stored.content !== doc.savedContent;
+    const metaChanged = stored.mtimeMs !== doc.mtimeMs || stored.hash !== doc.hash;
+    if (!contentChanged && !metaChanged) {
+      return;
+    }
+    if (isDirty(doc) || doc.pending !== null || doc.closing) {
+      if (stored.content === doc.content) {
+        // Disk now matches our local text: treat it as saved instead of conflicting.
+        this.clearTimer(doc, "statusTimer");
+        this.clearTimer(doc, "saveTimer");
+        doc.mtimeMs = stored.mtimeMs;
+        doc.hash = stored.hash;
+        doc.savedContent = stored.content;
+        doc.encoding = encodingOf(stored);
+        doc.normalizationAccepted = false;
+        doc.saveState = "saved";
+        doc.saveError = null;
+        doc.conflict = false;
+        doc.externalMissing = false;
+        doc.recoveryError = null;
+        if (doc.recovery !== null) {
+          // Keep the other device's undecided log and surface it again.
+          doc.recoveryDismissed = false;
+        } else {
+          this.clearRecoveryLog(doc, store);
+        }
+        doc.hasUnsaved = false;
+        doc.wordCount = countWords(doc.content);
+        this.publish();
+        this.events.emit("save", id, "saved");
+        this.events.emit("change", id, statusOf(doc));
+        return;
+      }
+      this.markExternalConflict(doc, store, EXTERNAL_MODIFIED_MESSAGE, false);
+      return;
+    }
+    this.clearTimer(doc, "statusTimer");
+    this.clearTimer(doc, "saveTimer");
+    this.cancelRecoveryTimer(doc);
+    doc.content = stored.content;
+    doc.savedContent = stored.content;
+    doc.mtimeMs = stored.mtimeMs;
+    doc.hash = stored.hash;
+    doc.encoding = encodingOf(stored);
+    doc.normalizationAccepted = false;
+    doc.saveState = "saved";
+    doc.saveError = null;
+    doc.conflict = false;
+    doc.externalMissing = false;
+    doc.recoveryError = null;
+    doc.hasUnsaved = false;
+    doc.pending = null;
+    doc.closing = false;
+    doc.wordCount = countWords(stored.content);
+    if (doc.recovery !== null) {
+      // Auto reload keeps an undecided recovery log and surfaces its prompt
+      // again instead of silently deleting the other device's draft.
+      doc.recoveryDismissed = false;
+    } else {
+      this.clearRecoveryLog(doc, store);
+    }
+    this.publish();
+    this.events.emit("reload", id);
+    this.events.emit("change", id, statusOf(doc));
   }
 }

@@ -1,11 +1,19 @@
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, effectScope, onMounted, ref, shallowRef, watch } from "vue";
 
 import { createHostBridge } from "@loreapp/host";
-import type { BookSummary, ChapterSummary, ImportReport, VaultTree } from "@loreapp/host";
+import type {
+  BookSummary,
+  ChapterSummary,
+  HostBridge,
+  ImportReport,
+  VaultChangedEvent,
+  VaultTree,
+} from "@loreapp/host";
 import type { DocumentId, DocumentsSnapshot, DocumentStatus } from "@loreapp/mod-api";
 
-import { getWorkbenchRuntime } from "../runtime";
-import { createDocumentStore } from "./document-store";
+import { detectShellKind, type ShellKind } from "../platform";
+import { getWorkbenchRuntime, type WorkbenchRuntime } from "../runtime";
+import { createDocumentStore, fallbackVaultId } from "./document-store";
 import { createExitGate } from "./exit-gate";
 import { createSessionStore } from "./sessions";
 import { bookChapterCount, bookChapters, findBook, titleLookup } from "./tree";
@@ -19,11 +27,18 @@ function chapterSubtitle(chapter: ChapterSummary): string {
   return chapter.fileName;
 }
 
-function createWorkbenchStore() {
-  const bridge = createHostBridge();
+export interface WorkbenchStoreOptions {
+  readonly bridge?: HostBridge;
+  readonly runtime?: Pick<WorkbenchRuntime, "kernel" | "editorCore">;
+  readonly shellKind?: ShellKind;
+}
+
+export function createWorkbenchStore(options: WorkbenchStoreOptions = {}) {
+  const bridge = options.bridge ?? createHostBridge();
   // Document state lives in the kernel; this store only binds its snapshots to
   // Vue and keeps vault-level state (ADR-0012).
-  const runtime = getWorkbenchRuntime();
+  const runtime = options.runtime ?? getWorkbenchRuntime();
+  const shellKind = options.shellKind ?? detectShellKind();
   const documents = runtime.kernel.documents;
   const editorCore = runtime.editorCore;
   const sessionStore = createSessionStore();
@@ -67,6 +82,12 @@ function createWorkbenchStore() {
   const pendingTab = computed<DocumentStatus | null>(
     () => tabs.value.find((tab) => tab.pending !== null) ?? null,
   );
+  // Only the visible tab may raise a modal prompt; background session restores
+  // or failed opens must never steal focus from what the user is doing.
+  const recoveryPrompt = computed<DocumentStatus | null>(() => {
+    const tab = activeTab.value;
+    return tab !== null && tab.recovery !== null ? tab : null;
+  });
   const normalizePrompt = computed<DocumentStatus | null>(() =>
     pendingTab.value?.pending === "normalize" ? pendingTab.value : null,
   );
@@ -90,6 +111,104 @@ function createWorkbenchStore() {
     }
     expandedBooks.value = books;
   }
+
+  let refreshQueue: Promise<void> = Promise.resolve();
+  /** Bumped whenever the attached vault changes, so stale scans cannot apply. */
+  let refreshEpoch = 0;
+  let switchingVault = false;
+  let foregroundPending = false;
+  let foregroundBound = false;
+  let watchingVault = false;
+
+  const reloadGuard = {
+    isComposing: () => editorCore.isComposing(),
+    whenCompositionSettled: () => editorCore.whenCompositionSettled(),
+  };
+
+  async function waitForComposition(): Promise<void> {
+    while (editorCore.isComposing()) {
+      await editorCore.whenCompositionSettled();
+    }
+  }
+
+  function queueRefresh(changes?: VaultChangedEvent["changes"]): Promise<void> {
+    const epoch = refreshEpoch;
+    const run = async (): Promise<void> => {
+      const path = vaultPath.value;
+      if (path === null || epoch !== refreshEpoch) {
+        return;
+      }
+      try {
+        const result = await bridge.scanVault(path);
+        if (vaultPath.value === path && epoch === refreshEpoch) {
+          applyTree(result);
+        }
+      } catch (error) {
+        if (vaultPath.value === path && epoch === refreshEpoch) {
+          errorMessage.value = `刷新书库失败：${errorText(error)}`;
+        }
+      }
+      if (
+        vaultPath.value !== path ||
+        epoch !== refreshEpoch ||
+        changes === undefined ||
+        changes.length === 0
+      ) {
+        return;
+      }
+      // An external reload must not replace IME preedit or text committed
+      // while the scan was running; wait for the composition and report any
+      // pending edits before the document service decides.
+      await waitForComposition();
+      await editorCore.flushPendingChanges();
+      if (vaultPath.value !== path || epoch !== refreshEpoch) {
+        return;
+      }
+      await documents.applyExternalChanges(changes, reloadGuard);
+    };
+    refreshQueue = refreshQueue.then(run, run);
+    return refreshQueue;
+  }
+
+  function requestForegroundRescan(): void {
+    if (switchingVault || loading.value || busy.value) {
+      // Returning to the foreground while a load / action is in flight must
+      // not drop the check (even before the first vault attaches): run it as
+      // soon as the shell is idle again.
+      foregroundPending = true;
+      return;
+    }
+    if (vaultPath.value === null) {
+      return;
+    }
+    foregroundPending = false;
+    const changes = documents.snapshot().tabs.map((tab) => ({
+      relPath: tab.id,
+      kind: "modified" as const,
+    }));
+    void queueRefresh(changes);
+  }
+
+  // The store outlives shell component remounts, so its watcher must live in
+  // a detached effect scope rather than the component that first created it.
+  effectScope(true).run(() => {
+    watch([busy, loading, vaultPath], () => {
+      if (!foregroundPending) {
+        return;
+      }
+      if (vaultPath.value === null || switchingVault || loading.value || busy.value) {
+        return;
+      }
+      requestForegroundRescan();
+    });
+  });
+
+  bridge.onVaultChanged((event) => {
+    if (switchingVault || event.vaultPath !== vaultPath.value) {
+      return;
+    }
+    void queueRefresh(event.changes);
+  });
 
   async function restoreSession(path: string): Promise<void> {
     const stored = sessionStore.get(path);
@@ -137,21 +256,56 @@ function createWorkbenchStore() {
   }
 
   async function loadVault(path: string): Promise<void> {
-    if (busy.value) {
+    if (busy.value || switchingVault) {
       return;
     }
     loading.value = true;
     errorMessage.value = null;
+    const warnings: string[] = [];
     try {
       const result = await bridge.scanVault(path);
+      // Stop watcher refreshes for the old vault and let any in-flight scan
+      // finish before flushing and detaching its documents.
+      switchingVault = true;
+      refreshEpoch += 1;
+      await refreshQueue.catch(() => undefined);
       if (!(await leaveCurrentVault())) {
+        switchingVault = false;
+        requestForegroundRescan();
         return;
       }
+      // Take the old vault offline before awaiting registration / watcher
+      // stop, so edits typed during those awaits are never silently dropped.
       documents.detachVault();
-      vaultPath.value = path;
+      vaultPath.value = null;
+      tree.value = null;
       expandedBooks.value = {};
+
+      if (watchingVault) {
+        try {
+          await bridge.stopWatching();
+          watchingVault = false;
+        } catch (error) {
+          console.warn("[lore:workbench] failed to stop file watcher", error);
+          warnings.push(`停止文件监听失败：${errorText(error)}`);
+        }
+      }
+
+      let vaultId: string;
+      try {
+        const registration = await bridge.registerVault(path);
+        vaultId = registration.vaultId;
+      } catch (error) {
+        console.warn("[lore:workbench] failed to register vault", error);
+        vaultId = fallbackVaultId(path);
+        warnings.push(
+          `书库注册失败，已使用本地标识继续打开（普通文档恢复日志可能不可用）：${errorText(error)}`,
+        );
+      }
+
+      documents.attachVault(path, createDocumentStore(bridge, path, vaultId));
+      vaultPath.value = path;
       applyTree(result);
-      documents.attachVault(path, createDocumentStore(bridge, path));
       restoring = true;
       try {
         await restoreSession(path);
@@ -164,22 +318,37 @@ function createWorkbenchStore() {
       } catch {
         // Persisting the last vault is best-effort.
       }
+      if (shellKind === "desktop") {
+        try {
+          await bridge.startWatching(path);
+          watchingVault = true;
+        } catch (error) {
+          console.warn("[lore:workbench] file watcher unavailable", error);
+          warnings.push(
+            `自动刷新不可用：启动文件监听失败（${errorText(error)}）。外部修改可能不会立即提示。`,
+          );
+        }
+      }
+      if (warnings.length > 0) {
+        errorMessage.value = warnings.join(" ");
+      }
     } catch (error) {
       errorMessage.value = `打开书库失败：${errorText(error)}`;
     } finally {
+      switchingVault = false;
       loading.value = false;
     }
   }
 
   async function chooseVault(): Promise<void> {
-    if (busy.value || loading.value) {
+    if (busy.value || loading.value || switchingVault) {
       return;
     }
     errorMessage.value = null;
     loading.value = true;
     try {
       const selected = await bridge.pickVaultFolder();
-      if (selected !== null && !busy.value && (await leaveCurrentVault())) {
+      if (selected !== null && !busy.value) {
         await loadVault(selected);
       }
     } catch (error) {
@@ -252,6 +421,15 @@ function createWorkbenchStore() {
       return;
     }
     initialized = true;
+    if (!foregroundBound && shellKind === "mobile") {
+      foregroundBound = true;
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "visible") {
+          return;
+        }
+        requestForegroundRescan();
+      });
+    }
     let saved: string | null = null;
     try {
       saved = localStorage.getItem(VAULT_STORAGE_KEY);
@@ -293,6 +471,16 @@ function createWorkbenchStore() {
     docFor,
     normalizePrompt,
     discardPrompt,
+    recoveryPrompt,
+    restoreRecovery(id: DocumentId) {
+      documents.restoreRecovery(id);
+    },
+    discardRecovery(id: DocumentId) {
+      documents.discardRecovery(id);
+    },
+    dismissRecovery(id: DocumentId) {
+      documents.dismissRecovery(id);
+    },
     selectChapter(chapter: ChapterSummary) {
       return openEntry(chapter.relPath, chapter.title);
     },

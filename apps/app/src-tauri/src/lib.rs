@@ -114,7 +114,8 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init());
+        .plugin(tauri_plugin_fs::init())
+        .manage(commands::data::WatchState::default());
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let builder = builder.menu(build_menu).on_menu_event(|app, event| {
@@ -138,6 +139,12 @@ pub fn run() {
             commands::vault::open_file,
             commands::vault::save_file,
             commands::vault::dev_vault_dir,
+            commands::data::register_vault,
+            commands::data::read_recovery,
+            commands::data::write_recovery,
+            commands::data::clear_recovery,
+            commands::data::start_watching,
+            commands::data::stop_watching,
             commands::library::create_book,
             commands::library::create_volume,
             commands::library::create_chapter,

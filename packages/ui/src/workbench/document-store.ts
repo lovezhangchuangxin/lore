@@ -1,8 +1,28 @@
 import type { HostBridge } from "@loreapp/host";
 import type { DocumentStore } from "@loreapp/kernel";
 
-/** Adapt the host bridge's file commands to the kernel's document store for one vault. */
-export function createDocumentStore(bridge: HostBridge, vaultPath: string): DocumentStore {
+/**
+ * Deterministic local vault id used when register_vault fails (for example a
+ * read-only or newer config file), so the vault still opens and ordinary
+ * document recovery logs stay isolated and stable across sessions.
+ */
+export function fallbackVaultId(vaultPath: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (let index = 0; index < vaultPath.length; index += 1) {
+    const code = vaultPath.charCodeAt(index);
+    a = Math.imul(a ^ code, 0x01000193);
+    b = Math.imul(b ^ (code + index), 0x85ebca6b);
+  }
+  return `local-${(a >>> 0).toString(16)}-${(b >>> 0).toString(16)}`;
+}
+
+/** Adapt the host bridge's file and recovery commands for one vault. */
+export function createDocumentStore(
+  bridge: HostBridge,
+  vaultPath: string,
+  vaultId: string,
+): DocumentStore {
   return {
     async open(relPath) {
       const opened = await bridge.openFile(vaultPath, relPath);
@@ -24,8 +44,29 @@ export function createDocumentStore(bridge: HostBridge, vaultPath: string): Docu
         relPath: input.relPath,
         content: input.content,
         expectedMtimeMs: input.expectedMtimeMs,
+        expectedHash: input.expectedHash,
       });
       return { mtimeMs: result.mtimeMs, hash: result.hash };
+    },
+    async readRecovery(relPath) {
+      const info = await bridge.readRecovery(vaultPath, vaultId, relPath);
+      if (info === null) {
+        return null;
+      }
+      return {
+        content: info.log.content,
+        savedAtMs: info.log.savedAtMs,
+        deviceId: info.log.deviceId,
+        deviceName: info.log.deviceName,
+        fromOtherDevice: info.fromOtherDevice,
+        stale: info.stale,
+      };
+    },
+    async writeRecovery(relPath, content) {
+      await bridge.writeRecovery(vaultPath, vaultId, relPath, content);
+    },
+    async clearRecovery(relPath) {
+      await bridge.clearRecovery(vaultPath, vaultId, relPath);
     },
   };
 }

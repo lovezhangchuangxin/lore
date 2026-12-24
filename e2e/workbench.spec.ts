@@ -40,6 +40,7 @@ test("打开书库、编辑章节、自动保存与编码转换提示", async ({
     relPath: CHAPTER_PATHS.first,
     content: `${FIRST_CHAPTER_CONTENT}新内容`,
     expectedMtimeMs: 1000,
+    expectedHash: "hash-1",
   });
 
   // Second chapter is GBK + CRLF: first save asks before converting to UTF-8/LF.

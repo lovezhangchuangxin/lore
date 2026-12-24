@@ -87,6 +87,46 @@ pub fn resolve_path(root: &Path, rel: &str) -> Result<(PathBuf, Vec<String>), Va
     Ok((current, parts))
 }
 
+/// Resolve a vault-relative path whose final component may be absent. Parent
+/// components must exist as real directories and no component may be a
+/// symlink; used by explicit overwrite saves to recreate a deleted file.
+pub fn resolve_path_allow_missing_last(
+    root: &Path,
+    rel: &str,
+) -> Result<(PathBuf, Vec<String>), VaultError> {
+    let parts = validate_rel(rel)?;
+    let mut current = canonical_root(root)?;
+    let last_index = parts.len() - 1;
+    for (index, part) in parts.iter().enumerate() {
+        current.push(part);
+        let last = index == last_index;
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(VaultError::InvalidPath(format!(
+                        "symbolic links are not supported: {rel}"
+                    )));
+                }
+                if last {
+                    if !meta.file_type().is_file() {
+                        return Err(VaultError::InvalidPath(format!("not a file: {rel}")));
+                    }
+                } else if !meta.file_type().is_dir() {
+                    return Err(VaultError::InvalidPath(rel.to_string()));
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if last {
+                    return Ok((current, parts));
+                }
+                return Err(VaultError::NotFound(rel.to_string()));
+            }
+            Err(err) => return Err(VaultError::Io(err)),
+        }
+    }
+    Ok((current, parts))
+}
+
 /// Resolve an existing real directory (`rel == None` means the vault root).
 pub fn resolve_dir(root: &Path, rel: Option<&str>) -> Result<(PathBuf, Vec<String>), VaultError> {
     let Some(rel) = rel else {

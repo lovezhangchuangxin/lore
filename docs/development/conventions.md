@@ -25,7 +25,7 @@ apps/app/
     __tests__/          应用侧单元测试
   scripts/              开发 / 构建脚本与测试
   src-tauri/src/
-    commands/           Tauri 命令：vault、library、mods（仅平台装配）
+    commands/           Tauri 命令：vault、library、data、mods（仅平台装配）
 crates/lore-mods/src/   官方 Mod 同步、读取与 tests.rs
 packages/kernel/src/
   loader/               Mod 加载（URL import、注册脚本执行 / 串行队列、导出规范化）与 Blob 执行器

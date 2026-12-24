@@ -9,9 +9,13 @@ import type { CreateResult } from "./generated/CreateResult";
 import type { ImportBookResult } from "./generated/ImportBookResult";
 import type { ImportDocumentResult } from "./generated/ImportDocumentResult";
 import type { OpenChapterMeta } from "./generated/OpenChapterMeta";
+import type { RecoveryInfo } from "./generated/RecoveryInfo";
+import type { RecoveryLog } from "./generated/RecoveryLog";
 import type { RenameResult } from "./generated/RenameResult";
 import type { SaveResult } from "./generated/SaveResult";
 import type { TreeResult } from "./generated/TreeResult";
+import type { VaultChangedEvent } from "./generated/VaultChangedEvent";
+import type { VaultRegistration } from "./generated/VaultRegistration";
 import type { VaultTree } from "./generated/VaultTree";
 
 export interface OpenedDocument {
@@ -25,6 +29,8 @@ export interface SaveFileInput {
   content: string;
   /** mtime the file had when opened; `null` skips the on-disk change check. */
   expectedMtimeMs: number | null;
+  /** Content hash the file had when opened or last saved; ignored with `expectedMtimeMs: null`. */
+  expectedHash?: string | null;
 }
 
 export type ImportSourceKind = "book" | "document";
@@ -44,6 +50,21 @@ export interface HostBridge {
   pickImportFile(kind: ImportSourceKind): Promise<string | null>;
   openFile(vaultPath: string, relPath: string): Promise<OpenedDocument>;
   saveFile(input: SaveFileInput): Promise<SaveResult>;
+  /** Register the vault in the app config and return its stable ID and device identity. */
+  registerVault(vaultPath: string): Promise<VaultRegistration>;
+  readRecovery(vaultPath: string, vaultId: string, relPath: string): Promise<RecoveryInfo | null>;
+  writeRecovery(
+    vaultPath: string,
+    vaultId: string,
+    relPath: string,
+    content: string,
+  ): Promise<RecoveryLog>;
+  clearRecovery(vaultPath: string, vaultId: string, relPath: string): Promise<boolean>;
+  /** Start (or replace) the desktop vault watcher. */
+  startWatching(vaultPath: string): Promise<void>;
+  stopWatching(): Promise<void>;
+  /** Listen for debounced external changes from the Rust vault watcher. */
+  onVaultChanged(handler: (event: VaultChangedEvent) => void): () => void;
   createBook(vaultPath: string, name: string): Promise<CreateResult>;
   createVolume(vaultPath: string, bookRelPath: string, name: string): Promise<CreateResult>;
   createChapter(
@@ -161,6 +182,33 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
+function isVaultChange(value: unknown): value is VaultChangedEvent["changes"][number] {
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  const change = value as { relPath?: unknown; kind?: unknown };
+  return (
+    typeof change.relPath === "string" &&
+    change.relPath.length > 0 &&
+    (change.kind === "modified" || change.kind === "deleted")
+  );
+}
+
+function parseVaultChangedEvent(payload: unknown): VaultChangedEvent | null {
+  if (payload === null || typeof payload !== "object") {
+    return null;
+  }
+  const event = payload as { vaultPath?: unknown; changes?: unknown };
+  if (
+    typeof event.vaultPath !== "string" ||
+    !Array.isArray(event.changes) ||
+    !event.changes.every(isVaultChange)
+  ) {
+    return null;
+  }
+  return payload as VaultChangedEvent;
+}
+
 export function createHostBridge(): HostBridge {
   return {
     async pickVaultFolder() {
@@ -224,7 +272,65 @@ export function createHostBridge(): HostBridge {
         relPath: input.relPath,
         content: input.content,
         expectedMtimeMs: input.expectedMtimeMs,
+        expectedHash: input.expectedHash ?? null,
       });
+    },
+
+    registerVault(vaultPath) {
+      return call<VaultRegistration>("register_vault", { vaultPath });
+    },
+
+    readRecovery(vaultPath, vaultId, relPath) {
+      return call<RecoveryInfo | null>("read_recovery", { vaultPath, vaultId, relPath });
+    },
+
+    writeRecovery(vaultPath, vaultId, relPath, content) {
+      return call<RecoveryLog>("write_recovery", { vaultPath, vaultId, relPath, content });
+    },
+
+    clearRecovery(vaultPath, vaultId, relPath) {
+      return call<boolean>("clear_recovery", { vaultPath, vaultId, relPath });
+    },
+
+    startWatching(vaultPath) {
+      return call<void>("start_watching", { vaultPath });
+    },
+
+    stopWatching() {
+      return call<void>("stop_watching");
+    },
+
+    onVaultChanged(handler) {
+      let disposed = false;
+      let unlisten: (() => void) | null = null;
+      void (async () => {
+        try {
+          const dispose = await listen<VaultChangedEvent>("lore://vault-changed", (event) => {
+            if (disposed) {
+              return;
+            }
+            const payload = parseVaultChangedEvent(event.payload);
+            if (payload !== null) {
+              handler(payload);
+            }
+          });
+          if (disposed) {
+            runDisposer(dispose);
+            return;
+          }
+          unlisten = dispose;
+        } catch (error) {
+          console.warn("[lore:host] vault-changed listener unavailable", error);
+        }
+      })();
+      return () => {
+        disposed = true;
+        const dispose = unlisten;
+        unlisten = null;
+        if (dispose !== null) {
+          runDisposer(dispose);
+        }
+      };
     },
 
     createBook(vaultPath, name) {

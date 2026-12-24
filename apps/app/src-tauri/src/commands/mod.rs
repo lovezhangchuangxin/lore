@@ -1,3 +1,4 @@
+pub mod data;
 pub mod library;
 pub mod mods;
 pub mod vault;

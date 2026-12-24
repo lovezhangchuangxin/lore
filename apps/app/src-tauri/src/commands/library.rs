@@ -136,11 +136,25 @@ pub async fn rename_entry(
 
 #[tauri::command]
 pub async fn rename_chapter_title(
+    app: tauri::AppHandle,
     vault_path: String,
     rel_path: String,
     title: String,
 ) -> Result<TreeResult, CommandError> {
-    run(move || vault::rename_chapter_title(&vault(&vault_path), &rel_path, &title)).await
+    let watch_vault = vault_path.clone();
+    let watch_rel = rel_path.clone();
+    let result =
+        run(move || vault::rename_chapter_title(&vault(&vault_path), &rel_path, &title)).await?;
+    // The title rewrite is an app-originated write; record its hash so the
+    // watcher does not report it as an external modification.
+    if let Ok((path, _)) = vault::resolve_content_path(Path::new(&watch_vault), &watch_rel)
+        && let Ok(file) = lore_core::read_text_file(&path)
+    {
+        use tauri::Manager;
+        app.state::<super::data::WatchState>()
+            .note_self_write(&path, &file.hash);
+    }
+    Ok(result)
 }
 
 #[tauri::command]

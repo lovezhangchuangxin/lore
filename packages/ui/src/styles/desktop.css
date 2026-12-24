@@ -555,7 +555,8 @@
   flex: none;
 }
 
-.lore-status-right > .lore-status-save-error {
+.lore-status-right > .lore-status-save-error,
+.lore-status-right > .lore-status-recovery-error {
   flex: 0 1 auto;
   min-width: 0;
 }
@@ -577,7 +578,8 @@
   animation: lore-spin 0.9s linear infinite;
 }
 
-.lore-status-save-error {
+.lore-status-save-error,
+.lore-status-recovery-error {
   max-width: 320px;
   overflow: hidden;
   color: var(--lore-error);

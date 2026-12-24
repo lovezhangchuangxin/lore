@@ -1,0 +1,525 @@
+import { nextTick } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { HostBridge, VaultChangedEvent, VaultTree } from "@loreapp/host";
+import { Kernel, type DocumentStore, type StoredRecovery } from "@loreapp/kernel";
+
+import type { WorkbenchRuntime } from "../../runtime";
+import { fallbackVaultId } from "../document-store";
+import { createWorkbenchStore } from "../useWorkbench";
+
+const CHAPTER_A = "示例书/正文/第1章 初入.md";
+const CHAPTER_B = "示例书/正文/第2章 雨夜.md";
+
+const TREE = {
+  books: [
+    {
+      name: "示例书",
+      relPath: "示例书",
+      chapters: [
+        {
+          title: "第1章 初入",
+          relPath: CHAPTER_A,
+          fileName: "第1章 初入.md",
+        },
+        {
+          title: "第2章 雨夜",
+          relPath: CHAPTER_B,
+          fileName: "第2章 雨夜.md",
+        },
+      ],
+      volumes: [],
+      directories: [],
+      documents: [],
+    },
+  ],
+  directories: [],
+  documents: [],
+  notices: [],
+} as unknown as VaultTree;
+
+function createRuntime() {
+  const kernel = new Kernel();
+  let composing = false;
+  let waiters: Array<() => void> = [];
+  const flushPendingChanges = vi.fn(async () => undefined);
+  const editorCore = {
+    isComposing: () => composing,
+    whenCompositionSettled: () => {
+      if (!composing) {
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        waiters.push(resolve);
+      });
+    },
+    flushPendingChanges,
+    blurContent: vi.fn(),
+  };
+  const runtime = { kernel, editorCore } as unknown as Pick<
+    WorkbenchRuntime,
+    "kernel" | "editorCore"
+  >;
+  return {
+    kernel,
+    editorCore,
+    runtime,
+    startComposition() {
+      composing = true;
+    },
+    endComposition() {
+      composing = false;
+      const pending = waiters;
+      waiters = [];
+      for (const resolve of pending) {
+        resolve();
+      }
+    },
+  };
+}
+
+interface BridgeOptions {
+  readonly registerError?: Error;
+  readonly startWatchingError?: Error;
+  readonly stopWatchingError?: Error;
+  readonly scan?: (vaultPath: string) => Promise<VaultTree>;
+}
+
+function createBridge(options: BridgeOptions = {}) {
+  let handler: ((event: VaultChangedEvent) => void) | null = null;
+  let nextPath: string | null = null;
+  const files = new Map<string, string>();
+  const calls = {
+    scans: [] as string[],
+    registrations: [] as string[],
+    started: [] as string[],
+    stopped: 0,
+    opened: 0,
+    listenerCount: 0,
+    recoveryWrites: [] as Array<{ vaultPath: string; vaultId: string; relPath: string }>,
+  };
+  const bridge = {
+    async pickVaultFolder() {
+      return nextPath;
+    },
+    async scanVault(vaultPath: string) {
+      calls.scans.push(vaultPath);
+      return options.scan ? options.scan(vaultPath) : TREE;
+    },
+    async registerVault(vaultPath: string) {
+      calls.registrations.push(vaultPath);
+      if (options.registerError) {
+        throw options.registerError;
+      }
+      return { vaultId: `vault:${vaultPath}`, deviceId: "device", deviceName: "测试电脑" };
+    },
+    async startWatching(vaultPath: string) {
+      calls.started.push(vaultPath);
+      if (options.startWatchingError) {
+        throw options.startWatchingError;
+      }
+    },
+    async stopWatching() {
+      calls.stopped += 1;
+      if (options.stopWatchingError) {
+        throw options.stopWatchingError;
+      }
+    },
+    onVaultChanged(next: (event: VaultChangedEvent) => void) {
+      calls.listenerCount += 1;
+      handler = next;
+      return () => {
+        if (handler === next) {
+          handler = null;
+        }
+      };
+    },
+    async openFile(_vaultPath: string, relPath: string) {
+      calls.opened += 1;
+      const content = files.get(relPath) ?? `内容：${relPath}`;
+      return {
+        meta: {
+          relPath,
+          kind: "chapter" as const,
+          encoding: "UTF-8",
+          newline: "lf" as const,
+          bom: false,
+          lossy: false,
+          mtimeMs: 1000,
+          hash: `hash:${content}`,
+        },
+        content,
+      };
+    },
+    async saveFile(input: { relPath: string; content: string }) {
+      files.set(input.relPath, input.content);
+      return { mtimeMs: 2000, hash: `hash:${input.content}` };
+    },
+    async readRecovery() {
+      return null;
+    },
+    async writeRecovery(vaultPath: string, vaultId: string, relPath: string, content: string) {
+      calls.recoveryWrites.push({ vaultPath, vaultId, relPath });
+      return {
+        version: 1,
+        relPath,
+        kind: "chapter",
+        content,
+        savedAtMs: 1,
+        deviceId: "device",
+        deviceName: "测试电脑",
+      };
+    },
+    async clearRecovery() {
+      return false;
+    },
+  } as unknown as HostBridge;
+  return {
+    bridge,
+    calls,
+    files,
+    setPicker(path: string | null) {
+      nextPath = path;
+    },
+    emitVaultChanged(event: VaultChangedEvent) {
+      handler?.(event);
+    },
+  };
+}
+
+async function flushMicrotasks(times = 8): Promise<void> {
+  for (let index = 0; index < times; index += 1) {
+    await Promise.resolve();
+  }
+}
+
+const kernels: Kernel[] = [];
+
+describe("useWorkbench store", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    for (const kernel of kernels.splice(0)) {
+      void kernel.dispose();
+    }
+    vi.restoreAllMocks();
+  });
+
+  it("only shows a recovery prompt for the active tab", async () => {
+    const { bridge } = createBridge();
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createWorkbenchStore({
+      bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    const documents = runtime.kernel.documents;
+    const files: Record<string, string> = { [CHAPTER_A]: "磁盘甲", [CHAPTER_B]: "磁盘乙" };
+    const logs = new Map<string, StoredRecovery>([
+      [
+        CHAPTER_A,
+        {
+          content: "恢复甲",
+          savedAtMs: 1,
+          deviceId: "other",
+          deviceName: "另一台电脑",
+          fromOtherDevice: true,
+          stale: false,
+        },
+      ],
+      [
+        CHAPTER_B,
+        {
+          content: "恢复乙",
+          savedAtMs: 1,
+          deviceId: "other",
+          deviceName: "另一台电脑",
+          fromOtherDevice: true,
+          stale: false,
+        },
+      ],
+    ]);
+    const documentStore: DocumentStore = {
+      async open(relPath) {
+        const content = files[relPath] as string;
+        return {
+          content,
+          kind: "chapter",
+          mtimeMs: 1000,
+          hash: `hash:${content}`,
+          encoding: "UTF-8",
+          newline: "lf",
+          bom: false,
+          lossy: false,
+        };
+      },
+      async save() {
+        return { mtimeMs: 2000, hash: "hash:saved" };
+      },
+      async readRecovery(relPath) {
+        return logs.get(relPath) ?? null;
+      },
+      async writeRecovery() {
+        return undefined;
+      },
+      async clearRecovery() {
+        return undefined;
+      },
+    };
+    documents.attachVault("/vault", documentStore);
+    await documents.open(CHAPTER_A, { title: "第1章 初入" });
+    await documents.open(CHAPTER_B, { title: "第2章 雨夜", activate: false });
+    expect(store.recoveryPrompt.value?.id).toBe(CHAPTER_A);
+
+    await documents.activate(CHAPTER_B);
+    expect(store.recoveryPrompt.value?.id).toBe(CHAPTER_B);
+    store.dismissRecovery(CHAPTER_B);
+    // A background tab still has a recovery prompt, but must not steal focus.
+    expect(store.recoveryPrompt.value).toBeNull();
+    await documents.activate(CHAPTER_A);
+    expect(store.recoveryPrompt.value?.id).toBe(CHAPTER_A);
+    documents.detachVault();
+  });
+
+  it("degrades when vault registration fails and still reports watcher failures", async () => {
+    localStorage.setItem("lore.vaultPath", "/vault");
+    const { bridge, calls } = createBridge({
+      registerError: new Error("config is read-only"),
+      startWatchingError: new Error("watcher denied"),
+    });
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createWorkbenchStore({
+      bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    store.initialize();
+    await vi.waitFor(() => {
+      expect(store.vaultPath.value).toBe("/vault");
+      expect(store.loading.value).toBe(false);
+    });
+    expect(calls.registrations).toEqual(["/vault"]);
+    expect(calls.started).toEqual(["/vault"]);
+    expect(store.errorMessage.value).toContain("书库注册失败");
+    expect(store.errorMessage.value).toContain("已使用本地标识继续打开");
+    expect(store.errorMessage.value).toContain("启动文件监听失败");
+    expect(store.tree.value?.books[0]?.name).toBe("示例书");
+    expect(await store.openEntry(CHAPTER_A, "第1章 初入")).toBe(true);
+    expect(store.activeTab.value?.id).toBe(CHAPTER_A);
+    runtime.kernel.documents.updateContent(CHAPTER_A, "本地修改");
+    await vi.waitFor(() => {
+      expect(calls.recoveryWrites).toHaveLength(1);
+    });
+    expect(calls.recoveryWrites[0]).toMatchObject({
+      vaultPath: "/vault",
+      vaultId: fallbackVaultId("/vault"),
+      relPath: CHAPTER_A,
+    });
+  });
+
+  it("stops the old desktop watcher before starting the next vault", async () => {
+    localStorage.setItem("lore.vaultPath", "/vault-a");
+    const context = createBridge();
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createWorkbenchStore({
+      bridge: context.bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    store.initialize();
+    await vi.waitFor(() => {
+      expect(store.vaultPath.value).toBe("/vault-a");
+      expect(store.loading.value).toBe(false);
+    });
+    expect(context.calls.started).toEqual(["/vault-a"]);
+    expect(context.calls.stopped).toBe(0);
+    expect(context.calls.listenerCount).toBe(1);
+
+    context.setPicker("/vault-b");
+    await store.chooseVault();
+    expect(context.calls.started).toEqual(["/vault-a", "/vault-b"]);
+    expect(context.calls.stopped).toBe(1);
+    expect(context.calls.registrations).toEqual(["/vault-a", "/vault-b"]);
+    expect(store.vaultPath.value).toBe("/vault-b");
+  });
+
+  it("stops the old watcher before starting the next vault and reports stop failures", async () => {
+    localStorage.setItem("lore.vaultPath", "/vault-a");
+    const context = createBridge({ stopWatchingError: new Error("stop denied") });
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createWorkbenchStore({
+      bridge: context.bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    store.initialize();
+    await vi.waitFor(() => {
+      expect(store.vaultPath.value).toBe("/vault-a");
+      expect(store.loading.value).toBe(false);
+    });
+    context.setPicker("/vault-b");
+    await store.chooseVault();
+    expect(context.calls.stopped).toBe(1);
+    expect(context.calls.started).toEqual(["/vault-a", "/vault-b"]);
+    expect(store.vaultPath.value).toBe("/vault-b");
+    expect(store.errorMessage.value).toContain("停止文件监听失败");
+  });
+
+  it("takes the old vault offline before awaiting registration during a switch", async () => {
+    localStorage.setItem("lore.vaultPath", "/vault-a");
+    const context = createBridge();
+    let releaseRegistration!: () => void;
+    const registrationGate = new Promise<void>((resolve) => {
+      releaseRegistration = resolve;
+    });
+    let registrationStarted!: () => void;
+    const startedRegistration = new Promise<void>((resolve) => {
+      registrationStarted = resolve;
+    });
+    const originalRegister = context.bridge.registerVault.bind(context.bridge);
+    context.bridge.registerVault = async (vaultPath: string) => {
+      if (vaultPath === "/vault-b") {
+        registrationStarted();
+        await registrationGate;
+      }
+      return originalRegister(vaultPath);
+    };
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createWorkbenchStore({
+      bridge: context.bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    store.initialize();
+    await vi.waitFor(() => {
+      expect(store.vaultPath.value).toBe("/vault-a");
+      expect(store.loading.value).toBe(false);
+    });
+    expect(await store.openEntry(CHAPTER_A, "第1章 初入")).toBe(true);
+    runtime.kernel.documents.updateContent(CHAPTER_A, "切换前必须保存");
+    expect(store.tabs.value).toHaveLength(1);
+
+    context.setPicker("/vault-b");
+    const switching = store.chooseVault();
+    await startedRegistration;
+    // The old tab was flushed and detached; no typing can land in it while
+    // registration is still pending.
+    expect(context.files.get(CHAPTER_A)).toBe("切换前必须保存");
+    expect(store.tabs.value).toHaveLength(0);
+    expect(store.vaultPath.value).toBeNull();
+    releaseRegistration();
+    await switching;
+    expect(store.vaultPath.value).toBe("/vault-b");
+    expect(context.calls.started).toEqual(["/vault-a", "/vault-b"]);
+  });
+
+  it("re-scans on mobile foreground and retries a check skipped while loading or busy", async () => {
+    localStorage.setItem("lore.vaultPath", "/vault");
+    localStorage.setItem(
+      "lore.sessions",
+      JSON.stringify({ "/vault": { tabs: [CHAPTER_A], activeId: CHAPTER_A } }),
+    );
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    let resolveFirst!: (tree: VaultTree) => void;
+    const firstScan = new Promise<VaultTree>((resolve) => {
+      resolveFirst = resolve;
+    });
+    let scans = 0;
+    const context = createBridge({
+      async scan() {
+        scans += 1;
+        return scans === 1 ? firstScan : TREE;
+      },
+    });
+    context.files.set(CHAPTER_A, "初始内容");
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createWorkbenchStore({
+      bridge: context.bridge,
+      runtime: runtime.runtime,
+      shellKind: "mobile",
+    });
+    store.initialize();
+    expect(store.loading.value).toBe(true);
+
+    // Foreground event during the initial load must be remembered and retried.
+    document.dispatchEvent(new Event("visibilitychange"));
+    await nextTick();
+    resolveFirst(TREE);
+    await vi.waitFor(() => {
+      expect(store.loading.value).toBe(false);
+      expect(store.activeTab.value?.id).toBe(CHAPTER_A);
+      expect(scans).toBeGreaterThanOrEqual(2);
+    });
+    expect(context.calls.started).toEqual([]);
+    const afterLoadScans = scans;
+
+    // Foreground event while an action holds `busy` retries once idle.
+    context.files.set(CHAPTER_A, "外部更新");
+    store.busy.value = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await nextTick();
+    expect(scans).toBe(afterLoadScans);
+    store.busy.value = false;
+    await vi.waitFor(() => {
+      expect(store.docFor(CHAPTER_A)).toBe("外部更新");
+    });
+    expect(visibility).toHaveBeenCalled();
+  });
+
+  it("waits for IME composition and flushes pending edits before external reload", async () => {
+    localStorage.setItem("lore.vaultPath", "/vault");
+    localStorage.setItem(
+      "lore.sessions",
+      JSON.stringify({ "/vault": { tabs: [CHAPTER_A], activeId: CHAPTER_A } }),
+    );
+    const context = createBridge();
+    context.files.set(CHAPTER_A, "初始内容");
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createWorkbenchStore({
+      bridge: context.bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    store.initialize();
+    await vi.waitFor(() => {
+      expect(store.activeTab.value?.id).toBe(CHAPTER_A);
+      expect(store.loading.value).toBe(false);
+    });
+
+    runtime.editorCore.flushPendingChanges.mockClear();
+    context.files.set(CHAPTER_A, "外部重载");
+    runtime.startComposition();
+    context.emitVaultChanged({
+      vaultPath: "/vault",
+      changes: [{ relPath: CHAPTER_A, kind: "modified" }],
+    });
+    await vi.waitFor(() => {
+      expect(context.calls.scans.length).toBeGreaterThanOrEqual(2);
+    });
+    await flushMicrotasks();
+    expect(runtime.editorCore.flushPendingChanges).not.toHaveBeenCalled();
+    expect(store.docFor(CHAPTER_A)).toBe("初始内容");
+
+    runtime.endComposition();
+    await vi.waitFor(() => {
+      expect(store.docFor(CHAPTER_A)).toBe("外部重载");
+    });
+    expect(runtime.editorCore.flushPendingChanges).toHaveBeenCalled();
+  });
+
+  it("derives a stable isolated fallback vault id", () => {
+    const first = fallbackVaultId("/mock/vault-a");
+    expect(first).toBe(fallbackVaultId("/mock/vault-a"));
+    expect(first).not.toBe(fallbackVaultId("/mock/vault-b"));
+    expect(first).toMatch(/^local-[0-9a-f]+-[0-9a-f]+$/);
+  });
+});

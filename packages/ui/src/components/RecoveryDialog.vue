@@ -1,0 +1,64 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+
+import type { DocumentRecovery } from "@loreapp/mod-api";
+
+import { formatRecoveryTime } from "../workbench/format";
+import { useModalFocus } from "./modal-focus";
+
+const props = withDefaults(
+  defineProps<{
+    title: string;
+    recovery: DocumentRecovery;
+    sheet?: boolean;
+  }>(),
+  { sheet: false },
+);
+const emit = defineEmits<{ restore: []; discard: []; cancel: [] }>();
+
+const time = computed(() => formatRecoveryTime(props.recovery.savedAtMs));
+const dialog = ref<HTMLElement | null>(null);
+useModalFocus(dialog, () => emit("cancel"));
+</script>
+
+<template>
+  <div :class="sheet ? 'lore-mobile-sheet-backdrop' : 'lore-modal-backdrop'">
+    <div
+      ref="dialog"
+      tabindex="-1"
+      :class="sheet ? 'lore-mobile-sheet lore-sheet-form' : 'lore-modal'"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="lore-recovery-title"
+    >
+      <h2 id="lore-recovery-title">发现未保存的恢复日志</h2>
+      <p>
+        “{{ props.title }}”有一份未保存的恢复日志（来源设备：{{ props.recovery.deviceName }}，{{
+          time
+        }}）。
+      </p>
+      <p v-if="props.recovery.stale" class="lore-modal-note">
+        这份恢复日志早于磁盘文件当前的修改时间，磁盘内容之后已发生变化；恢复前请确认内容。
+      </p>
+      <p v-else-if="props.recovery.fromOtherDevice" class="lore-modal-note">
+        这份日志来自另一台设备。
+      </p>
+      <p class="lore-modal-note">
+        恢复会把日志内容放回编辑器，之后继续正常的保存流程；丢弃只删除日志，不改动磁盘文件。
+      </p>
+      <div class="lore-modal-actions">
+        <button
+          type="button"
+          class="lore-ghost-button lore-modal-action-aside"
+          @click="emit('discard')"
+        >
+          丢弃日志
+        </button>
+        <button type="button" class="lore-ghost-button" data-autofocus @click="emit('cancel')">
+          稍后处理
+        </button>
+        <button type="button" class="lore-primary-button" @click="emit('restore')">恢复内容</button>
+      </div>
+    </div>
+  </div>
+</template>
