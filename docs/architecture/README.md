@@ -9,7 +9,7 @@
 | [mod-system.md](mod-system.md) | Mod 运行时：Cordis 接入、服务、slot、编辑器扩展、热重载、原版模式、整合包                                  | 已有 |
 | `ai-automation.md`             | 自动化总线、工具注册表、MCP、CLI、propose_edit                                                             | 待写 |
 | [data-model.md](data-model.md) | 书库 / 小说 / 普通目录与文档、章节写作视图与文档视图、`.lore/`、TXT / MD 导入导出转换、索引与快照          | 已有 |
-| [rust-core.md](rust-core.md)   | Rust 模块、命令清单、编码、原子写、应用配置与书库 ID、恢复日志、冲突检测、文件监听                         | 已有 |
+| [rust-core.md](rust-core.md)   | Rust 模块、命令清单、编码、原子写、应用配置与书库 ID、恢复日志、冲突检测、文件监听、平台差异               | 已有 |
 | [frontend.md](frontend.md)     | Vue 界面层、PC / 移动端外壳、能力层 slot、EditorKernel 边界、状态流、布局                                  | 已有 |
 | `security.md`                  | 信任边界、凭据与代理请求、自动化权限、审计                                                                 | 待写 |
 | [mobile.md](mobile.md)         | Android 外壳、键盘与安全区、回到前台重扫、SAF 下的保存策略与恢复日志                                       | 已有 |

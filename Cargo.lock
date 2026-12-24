@@ -1906,10 +1906,14 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "lore-app"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "log",
  "lore-core",
  "lore-mods",
  "lore-vault",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "tauri",

@@ -1,5 +1,8 @@
 mod commands;
 
+#[cfg(target_os = "macos")]
+mod macos_fullscreen;
+
 #[cfg(desktop)]
 use tauri::Manager;
 
@@ -132,6 +135,14 @@ pub fn run() {
             let _ = window.set_focus();
         }
     }));
+
+    // Tauri 2 keeps a single setup hook per app; a later `.setup` call replaces this
+    // one, so anything else that has to run at startup goes into the same closure.
+    #[cfg(target_os = "macos")]
+    let builder = builder.setup(|app| {
+        macos_fullscreen::install(app.handle());
+        Ok(())
+    });
 
     builder
         .invoke_handler(tauri::generate_handler![
