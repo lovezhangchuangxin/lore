@@ -2,10 +2,10 @@
 import { ref } from "vue";
 import type { DirectorySummary, DocumentSummary } from "@loreapp/host";
 
-import { directoryTarget, documentTarget, type EntryTarget } from "../workbench/actions";
-import { useWorkbench } from "../workbench/useWorkbench";
-import UiIcon from "./ui/UiIcon.vue";
-import EntryMenu from "./desktop/EntryMenu.vue";
+import { directoryTarget, documentTarget, type EntryTarget } from "../../workbench/actions";
+import { useWorkbench } from "../../workbench/useWorkbench";
+import UiIcon from "../ui/UiIcon.vue";
+import EntryMenu from "./EntryMenu.vue";
 
 const { activeId } = useWorkbench();
 

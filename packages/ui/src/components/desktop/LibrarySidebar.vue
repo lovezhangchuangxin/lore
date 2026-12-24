@@ -3,7 +3,7 @@ import { computed } from "vue";
 
 import type { BookSummary, ChapterSummary, DocumentSummary, VaultTree } from "@loreapp/host";
 
-import DirectoryBranch from "../DirectoryBranch.vue";
+import DirectoryBranch from "./DirectoryBranch.vue";
 import {
   bookTarget,
   chapterTarget,
