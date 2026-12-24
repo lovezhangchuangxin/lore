@@ -3,26 +3,19 @@ import { Context, type Component, type Fiber } from "cordis";
 import {
   defineEvents,
   type EventDefinitions,
-  type EventListenerErrorInfo,
   type EventsEmitter,
-  type ModDefinition,
   type ModManifest,
 } from "@loreapp/mod-api";
 
-import { CommandsService, type CommandExecutionError } from "./commands-service";
+import { CommandsService } from "./commands-service";
 import { DocumentsService } from "./documents-service";
-import { EditorService, type EditorServiceError } from "./editor-service";
-import {
-  ModLoadError,
-  formatKernelError,
-  type KernelErrorReport,
-  type KernelErrorStage,
-} from "./errors";
-import { executeBlobScript, prepareModScript } from "./loader/blob-script";
+import { EditorService } from "./editor-service";
+import { KernelErrorReporter } from "./error-reporter";
+import { ModLoadError, type KernelErrorReport } from "./errors";
+import { executeBlobScript } from "./loader/blob-script";
+import { ModLoader, componentNameOf, isComponentLike } from "./loader/mod-loader";
 import { KERNEL_SHARED_MODULES } from "./shared-modules";
 import { SlotsService } from "./slots-service";
-
-const MOD_LOADER_GLOBAL = "__LORE_MOD_LOADER__";
 
 export interface KernelEventsOptions {
   /** Prefix for listener effect labels. */
@@ -97,41 +90,10 @@ interface InternalRecord extends KernelModRecord {
   readonly source: LoadedModSource;
 }
 
-const MAX_REPORTS = 200;
-
-function fiberState(fiber: Fiber): string {
-  return String(fiber.state);
-}
-
-function withRevision(url: string, revision: number): string {
-  if (url.startsWith("data:")) {
-    return url;
-  }
-  const separator = url.includes("?") ? "&" : "?";
-  return `${url}${separator}lore-rev=${revision}`;
-}
-
-function componentNameOf(component: Component): string | null {
-  if (typeof component === "function") {
-    return component.name || null;
-  }
-  return component.name ?? null;
-}
-
-function isComponentLike(component: unknown): component is Component {
-  if (typeof component === "function") {
-    return true;
-  }
-  return (
-    typeof component === "object" &&
-    component !== null &&
-    typeof (component as { apply?: unknown }).apply === "function"
-  );
-}
-
-interface RegisteredModFactory {
-  readonly id?: unknown;
-  readonly factory?: unknown;
+interface LoadMeta {
+  readonly manifest: ModManifest | null;
+  readonly official: boolean;
+  readonly source: LoadedModSource;
 }
 
 /**
@@ -146,9 +108,8 @@ export class Kernel {
   readonly documents: DocumentsService;
   readonly editor: EditorService;
 
-  private readonly onError: ((report: KernelErrorReport) => void) | undefined;
-  private readonly sharedModules: Readonly<Record<string, unknown>>;
-  private readonly executeModScript: (script: string, id: string) => Promise<void>;
+  private readonly reporter: KernelErrorReporter;
+  private readonly loader: ModLoader;
   private readonly records = new Map<string, InternalRecord>();
   private readonly suspended = new Map<string, InternalRecord>();
   private readonly failed = new Map<string, InternalRecord>();
@@ -156,48 +117,46 @@ export class Kernel {
   private readonly fiberToMod = new Map<number, string>();
   /** Retains ownership for errors that surface after a fiber / Mod was unloaded. */
   private readonly fiberOwners = new WeakMap<Fiber, string>();
-  private readonly reports: KernelErrorReport[] = [];
   private readonly errorListenerDisposer: () => void;
-  private scriptQueue: Promise<void> = Promise.resolve();
   private vanilla: boolean;
   private disposed = false;
   private disposePromise: Promise<void> | null = null;
 
   constructor(options: KernelOptions = {}) {
-    this.onError = options.onError;
-    this.sharedModules = { ...KERNEL_SHARED_MODULES, ...options.sharedModules };
-    this.executeModScript = options.executeModScript ?? executeBlobScript;
-    this.vanilla = options.vanilla ?? false;
     this.ctx = new Context();
+    this.vanilla = options.vanilla ?? false;
+    this.reporter = new KernelErrorReporter({
+      onError: options.onError,
+      resolveFiberOwner: (fiber) => this.modIdForFiber(fiber),
+      findFiber: (id) => this.fiberForMod(id),
+    });
+    this.loader = new ModLoader({
+      sharedModules: { ...KERNEL_SHARED_MODULES, ...options.sharedModules },
+      executeModScript: options.executeModScript ?? executeBlobScript,
+      reportLoadError: (id, error) => this.reporter.reportLoadError(id, error),
+    });
     this.slots = new SlotsService(this.ctx, (callerCtx) => this.modIdForFiber(callerCtx.fiber));
     this.commands = new CommandsService(
       this.ctx,
       (callerCtx) => this.modIdForFiber(callerCtx.fiber),
-      (info) => this.reportCommandError(info),
+      (info) => this.reporter.reportCommandError(info),
     );
     this.documents = new DocumentsService(this.ctx, this);
     this.editor = new EditorService(
       this.ctx,
       this,
       (callerCtx) => this.modIdForFiber(callerCtx.fiber),
-      (info) => this.reportEditorError(info),
+      (info) => this.reporter.reportEditorError(info),
     );
 
     this.errorListenerDisposer = this.ctx[Context.components].on("error", (fiber, error) => {
-      const modId = this.modIdForFiber(fiber);
-      this.report({
-        modId,
-        fiberName: fiber.name || null,
-        componentName: fiber.runtime?.name ?? null,
-        stage: this.stageForFiber(fiber),
-        error,
-      });
+      this.reporter.reportFiberError(fiber, error);
     });
   }
 
   /** Structured error log for diagnostics and tests. */
   get errorReports(): readonly KernelErrorReport[] {
-    return [...this.reports];
+    return this.reporter.errorReports;
   }
 
   get isVanilla(): boolean {
@@ -214,7 +173,7 @@ export class Kernel {
   ): EventsEmitter<Events> {
     return defineEvents<Events>(ctx, {
       label: options.label ?? "events",
-      onListenerError: (info) => this.reportListenerError(info),
+      onListenerError: (info) => this.reporter.reportListenerError(info),
     });
   }
 
@@ -240,29 +199,13 @@ export class Kernel {
 
     if (!isComponentLike(component)) {
       const error = new ModLoadError("invalid-module", id, `invalid Mod component: ${id}`);
-      this.report({
-        modId: id,
-        fiberName: null,
-        componentName: null,
-        stage: "load",
-        error,
-      });
+      this.reporter.reportLoadError(id, error);
       this.recordFailure(id, manifest, official, source, error);
       throw error;
     }
 
-    if (this.vanilla && !official) {
-      // Keep the source suspended so leaving vanilla mode can restore it.
-      const suspended: InternalRecord = {
-        id,
-        manifest,
-        official,
-        status: "suspended",
-        fiber: null,
-        source,
-      };
-      this.suspended.set(id, suspended);
-      return this.publicRecord(suspended);
+    if (this.canSuspend(official)) {
+      return this.suspendMod(id, manifest, official, source);
     }
 
     this.pending.add(id);
@@ -296,36 +239,16 @@ export class Kernel {
     const source: LoadedModSource = { kind: "url", url, revision, manifest, official };
     this.failed.delete(id);
 
-    if (this.vanilla && !official) {
-      const suspended: InternalRecord = {
-        id,
-        manifest,
-        official,
-        status: "suspended",
-        fiber: null,
-        source,
-      };
-      this.suspended.set(id, suspended);
-      return this.publicRecord(suspended);
+    if (this.canSuspend(official)) {
+      return this.suspendMod(id, manifest, official, source);
     }
 
     this.pending.add(id);
     try {
-      const component = await this.importMod(id, url, revision);
-      if (this.disposed) {
-        throw new ModLoadError("disposed", id, `kernel was disposed while loading: ${id}`);
-      }
-      if (this.vanilla && !official) {
-        const suspended: InternalRecord = {
-          id,
-          manifest,
-          official,
-          status: "suspended",
-          fiber: null,
-          source,
-        };
-        this.suspended.set(id, suspended);
-        return this.publicRecord(suspended);
+      const component = await this.loader.loadFromUrl(id, url, revision);
+      this.assertLoadNotDisposed(id);
+      if (this.canSuspend(official)) {
+        return this.suspendMod(id, manifest, official, source);
       }
       return await this.mount(id, component, { manifest, official, source });
     } catch (error) {
@@ -361,17 +284,8 @@ export class Kernel {
     };
     this.failed.delete(id);
 
-    if (this.vanilla && !official) {
-      const suspended: InternalRecord = {
-        id,
-        manifest,
-        official,
-        status: "suspended",
-        fiber: null,
-        source: recordSource,
-      };
-      this.suspended.set(id, suspended);
-      return this.publicRecord(suspended);
+    if (this.canSuspend(official)) {
+      return this.suspendMod(id, manifest, official, recordSource);
     }
 
     this.pending.add(id);
@@ -383,39 +297,17 @@ export class Kernel {
         const error = new ModLoadError("load-failed", id, `failed to read Mod script: ${id}`, {
           cause,
         });
-        this.reportLoadError(id, error);
+        this.reporter.reportLoadError(id, error);
         throw error;
       }
-      if (this.disposed) {
-        throw new ModLoadError("disposed", id, `kernel was disposed while loading: ${id}`);
+      this.assertLoadNotDisposed(id);
+      if (this.canSuspend(official)) {
+        return this.suspendMod(id, manifest, official, recordSource);
       }
-      if (this.vanilla && !official) {
-        const suspended: InternalRecord = {
-          id,
-          manifest,
-          official,
-          status: "suspended",
-          fiber: null,
-          source: recordSource,
-        };
-        this.suspended.set(id, suspended);
-        return this.publicRecord(suspended);
-      }
-      const component = await this.importModFromScript(id, script);
-      if (this.disposed) {
-        throw new ModLoadError("disposed", id, `kernel was disposed while loading: ${id}`);
-      }
-      if (this.vanilla && !official) {
-        const suspended: InternalRecord = {
-          id,
-          manifest,
-          official,
-          status: "suspended",
-          fiber: null,
-          source: recordSource,
-        };
-        this.suspended.set(id, suspended);
-        return this.publicRecord(suspended);
+      const component = await this.loader.loadFromScript(id, script);
+      this.assertLoadNotDisposed(id);
+      if (this.canSuspend(official)) {
+        return this.suspendMod(id, manifest, official, recordSource);
       }
       return await this.mount(id, component, { manifest, official, source: recordSource });
     } catch (error) {
@@ -428,8 +320,7 @@ export class Kernel {
 
   /** Dispose a Mod's fiber and remove its registrations. */
   async unloadMod(id: string): Promise<void> {
-    const record =
-      this.records.get(id) ?? this.suspended.get(id) ?? this.failed.get(id) ?? undefined;
+    const record = this.findRecord(id);
     if (!record) {
       throw new ModLoadError("unknown-mod", id, `Mod is not loaded: ${id}`);
     }
@@ -438,18 +329,13 @@ export class Kernel {
     this.failed.delete(id);
     const fiber = record.fiber;
     if (fiber !== null) {
-      try {
-        await fiber.dispose();
-      } finally {
-        this.fiberToMod.delete(fiber.id);
-      }
+      await this.disposeFiber(fiber);
     }
   }
 
   /** Reload a Mod (new fiber, and a fresh module instance for URL Mods). */
   async reloadMod(id: string): Promise<KernelModRecord> {
-    const record =
-      this.records.get(id) ?? this.suspended.get(id) ?? this.failed.get(id) ?? undefined;
+    const record = this.findRecord(id);
     if (!record) {
       throw new ModLoadError("unknown-mod", id, `Mod is not loaded: ${id}`);
     }
@@ -486,11 +372,7 @@ export class Kernel {
           status: "suspended",
           fiber: null,
         });
-        try {
-          await fiber.dispose();
-        } finally {
-          this.fiberToMod.delete(fiber.id);
-        }
+        await this.disposeFiber(fiber);
       }
       return;
     }
@@ -520,11 +402,7 @@ export class Kernel {
       if (fiber === null) {
         continue;
       }
-      try {
-        await fiber.dispose();
-      } finally {
-        this.fiberToMod.delete(fiber.id);
-      }
+      await this.disposeFiber(fiber);
     }
     this.suspended.clear();
     this.failed.clear();
@@ -545,9 +423,58 @@ export class Kernel {
     }
   }
 
+  private assertLoadNotDisposed(id: string): void {
+    if (this.disposed) {
+      throw new ModLoadError("disposed", id, `kernel was disposed while loading: ${id}`);
+    }
+  }
+
   private assertNotBusy(id: string): void {
     if (this.records.has(id) || this.suspended.has(id) || this.pending.has(id)) {
       throw new ModLoadError("already-loaded", id, `Mod is already loaded: ${id}`);
+    }
+  }
+
+  private canSuspend(official: boolean): boolean {
+    return this.vanilla && !official;
+  }
+
+  private suspendMod(
+    id: string,
+    manifest: ModManifest | null,
+    official: boolean,
+    source: LoadedModSource,
+  ): KernelModRecord {
+    // Keep the source suspended so leaving vanilla mode can restore it.
+    const suspended: InternalRecord = {
+      id,
+      manifest,
+      official,
+      status: "suspended",
+      fiber: null,
+      source,
+    };
+    this.suspended.set(id, suspended);
+    return this.publicRecord(suspended);
+  }
+
+  private findRecord(id: string): InternalRecord | undefined {
+    return this.records.get(id) ?? this.suspended.get(id) ?? this.failed.get(id) ?? undefined;
+  }
+
+  private async disposeFiber(fiber: Fiber): Promise<void> {
+    try {
+      await fiber.dispose();
+    } finally {
+      this.fiberToMod.delete(fiber.id);
+    }
+  }
+
+  private async disposeFiberQuietly(fiber: Fiber): Promise<void> {
+    try {
+      await this.disposeFiber(fiber);
+    } catch {
+      // Disposal errors are reported through the component error event.
     }
   }
 
@@ -602,177 +529,7 @@ export class Kernel {
     this.failed.set(id, failed);
   }
 
-  private async importMod(id: string, url: string, revision: number): Promise<Component> {
-    let module: unknown;
-    try {
-      module = await import(/* @vite-ignore */ withRevision(url, revision));
-    } catch (cause) {
-      const error = new ModLoadError("load-failed", id, `failed to import Mod module: ${id}`, {
-        cause,
-      });
-      this.reportLoadError(id, error);
-      throw error;
-    }
-    return this.componentFromExports(id, module);
-  }
-
-  private async importModFromScript(id: string, script: string): Promise<Component> {
-    const registrations: unknown[] = [];
-    const globalStore = globalThis as Record<string, unknown>;
-
-    const run = async (): Promise<void> => {
-      const previousFacade = globalStore[MOD_LOADER_GLOBAL];
-      const facade = {
-        register: (registration: unknown) => {
-          registrations.push(registration);
-        },
-      };
-      globalStore[MOD_LOADER_GLOBAL] = facade;
-      try {
-        await this.executeModScript(prepareModScript(script, id), id);
-      } catch (cause) {
-        const error = new ModLoadError("load-failed", id, `failed to execute Mod script: ${id}`, {
-          cause,
-        });
-        this.reportLoadError(id, error);
-        throw error;
-      } finally {
-        // Never clobber a facade another script (or the host) installed later.
-        if (globalStore[MOD_LOADER_GLOBAL] === facade) {
-          if (previousFacade === undefined) {
-            delete globalStore[MOD_LOADER_GLOBAL];
-          } else {
-            globalStore[MOD_LOADER_GLOBAL] = previousFacade;
-          }
-        }
-      }
-    };
-
-    // The registration facade is global, so script execution is serialized
-    // across Mods even when different Mods load concurrently.
-    const queued = this.scriptQueue.then(run);
-    this.scriptQueue = queued.then(
-      () => undefined,
-      () => undefined,
-    );
-    await queued;
-
-    const matching = registrations.filter(
-      (value): value is RegisteredModFactory =>
-        typeof value === "object" && value !== null && (value as RegisteredModFactory).id === id,
-    );
-    const registration = matching[matching.length - 1] as RegisteredModFactory | undefined;
-    if (registration === undefined || typeof registration.factory !== "function") {
-      const registeredIds = registrations
-        .map((value) =>
-          typeof value === "object" && value !== null && "id" in value
-            ? String((value as { id?: unknown }).id)
-            : "(no id)",
-        )
-        .join(", ");
-      const detail =
-        registeredIds.length > 0 ? ` (registered: ${registeredIds})` : " (no registration)";
-      const error = new ModLoadError(
-        "invalid-module",
-        id,
-        `Mod script did not register a factory for: ${id}${detail}`,
-      );
-      this.reportLoadError(id, error);
-      throw error;
-    }
-
-    let exported: unknown;
-    try {
-      exported = (
-        registration.factory as (requireSpecifier: (specifier: string) => unknown) => unknown
-      )((specifier: string) => {
-        if (!Object.prototype.hasOwnProperty.call(this.sharedModules, specifier)) {
-          throw new ModLoadError(
-            "missing-shared-module",
-            id,
-            `Mod ${id} requires shared module "${specifier}" which the host does not provide`,
-          );
-        }
-        return this.sharedModules[specifier];
-      });
-    } catch (cause) {
-      if (cause instanceof ModLoadError) {
-        this.reportLoadError(id, cause);
-        throw cause;
-      }
-      const error = new ModLoadError("load-failed", id, `Mod factory failed: ${id}`, { cause });
-      this.reportLoadError(id, error);
-      throw error;
-    }
-    if (
-      typeof exported === "object" &&
-      exported !== null &&
-      typeof (exported as { then?: unknown }).then === "function"
-    ) {
-      const error = new ModLoadError("load-failed", id, `Mod factory must be synchronous: ${id}`);
-      this.reportLoadError(id, error);
-      throw error;
-    }
-    return this.componentFromExports(id, exported);
-  }
-
-  private componentFromExports(id: string, exported: unknown): Component {
-    const record =
-      typeof exported === "object" && exported !== null
-        ? (exported as Record<string, unknown>)
-        : null;
-    const candidate = record !== null && "default" in record ? record.default : exported;
-    if (!isComponentLike(candidate)) {
-      const error = new ModLoadError(
-        "invalid-module",
-        id,
-        `Mod module has no valid Mod export: ${id}`,
-      );
-      this.reportLoadError(id, error);
-      throw error;
-    }
-    if (typeof candidate === "function") {
-      return candidate;
-    }
-    const definition = candidate as Partial<ModDefinition> & object;
-    if (typeof definition.name === "string" && definition.name.length > 0) {
-      return candidate;
-    }
-    // Preserve prototype methods and private fields if the export is a class instance.
-    try {
-      Object.defineProperty(candidate, "name", {
-        value: id,
-        configurable: true,
-        enumerable: true,
-        writable: true,
-      });
-      return candidate;
-    } catch {
-      return Object.assign(Object.create(Object.getPrototypeOf(candidate)), candidate, {
-        name: id,
-      }) as Component;
-    }
-  }
-
-  private reportLoadError(id: string, error: ModLoadError): void {
-    this.report({
-      modId: id,
-      fiberName: null,
-      componentName: null,
-      stage: "load",
-      error,
-    });
-  }
-
-  private async mount(
-    id: string,
-    component: Component,
-    meta: {
-      readonly manifest: ModManifest | null;
-      readonly official: boolean;
-      readonly source: LoadedModSource;
-    },
-  ): Promise<KernelModRecord> {
+  private async mount(id: string, component: Component, meta: LoadMeta): Promise<KernelModRecord> {
     let fiber: Fiber;
     try {
       fiber = this.ctx.use(component);
@@ -780,7 +537,7 @@ export class Kernel {
       const error = new ModLoadError("invalid-module", id, `invalid Mod component: ${id}`, {
         cause,
       });
-      this.reportLoadError(id, error);
+      this.reporter.reportLoadError(id, error);
       throw error;
     }
     this.fiberToMod.set(fiber.id, id);
@@ -796,13 +553,7 @@ export class Kernel {
     const state = String(settled.state);
 
     if (state !== "ACTIVE") {
-      try {
-        await fiber.dispose();
-      } catch {
-        // Disposal errors are reported through the component error event.
-      } finally {
-        this.fiberToMod.delete(fiber.id);
-      }
+      await this.disposeFiberQuietly(fiber);
       if (state === "PENDING") {
         const missing = (settled as { missing?: readonly string[] }).missing ?? [];
         const error = new ModLoadError(
@@ -811,7 +562,7 @@ export class Kernel {
           `Mod ${id} is missing services: ${missing.join(", ")}`,
           { missing },
         );
-        this.report({
+        this.reporter.report({
           modId: id,
           fiberName: fiber.name || null,
           componentName: fiber.runtime?.name ?? null,
@@ -826,24 +577,9 @@ export class Kernel {
     }
 
     // Vanilla mode may have been enabled while the mount was in flight.
-    if (this.vanilla && !meta.official) {
-      try {
-        await fiber.dispose();
-      } catch {
-        // Disposal errors are reported through the component error event.
-      } finally {
-        this.fiberToMod.delete(fiber.id);
-      }
-      const suspended: InternalRecord = {
-        id,
-        manifest: meta.manifest,
-        official: meta.official,
-        status: "suspended",
-        fiber: null,
-        source: meta.source,
-      };
-      this.suspended.set(id, suspended);
-      return this.publicRecord(suspended);
+    if (this.canSuspend(meta.official)) {
+      await this.disposeFiberQuietly(fiber);
+      return this.suspendMod(id, meta.manifest, meta.official, meta.source);
     }
 
     const record: InternalRecord = {
@@ -870,6 +606,10 @@ export class Kernel {
     };
   }
 
+  private fiberForMod(id: string): Fiber | null {
+    return this.findRecord(id)?.fiber ?? null;
+  }
+
   private modIdForFiber(fiber: Fiber): string | null {
     const seen = new Set<number>();
     let current: Fiber | undefined = fiber;
@@ -889,87 +629,5 @@ export class Kernel {
       current = parentFiber;
     }
     return null;
-  }
-
-  private reportListenerError(info: EventListenerErrorInfo): void {
-    const fiber = info.owner.fiber;
-    this.report({
-      modId: this.modIdForFiber(fiber),
-      fiberName: fiber.name || null,
-      componentName: fiber.runtime?.name ?? null,
-      stage: "runtime",
-      error: info.error,
-      event: info.event,
-    });
-  }
-
-  private reportCommandError(info: CommandExecutionError): void {
-    const record =
-      info.owner === null
-        ? undefined
-        : (this.records.get(info.owner) ??
-          this.suspended.get(info.owner) ??
-          this.failed.get(info.owner));
-    const fiber = record?.fiber ?? null;
-    this.report({
-      modId: info.owner,
-      fiberName: fiber?.name || null,
-      componentName: fiber?.runtime?.name ?? null,
-      stage: "runtime",
-      error: info.error,
-      commandId: info.commandId,
-    });
-  }
-
-  private reportEditorError(info: EditorServiceError): void {
-    const record =
-      info.owner === null
-        ? undefined
-        : (this.records.get(info.owner) ??
-          this.suspended.get(info.owner) ??
-          this.failed.get(info.owner));
-    const fiber = record?.fiber ?? null;
-    this.report({
-      modId: info.owner,
-      fiberName: fiber?.name || null,
-      componentName: fiber?.runtime?.name ?? null,
-      stage: "runtime",
-      error: info.error,
-      event: info.event,
-    });
-  }
-
-  private stageForFiber(fiber: Fiber): KernelErrorStage {
-    const state = fiberState(fiber);
-    if (
-      state === "FAILED" ||
-      state === "LOADING" ||
-      state === "VALIDATING" ||
-      state === "PENDING"
-    ) {
-      return "load";
-    }
-    if (state === "UNLOADING" || state === "DISPOSED") {
-      return "dispose";
-    }
-    return "runtime";
-  }
-
-  private report(report: KernelErrorReport): void {
-    this.reports.push(report);
-    if (this.reports.length > MAX_REPORTS) {
-      this.reports.splice(0, this.reports.length - MAX_REPORTS);
-    }
-    const line = formatKernelError(report);
-    if (this.onError) {
-      try {
-        this.onError(report);
-        return;
-      } catch (callbackError) {
-        console.error(line, report.error, "onError callback failed:", callbackError);
-        return;
-      }
-    }
-    console.error(line, report.error);
   }
 }
