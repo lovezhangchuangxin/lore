@@ -1,0 +1,79 @@
+<script setup lang="ts">
+import { computed } from "vue";
+
+import type { DocumentStatus } from "@loreapp/mod-api";
+
+import { getWorkbenchRuntime } from "../../runtime";
+import { newlineLabel, saveStateLabel } from "../../workbench/format";
+import UiIcon from "../ui/UiIcon.vue";
+
+const props = withDefaults(
+  defineProps<{
+    tab: DocumentStatus;
+    contentsButton?: boolean;
+  }>(),
+  { contentsButton: false },
+);
+
+const emit = defineEmits<{
+  toc: [];
+  retry: [id: string];
+  overwrite: [id: string];
+  reload: [id: string];
+}>();
+
+const runtime = getWorkbenchRuntime();
+const { SlotKeyed } = runtime.slots;
+const slotProps = computed(() => ({ shell: "mobile" as const, tabId: props.tab.id }));
+</script>
+
+<template>
+  <div
+    v-if="tab.saveState === 'error' && tab.saveError"
+    class="lore-mobile-save-error"
+    role="alert"
+  >
+    <span class="lore-mobile-save-error-text">{{ tab.saveError }}</span>
+    <span v-if="tab.conflict" class="lore-mobile-save-error-actions">
+      <button
+        type="button"
+        class="lore-mobile-bar-button"
+        aria-label="用当前内容替换磁盘上的文件"
+        @click="emit('overwrite', tab.id)"
+      >
+        覆盖磁盘
+      </button>
+      <button
+        type="button"
+        class="lore-mobile-bar-button"
+        aria-label="放弃本地修改，重新读取磁盘上的文件"
+        @click="emit('reload', tab.id)"
+      >
+        加载磁盘
+      </button>
+    </span>
+    <button v-else type="button" class="lore-mobile-bar-button" @click="emit('retry', tab.id)">
+      重试
+    </button>
+  </div>
+
+  <footer class="lore-mobile-editor-bar">
+    <button v-if="contentsButton" type="button" class="lore-mobile-bar-button" @click="emit('toc')">
+      <UiIcon name="list" :size="17" />
+      <span>目录</span>
+    </button>
+    <span v-else class="lore-kind-badge">文档</span>
+    <div class="lore-mobile-editor-meta">
+      <span class="lore-status-words">{{ tab.wordCount }} 字</span>
+      <span
+        v-if="tab.needsNormalization"
+        class="lore-status-badge"
+        :title="`${tab.encoding} / ${newlineLabel(tab.newline)}`"
+      >
+        {{ tab.encoding }} / {{ newlineLabel(tab.newline) }}
+      </span>
+      <span class="lore-status-save" :class="tab.saveState">{{ saveStateLabel(tab) }}</span>
+      <SlotKeyed name="statusbar.items" :slot-props="slotProps" />
+    </div>
+  </footer>
+</template>

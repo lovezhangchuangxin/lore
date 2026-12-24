@@ -1,0 +1,187 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--lore-bg);
+  color: var(--lore-fg);
+  font-family: var(--lore-font-ui);
+  font-size: var(--lore-font-size-md);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body.lore-is-resizing,
+body.lore-is-resizing * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--lore-primary);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--lore-selection);
+}
+
+code {
+  padding: 1px 5px;
+  border-radius: var(--lore-radius-xs);
+  background: var(--lore-hover);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+
+.ui-icon {
+  display: block;
+  flex: none;
+}
+
+.lore-app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.lore-link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lore-accent);
+  font: inherit;
+  text-decoration: none;
+}
+
+.lore-link-button:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.lore-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+  padding: 8px 16px;
+  background: var(--lore-danger-soft);
+  color: var(--lore-on-error-container);
+  font-size: var(--lore-font-size-md);
+}
+
+.lore-error-banner .lore-link-button {
+  color: inherit;
+}
+
+.lore-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.lore-brand-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--lore-primary);
+  color: var(--lore-on-primary);
+}
+
+.lore-brand-name {
+  color: var(--lore-on-surface);
+  font-family: var(--lore-font-brand);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  line-height: 1;
+}
+
+/* ---------- Welcome ---------- */
+
+.lore-welcome {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: var(--lore-bg);
+}
+
+.lore-welcome-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(440px, 100%);
+  padding: 36px 36px 32px;
+  border: 1px solid var(--lore-border);
+  border-radius: var(--lore-radius-xl);
+  background: var(--lore-surface-lowest);
+  box-shadow: var(--lore-card-shadow);
+  text-align: center;
+}
+
+.lore-welcome-card .lore-brand-mark {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 18px;
+  border-radius: 10px;
+}
+
+.lore-welcome-card h1 {
+  margin: 0 0 12px;
+  color: var(--lore-on-surface);
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: 0.1px;
+  line-height: 1.35;
+}
+
+.lore-welcome-text {
+  margin: 0 0 24px;
+  max-width: 30em;
+  color: var(--lore-muted);
+  font-size: var(--lore-font-size-lg);
+  line-height: 1.75;
+}
+
+.lore-welcome .ui-button {
+  min-height: 40px;
+  padding: 0 20px;
+  font-size: 13.5px;
+}

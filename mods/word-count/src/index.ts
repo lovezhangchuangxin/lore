@@ -81,7 +81,7 @@ export default defineMod({
       order: 50,
       meta: {
         title: { "zh-CN": "字数", en: "Words" },
-        icon: "字",
+        icon: "type",
       },
       value: WordCountPanel,
     });

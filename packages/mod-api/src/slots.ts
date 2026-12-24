@@ -7,6 +7,7 @@ import { LocalizedTextSchema, type LocalizedText } from "./schemas";
 /** Metadata attached to `app.panels` entries so shells can render a tab list. */
 export const PanelMetaSchema = z.object({
   title: LocalizedTextSchema,
+  /** Shell icon name (see @loreapp/ui icons) or a short text glyph fallback. */
   icon: z.string().min(1).optional(),
 });
 export type PanelMeta = z.infer<typeof PanelMetaSchema>;

@@ -8,7 +8,14 @@ import { getWorkbenchRuntime } from "../runtime";
 import { createDocumentStore } from "./document-store";
 import { createExitGate } from "./exit-gate";
 import { createSessionStore } from "./sessions";
-import { bookChapters, findBook, mapPath, pathAffected, titleLookup } from "./tree";
+import {
+  bookChapterCount,
+  bookChapters,
+  findBook,
+  mapPath,
+  pathAffected,
+  titleLookup,
+} from "./tree";
 
 const VAULT_STORAGE_KEY = "lore.vaultPath";
 
@@ -19,38 +26,8 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function newlineLabel(newline: DocumentStatus["newline"]): string {
-  switch (newline) {
-    case "crlf":
-      return "CRLF";
-    case "cr":
-      return "CR";
-    default:
-      return "LF";
-  }
-}
-
-function bookChapterCount(book: BookSummary): number {
-  return (
-    book.chapters.length + book.volumes.reduce((total, volume) => total + volume.chapters.length, 0)
-  );
-}
-
 function chapterSubtitle(chapter: ChapterSummary): string {
   return chapter.fileName;
-}
-
-function saveStateLabel(tab: DocumentStatus): string {
-  switch (tab.saveState) {
-    case "saved":
-      return "已保存";
-    case "dirty":
-      return "未保存";
-    case "saving":
-      return "保存中…";
-    case "error":
-      return "保存失败";
-  }
 }
 
 interface DetachedTab {
@@ -91,7 +68,6 @@ function createWorkbenchStore() {
   const pathChange = ref<PathChange | null>(null);
   const lastCreatedPath = ref<string | null>(null);
   const expandedBooks = ref<Record<string, boolean>>({});
-  const expandedDirectories = ref<Record<string, boolean>>({});
   const snapshot = shallowRef<DocumentsSnapshot>(documents.snapshot());
   documents.subscribe((next) => {
     snapshot.value = next;
@@ -132,28 +108,6 @@ function createWorkbenchStore() {
       }
     }
     expandedBooks.value = books;
-    const dirs = { ...expandedDirectories.value };
-    for (const document of allDocumentSectionPaths(next)) {
-      if (!(document in dirs)) {
-        dirs[document] = true;
-      }
-    }
-    expandedDirectories.value = dirs;
-  }
-
-  function allDocumentSectionPaths(root: VaultTree): string[] {
-    const out: string[] = [];
-    const walk = (dirs: VaultTree["directories"]): void => {
-      for (const dir of dirs) {
-        out.push(dir.relPath);
-        walk(dir.directories);
-      }
-    };
-    walk(root.directories);
-    for (const book of root.books) {
-      walk(book.directories);
-    }
-    return out;
   }
 
   async function restoreSession(path: string): Promise<void> {
@@ -215,7 +169,6 @@ function createWorkbenchStore() {
       documents.detachVault();
       vaultPath.value = path;
       expandedBooks.value = {};
-      expandedDirectories.value = {};
       applyTree(result);
       documents.attachVault(path, createDocumentStore(bridge, path));
       restoring = true;
@@ -284,17 +237,6 @@ function createWorkbenchStore() {
     expandedBooks.value = {
       ...expandedBooks.value,
       [book.relPath]: !isBookExpanded(book),
-    };
-  }
-
-  function isDirectoryExpanded(relPath: string): boolean {
-    return expandedDirectories.value[relPath] ?? true;
-  }
-
-  function toggleDirectory(relPath: string): void {
-    expandedDirectories.value = {
-      ...expandedDirectories.value,
-      [relPath]: !isDirectoryExpanded(relPath),
     };
   }
 
@@ -459,7 +401,6 @@ function createWorkbenchStore() {
       if (vaultPath.value === null) return false;
       const result = await bridge.createDirectory(vaultPath.value, parentRelPath, name);
       applyTree(result.tree);
-      expandedDirectories.value = { ...expandedDirectories.value, [result.relPath]: true };
       if (parentRelPath && tree.value?.books.some((book) => book.relPath === parentRelPath)) {
         expandedBooks.value = { ...expandedBooks.value, [parentRelPath]: true };
       }
@@ -606,16 +547,12 @@ function createWorkbenchStore() {
     exitApp,
     isBookExpanded,
     toggleBook,
-    isDirectoryExpanded,
-    toggleDirectory,
     bookChapterCount,
     chapterSubtitle,
     tabs,
     activeId,
     activeTab,
     docFor,
-    newlineLabel,
-    saveStateLabel,
     normalizePrompt,
     discardPrompt,
     selectChapter(chapter: ChapterSummary) {

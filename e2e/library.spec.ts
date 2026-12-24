@@ -1,7 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { installTauriMock } from "./fixtures/tauri-mock";
-import { calledCommands, failNextCommand, mockEmit, mockState, queueDialogPaths } from "./helpers";
+import {
+  calledCommands,
+  chooseRowAction,
+  chooseSidebarMenu,
+  failNextCommand,
+  mockEmit,
+  mockState,
+  queueDialogPaths,
+} from "./helpers";
 
 async function openEmptyVault(page: Page): Promise<void> {
   await installTauriMock(page, { vaultTree: { books: [] } });
@@ -25,17 +33,15 @@ test("桌面端：空书库新建书、建章、编辑保存、改标题与删�
   await openEmptyVault(page);
   await expect(page.getByText("书库还是空的", { exact: false })).toBeVisible();
 
-  await page.locator(".lore-sidebar-toolbar").getByRole("button", { name: "新建书" }).click();
+  await chooseSidebarMenu(page, "新建", "新建书");
   await fillPrompt(page, "新建书", "书名", "长夜");
   await expect(page.locator(".lore-book-row").filter({ hasText: "长夜" })).toBeVisible();
 
-  await page
-    .locator(".lore-book-row")
-    .filter({ hasText: "长夜" })
-    .getByRole("button", { name: "更多操作" })
-    .click();
-  const bookActions = page.getByRole("dialog", { name: "操作：长夜" });
-  await bookActions.getByRole("button", { name: "新建章节" }).click();
+  await chooseRowAction(
+    page,
+    page.locator(".lore-book-row").filter({ hasText: "长夜" }),
+    "新建章节",
+  );
   await fillPrompt(page, "新建章节", "章节标题", "第1章 起点");
   await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 起点");
 
@@ -46,24 +52,17 @@ test("桌面端：空书库新建书、建章、编辑保存、改标题与删�
   await expect(page.locator(".lore-status-save")).toHaveText("已保存", { timeout: 6000 });
 
   const chapterRow = page.locator(".lore-chapter-item").filter({ hasText: "第1章 起点" });
-  await chapterRow.locator("xpath=..").getByRole("button", { name: "更多操作" }).click();
-  const chapterActions = page.getByRole("dialog", { name: "操作：第1章 起点" });
-  await chapterActions.getByRole("button", { name: "修改章节标题" }).click();
+  await chooseRowAction(page, chapterRow.locator("xpath=.."), "修改章节标题");
   await fillPrompt(page, "修改章节标题", "章节标题", "第一章 新生");
   await expect(page.locator(".lore-chapter-item").filter({ hasText: "第一章 新生" })).toBeVisible();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第一章 新生");
   await expect(page.locator(".cm-content")).toContainText("正文第一段");
 
-  await page
-    .locator(".lore-chapter-item")
-    .filter({ hasText: "第一章 新生" })
-    .locator("xpath=..")
-    .getByRole("button", { name: "更多操作" })
-    .click();
-  await page
-    .getByRole("dialog", { name: "操作：第一章 新生" })
-    .getByRole("button", { name: "删除章节" })
-    .click();
+  await chooseRowAction(
+    page,
+    page.locator(".lore-chapter-item").filter({ hasText: "第一章 新生" }).locator("xpath=.."),
+    "删除章节",
+  );
   const confirm = page.getByRole("dialog", { name: "删除章节" });
   await confirm.getByRole("button", { name: "删除", exact: true }).click();
   await expect(page.locator(".lore-chapter-item").filter({ hasText: "第一章 新生" })).toHaveCount(
@@ -80,7 +79,7 @@ test("桌面端：导入 TXT 拆书、导入普通文档并编辑", async ({ pag
   await openEmptyVault(page);
 
   await queueDialogPaths(page, ["/mock/夜行.txt"]);
-  await page.locator(".lore-sidebar-toolbar").getByRole("button", { name: "导入书" }).click();
+  await chooseSidebarMenu(page, "导入", "导入 TXT 为书");
   const bookPrompt = page.getByRole("dialog", { name: "导入 TXT 为书" });
   await expect(bookPrompt.getByLabel("书名")).toHaveValue("夜行");
   await bookPrompt.getByRole("button", { name: "导入" }).click();
@@ -93,7 +92,7 @@ test("桌面端：导入 TXT 拆书、导入普通文档并编辑", async ({ pag
   expect((await mockState(page)).saved).toHaveLength(0);
 
   await queueDialogPaths(page, ["/mock/设定.md"]);
-  await page.locator(".lore-sidebar-toolbar").getByRole("button", { name: "导入文档" }).click();
+  await chooseSidebarMenu(page, "导入", "导入文档");
   const docReport = page.getByRole("dialog", { name: "导入完成" });
   await expect(docReport).toContainText("已作为普通文档导入");
   await docReport.getByRole("button", { name: "知道了" }).click();
@@ -115,22 +114,20 @@ test("桌面端：导入 TXT 拆书、导入普通文档并编辑", async ({ pag
 test("桌面端：普通目录与文档新建、重命名、删除，取消导入不留内容", async ({ page }) => {
   await openEmptyVault(page);
 
-  await page.locator(".lore-sidebar-toolbar").getByRole("button", { name: "新建目录" }).click();
+  await chooseSidebarMenu(page, "新建", "新建目录");
   await fillPrompt(page, "新建目录", "目录名", "设定");
   await expect(page.locator(".lore-tree-dir").filter({ hasText: "设定" })).toBeVisible();
 
-  await page
-    .locator(".lore-tree-dir")
-    .filter({ hasText: "设定" })
-    .first()
-    .locator(".lore-tree-row")
-    .first()
-    .getByRole("button", { name: "更多操作" })
-    .click();
-  await page
-    .getByRole("dialog", { name: "操作：设定" })
-    .getByRole("button", { name: "新建文档" })
-    .click();
+  await chooseRowAction(
+    page,
+    page
+      .locator(".lore-tree-dir")
+      .filter({ hasText: "设定" })
+      .first()
+      .locator(".lore-tree-row")
+      .first(),
+    "新建文档",
+  );
   await fillPrompt(page, "新建文档", "文档名", "人物");
   await expect(page.locator(".lore-tree-doc").filter({ hasText: "人物" })).toBeVisible();
   await expect(page.locator(".lore-tab-title")).toHaveText("人物");
@@ -142,15 +139,11 @@ test("桌面端：普通目录与文档新建、重命名、删除，取消导�
   await expect(page.locator(".lore-status-save")).toHaveText("已保存", { timeout: 6000 });
   expect((await mockState(page)).saved.at(-1)).toMatchObject({ relPath: "设定/人物.md" });
 
-  await page
-    .locator(".lore-tree-doc")
-    .filter({ hasText: "人物" })
-    .getByRole("button", { name: "更多操作" })
-    .click();
-  await page
-    .getByRole("dialog", { name: "操作：人物" })
-    .getByRole("button", { name: "重命名文档" })
-    .click();
+  await chooseRowAction(
+    page,
+    page.locator(".lore-tree-doc").filter({ hasText: "人物" }),
+    "重命名文档",
+  );
   await fillPrompt(page, "重命名", "文件名", "角色");
   await expect(page.locator(".lore-tree-doc").filter({ hasText: "角色" })).toBeVisible();
   await expect(page.locator(".lore-tab-title")).toHaveText("角色");
@@ -158,7 +151,7 @@ test("桌面端：普通目录与文档新建、重命名、删除，取消导�
 
   // Cancelling the native picker is a no-op.
   await queueDialogPaths(page, [null]);
-  await page.locator(".lore-sidebar-toolbar").getByRole("button", { name: "导入文档" }).click();
+  await chooseSidebarMenu(page, "导入", "导入文档");
   await expect(page.getByRole("dialog", { name: "导入完成" })).toHaveCount(0);
   await expect.poll(async () => (await mockState(page)).dialogPaths.length).toBe(0);
   expect((await calledCommands(page)).filter((call) => call === "import_document")).toHaveLength(0);
@@ -167,15 +160,11 @@ test("桌面端：普通目录与文档新建、重命名、删除，取消导�
   await page.locator(".cm-content").click();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+End" : "Control+End");
   await page.keyboard.type("删除前修改");
-  await page
-    .locator(".lore-tree-doc")
-    .filter({ hasText: "角色" })
-    .getByRole("button", { name: "更多操作" })
-    .click();
-  await page
-    .getByRole("dialog", { name: "操作：角色" })
-    .getByRole("button", { name: "删除文档" })
-    .click();
+  await chooseRowAction(
+    page,
+    page.locator(".lore-tree-doc").filter({ hasText: "角色" }),
+    "删除文档",
+  );
   await page
     .getByRole("dialog", { name: "删除文档" })
     .getByRole("button", { name: "删除", exact: true })
@@ -192,7 +181,7 @@ test("桌面端：普通目录与文档新建、重命名、删除，取消导�
 
 test("桌面端：删除前保存失败会取消删除并保留修改", async ({ page }) => {
   await openEmptyVault(page);
-  await page.locator(".lore-sidebar-toolbar").getByRole("button", { name: "新建文档" }).click();
+  await chooseSidebarMenu(page, "新建", "新建文档");
   await fillPrompt(page, "新建文档", "文档名", "草稿");
   await expect(page.locator(".lore-tab-title")).toHaveText("草稿");
   await page.locator(".cm-content").click();
@@ -200,15 +189,11 @@ test("桌面端：删除前保存失败会取消删除并保留修改", async ({
   await expect(page.locator(".lore-status-save")).toHaveText("未保存");
   await failNextCommand(page, "save_file", "conflict");
 
-  await page
-    .locator(".lore-tree-doc")
-    .filter({ hasText: "草稿" })
-    .getByRole("button", { name: "更多操作" })
-    .click();
-  await page
-    .getByRole("dialog", { name: "操作：草稿" })
-    .getByRole("button", { name: "删除文档" })
-    .click();
+  await chooseRowAction(
+    page,
+    page.locator(".lore-tree-doc").filter({ hasText: "草稿" }),
+    "删除文档",
+  );
   const confirm = page.getByRole("dialog", { name: "删除文档" });
   await confirm.getByRole("button", { name: "删除", exact: true }).click();
   await expect(page.locator(".lore-error-banner")).toContainText("未能保存");
@@ -220,9 +205,9 @@ test("桌面端：删除前保存失败会取消删除并保留修改", async ({
 
 test("桌面端：创建失败展示可读错误并保留输入", async ({ page }) => {
   await openEmptyVault(page);
-  await page.locator(".lore-sidebar-toolbar").getByRole("button", { name: "新建书" }).click();
+  await chooseSidebarMenu(page, "新建", "新建书");
   await fillPrompt(page, "新建书", "书名", "重复");
-  await page.locator(".lore-sidebar-toolbar").getByRole("button", { name: "新建书" }).click();
+  await chooseSidebarMenu(page, "新建", "新建书");
   await fillPrompt(page, "新建书", "书名", "重复");
   const error = page.locator(".lore-error-banner");
   await expect(error).toContainText("新建书失败");
@@ -269,7 +254,7 @@ test.describe("移动端文件操作", () => {
     expect((await mockState(page)).saved.at(-1)).toMatchObject({ relPath: "手机笔记.md" });
 
     await page.getByRole("button", { name: "返回上一页" }).click();
-    const row = page.locator(".lore-mobile-doc-row").filter({ hasText: "手机笔记" });
+    const row = page.locator(".lore-mobile-row").filter({ hasText: "手机笔记" });
     await expect(row).toBeVisible();
     await row.getByRole("button", { name: "更多操作" }).click();
     await page
@@ -277,10 +262,10 @@ test.describe("移动端文件操作", () => {
       .getByRole("button", { name: "重命名文档" })
       .click();
     await fillPrompt(page, "重命名", "文件名", "随手记");
-    await expect(page.locator(".lore-mobile-doc-row").filter({ hasText: "随手记" })).toBeVisible();
+    await expect(page.locator(".lore-mobile-row").filter({ hasText: "随手记" })).toBeVisible();
 
     await page
-      .locator(".lore-mobile-doc-row")
+      .locator(".lore-mobile-row")
       .filter({ hasText: "随手记" })
       .getByRole("button", { name: "更多操作" })
       .click();
@@ -292,7 +277,7 @@ test.describe("移动端文件操作", () => {
       .getByRole("dialog", { name: "删除文档" })
       .getByRole("button", { name: "删除", exact: true })
       .click();
-    await expect(page.locator(".lore-mobile-doc-row").filter({ hasText: "随手记" })).toHaveCount(0);
+    await expect(page.locator(".lore-mobile-row").filter({ hasText: "随手记" })).toHaveCount(0);
   });
 
   test("移动端取消导入不改变书库", async ({ page }) => {
@@ -308,7 +293,7 @@ test.describe("移动端文件操作", () => {
     expect((await calledCommands(page)).filter((call) => call === "import_document")).toHaveLength(
       0,
     );
-    await expect(page.locator(".lore-mobile-doc-row")).toHaveCount(0);
+    await expect(page.locator(".lore-mobile-row")).toHaveCount(0);
   });
 
   test("删除当前文档后返回键直接退出，不会吞掉一次返回", async ({ page }) => {
@@ -374,9 +359,9 @@ test.describe("移动端文件操作", () => {
       .click();
     await fillPrompt(page, "新建目录", "目录名", "设定");
     await page
-      .locator(".lore-mobile-doc-row")
+      .locator(".lore-mobile-row")
       .filter({ hasText: "设定" })
-      .getByRole("button", { name: "设定" })
+      .getByRole("button", { name: "设定", exact: true })
       .click();
     await expect(page.getByRole("heading", { name: "目录" })).toBeVisible();
     await page.getByRole("button", { name: "更多操作" }).click();

@@ -17,10 +17,10 @@ test("打开书库、编辑章节、自动保存与编码转换提示", async ({
   // Welcome screen → choose vault → book and chapters appear.
   await page.getByRole("button", { name: "选择书库文件夹" }).click();
   await expect(page.getByText("示例书", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "第1章 初入" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "第1章 初入", exact: true })).toBeVisible();
 
   // Open the first chapter: WYSIWYG decorations hide markers and style text.
-  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   const content = page.locator(".cm-content");
   await expect(content).toBeVisible();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
@@ -43,7 +43,7 @@ test("打开书库、编辑章节、自动保存与编码转换提示", async ({
   });
 
   // Second chapter is GBK + CRLF: first save asks before converting to UTF-8/LF.
-  await page.getByRole("button", { name: "第2章 夜雨" }).click();
+  await page.getByRole("button", { name: "第2章 夜雨", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第2章 夜雨");
   await expect(page.locator(".lore-status-badge")).toContainText("GBK / CRLF");
 
@@ -81,9 +81,9 @@ test("超大书默认折叠，侧栏其他书不会被挤出视野", async ({ pa
   await installTauriMock(page, { vaultTree: largeVault });
   await chooseMockVault(page, "两千章目录");
 
-  const largeBook = page.getByRole("button", { name: /两千章目录/ });
+  const largeBook = page.getByRole("button", { name: /^两千章目录/ });
   await expect(largeBook).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByRole("button", { name: "第1章 故事" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "第1章 故事", exact: true })).toHaveCount(0);
   await expect(page.getByText("示例书", { exact: true })).toBeVisible();
 
   await largeBook.click();

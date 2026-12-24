@@ -59,7 +59,7 @@ async function installTestMod(page: Page, mod: TestMod): Promise<void> {
 test("官方 Mod 通过 slot 注册状态栏与右侧面板，字数随编辑更新", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
 
   const modStatus = page.locator(".lore-mod-word-count-status");
   await expect(modStatus).toContainText("目标 ·");
@@ -91,7 +91,7 @@ test("Mod 热重载清理旧注册且无重复", async ({ page }) => {
     });
   });
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   const modStatus = page.locator(".lore-mod-word-count-status");
   await expect(modStatus).toContainText("目标 ·");
 
@@ -203,7 +203,7 @@ test("注册了坏扩展或坏装饰来源的第三方 Mod 不影响编辑器", 
     });`,
   });
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
 
   // The unusable extension was dropped and reported for its Mod; the Mod's
@@ -224,7 +224,7 @@ test("注册了坏扩展或坏装饰来源的第三方 Mod 不影响编辑器", 
 test("对话分色 Mod 通过 ctx.editor 给对话着色，可开关，组字时保持稳定", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第4章 对话" }).click();
+  await page.getByRole("button", { name: "第4章 对话", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第4章 对话");
 
   // Decorations come from the Mod; narration without quotes stays unmarked.

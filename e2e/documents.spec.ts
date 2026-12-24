@@ -20,7 +20,7 @@ import {
 test("保存冲突时可以覆盖磁盘或加载磁盘版本", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
 
   // The file changed on disk after it was opened: autosave is refused and the
@@ -65,8 +65,8 @@ test("保存冲突时可以覆盖磁盘或加载磁盘版本", async ({ page }) 
 test("重新打开应用后恢复上次的标签", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
-  await page.getByRole("button", { name: "第2章 夜雨" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
+  await page.getByRole("button", { name: "第2章 夜雨", exact: true }).click();
   await expect(page.locator(".lore-tab")).toHaveCount(2);
 
   await page.reload();
@@ -79,17 +79,18 @@ test("重新打开应用后恢复上次的标签", async ({ page }) => {
 test("切换书库后同路径的章节是新书库的文件，切回后恢复原来的标签", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
-  await page.getByRole("button", { name: "第5章 长夜" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
+  await page.getByRole("button", { name: "第5章 长夜", exact: true }).click();
   await expect(page.locator(".lore-tab")).toHaveCount(2);
 
   // The other vault has the same book layout, so the same relative path is a
   // different file there.
   await setNextVault(page, SECOND_VAULT);
   await page.getByRole("button", { name: "切换书库" }).click();
-  await expect(page.locator(".lore-topbar-path")).toHaveText(SECOND_VAULT);
+  await expect(page.locator(".lore-vault")).toHaveAttribute("title", SECOND_VAULT);
+  await expect(page.locator(".lore-vault-name")).toHaveText("vault-copy");
   await expect(page.locator(".lore-tab")).toHaveCount(0);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
   // What is on screen and what gets saved is the file the kernel just read,
   // not editor state left over from the first vault.
@@ -106,7 +107,8 @@ test("切换书库后同路径的章节是新书库的文件，切回后恢复�
   // path shows that vault's own text again.
   await setNextVault(page, FIRST_VAULT);
   await page.getByRole("button", { name: "切换书库" }).click();
-  await expect(page.locator(".lore-topbar-path")).toHaveText(FIRST_VAULT);
+  await expect(page.locator(".lore-vault")).toHaveAttribute("title", FIRST_VAULT);
+  await expect(page.locator(".lore-vault-name")).toHaveText("vault");
   await expect(page.locator(".lore-tab")).toHaveCount(2);
   await expect(page.locator(".lore-tab.active")).toContainText("第5章 长夜");
   await tab(page, "第1章 初入").click();
@@ -124,9 +126,9 @@ test("连续点开几个章节时每个都打开成标签，最后点的是当�
     [CHAPTER_PATHS.first]: 800,
     [CHAPTER_PATHS.third]: 800,
   });
-  await page.getByRole("button", { name: "第1章 初入" }).click();
-  await page.getByRole("button", { name: "第3章 输入法测试" }).click();
-  await page.getByRole("button", { name: "第5章 长夜" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
+  await page.getByRole("button", { name: "第3章 输入法测试", exact: true }).click();
+  await page.getByRole("button", { name: "第5章 长夜", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第5章 长夜");
 
   // Every click opens its tab, in the order clicked; the late ones open behind
@@ -142,8 +144,8 @@ test("连续点开几个章节时每个都打开成标签，最后点的是当�
 test("恢复上次标签期间点开的章节不会被抢走", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
-  await page.getByRole("button", { name: "第5章 长夜" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
+  await page.getByRole("button", { name: "第5章 长夜", exact: true }).click();
   await expect(page.locator(".lore-tab")).toHaveCount(2);
 
   // Both stored tabs answer late after the relaunch, which leaves time to open
@@ -153,7 +155,7 @@ test("恢复上次标签期间点开的章节不会被抢走", async ({ page }) 
     [CHAPTER_PATHS.fifth]: 1000,
   });
   await page.reload();
-  await page.getByRole("button", { name: "第3章 输入法测试" }).click();
+  await page.getByRole("button", { name: "第3章 输入法测试", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("输入法测试");
 
   // The stored tabs come back in their stored order, behind the chosen one;
@@ -169,7 +171,7 @@ test("恢复上次标签期间点开的章节不会被抢走", async ({ page }) 
 test("非 UTF-8 章节修改后可以不保存并关闭", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第2章 夜雨" }).click();
+  await page.getByRole("button", { name: "第2章 夜雨", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第2章 夜雨");
   await page.keyboard.type("改");
   await expect(page.getByRole("heading", { name: "保存前转换文件格式？" })).toBeVisible({
@@ -182,7 +184,7 @@ test("非 UTF-8 章节修改后可以不保存并关闭", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "保存前转换文件格式？" })).toHaveCount(0);
 
   // The same exit when the prompt comes from closing the tab.
-  await page.getByRole("button", { name: "第2章 夜雨" }).click();
+  await page.getByRole("button", { name: "第2章 夜雨", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第2章 夜雨");
   await expect(page.locator(".cm-content")).not.toContainText("旧编码的章节。改");
   await page.keyboard.type("又改");

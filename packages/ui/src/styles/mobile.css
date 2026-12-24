@@ -1,0 +1,707 @@
+/* ---------- Mobile shell ---------- */
+
+.lore-mobile {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  background: var(--lore-bg);
+  color: var(--lore-on-surface);
+}
+
+.lore-mobile button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lore-mobile .lore-welcome {
+  padding: calc(20px + var(--lore-safe-top)) calc(20px + var(--lore-safe-right))
+    calc(20px + var(--lore-safe-bottom)) calc(20px + var(--lore-safe-left));
+}
+
+.lore-mobile .lore-welcome-card {
+  padding: 30px 22px 26px;
+  box-shadow: none;
+}
+
+.lore-mobile .lore-welcome-card h1 {
+  font-size: 21px;
+}
+
+.lore-mobile .lore-welcome-text {
+  font-size: var(--lore-font-size-md);
+  line-height: 1.75;
+}
+
+.lore-mobile .lore-primary-button,
+.lore-mobile .ui-button--primary {
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: var(--lore-radius-md);
+  font-size: 13.5px;
+}
+
+.lore-mobile-topbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  min-height: calc(var(--lore-mobile-topbar-height) + var(--lore-safe-top));
+  padding: calc(4px + var(--lore-safe-top)) calc(6px + var(--lore-safe-right)) 4px
+    calc(6px + var(--lore-safe-left));
+  border-bottom: 1px solid var(--lore-border);
+  background: var(--lore-surface-lowest);
+}
+
+.lore-mobile-topbar .lore-brand {
+  margin-left: 8px;
+}
+
+.lore-mobile-topbar .ui-icon-button {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--lore-radius-lg);
+}
+
+.lore-mobile-topbar-spacer {
+  flex: 1;
+}
+
+.lore-mobile-topbar-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0 4px;
+  overflow: hidden;
+  color: var(--lore-on-surface);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lore-mobile-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px calc(16px + var(--lore-safe-right)) calc(36px + var(--lore-safe-bottom))
+    calc(16px + var(--lore-safe-left));
+  background: var(--lore-bg);
+  -webkit-overflow-scrolling: touch;
+}
+
+.lore-mobile-section {
+  margin-bottom: 26px;
+}
+
+.lore-mobile-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 2px 10px;
+}
+
+.lore-mobile-section h2,
+.lore-mobile-section-head h2 {
+  margin: 0;
+  color: var(--lore-on-surface);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.1px;
+  line-height: 1.4;
+}
+
+.lore-mobile-section-head .lore-link-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.lore-mobile-empty {
+  padding: 18px 16px;
+  border: 1px dashed var(--lore-border);
+  border-radius: var(--lore-radius-lg);
+  background: color-mix(in srgb, var(--lore-surface-low) 55%, transparent);
+  color: var(--lore-muted);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.lore-mobile-empty .lore-link-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  margin: -8px 0;
+  padding: 0 3px;
+  font-weight: 500;
+}
+
+/* ---------- Library shelf ---------- */
+
+.lore-mobile-bookshelf {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.lore-mobile-book-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 10px 10px 12px;
+  border: 1px solid var(--lore-border);
+  border-radius: var(--lore-radius-xl);
+  background: var(--lore-surface-lowest);
+  text-align: left;
+  transition:
+    background-color var(--lore-motion-fast) var(--lore-ease),
+    transform var(--lore-motion-fast) var(--lore-ease);
+}
+
+.lore-mobile-book-card:active {
+  background: var(--lore-surface-low);
+  transform: scale(0.99);
+}
+
+.lore-mobile-book-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: 9px;
+  background:
+    linear-gradient(155deg, rgb(255 255 255 / 32%), transparent 55%), var(--lore-primary-container);
+  box-shadow:
+    inset 5px 0 0 color-mix(in srgb, var(--lore-primary) 9%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--lore-primary) 12%, transparent);
+  color: var(--lore-primary);
+  font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+  font-size: 36px;
+  font-weight: 700;
+}
+
+.lore-mobile-book-cover.large {
+  flex: none;
+  width: 88px;
+  aspect-ratio: 3 / 4;
+  font-size: 38px;
+}
+
+.lore-mobile-book-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.lore-mobile-book-name {
+  overflow: hidden;
+  color: var(--lore-on-surface);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lore-mobile-book-count {
+  color: var(--lore-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lore-mobile-book-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin: 2px 0 26px;
+  padding: 0 2px;
+}
+
+.lore-mobile-book-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.lore-mobile-book-info h1 {
+  margin: 2px 0 6px;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.lore-mobile-book-info p {
+  margin: 0 0 14px;
+  color: var(--lore-muted);
+  font-size: 13px;
+}
+
+/* ---------- Mobile lists ---------- */
+
+.lore-mobile-page .lore-mobile-chapter-list,
+.lore-mobile-page .lore-mobile-doc-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 2px 0;
+  border: 1px solid var(--lore-border);
+  border-radius: var(--lore-radius-lg);
+  background: var(--lore-surface-lowest);
+  list-style: none;
+  margin: 0;
+}
+
+.lore-mobile-sheet .lore-mobile-chapter-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lore-mobile-row {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+  padding-right: 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--lore-border) 68%, transparent);
+}
+
+.lore-mobile-row:last-child {
+  border-bottom: 0;
+}
+
+.lore-mobile-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--lore-on-surface);
+  font-size: 14.5px;
+  line-height: 1.4;
+  text-align: left;
+  transition: background-color var(--lore-motion-fast) var(--lore-ease);
+}
+
+.lore-mobile-entry:active {
+  background: var(--lore-hover);
+}
+
+@media (hover: hover) {
+  .lore-mobile-entry:hover {
+    background: var(--lore-hover);
+  }
+}
+
+.lore-mobile-entry.active {
+  background: color-mix(in srgb, var(--lore-primary-container) 42%, transparent);
+  color: var(--lore-primary);
+}
+
+.lore-mobile-row-icon {
+  flex: none;
+  color: var(--lore-on-surface-variant);
+  opacity: 0.75;
+}
+
+.lore-mobile-entry.active .lore-mobile-row-icon {
+  color: var(--lore-primary);
+  opacity: 1;
+}
+
+.lore-mobile-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lore-mobile-row .ui-icon-button {
+  width: 40px;
+  height: 40px;
+  color: var(--lore-muted);
+}
+
+.lore-mobile-volume {
+  margin-top: 14px;
+}
+
+.lore-mobile-volume-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 0 2px 0 4px;
+}
+
+.lore-mobile-volume-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  color: var(--lore-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.lore-mobile-volume-head h3 span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lore-mobile-volume-head .ui-icon {
+  color: var(--lore-muted);
+}
+
+.lore-mobile-volume-head .ui-icon-button {
+  width: 40px;
+  height: 40px;
+  color: var(--lore-muted);
+}
+
+/* ---------- Mobile editor ---------- */
+
+.lore-mobile-editor-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--lore-surface);
+}
+
+.lore-mobile-read {
+  height: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 28px 24px 120px;
+  overflow-y: auto;
+  color: var(--lore-on-surface);
+  font-family: var(--lore-editor-font, "LXGW WenKai", "Kaiti SC", "Songti SC", serif);
+  font-size: 18px;
+  line-height: 1.7;
+}
+
+.lore-mobile-read h1 {
+  margin: 0 0 22px;
+  font-size: 1.5em;
+  font-weight: 700;
+  text-align: center;
+}
+
+.lore-mobile-read h2 {
+  margin: 1.3em 0 0.5em;
+  font-size: 1.25em;
+}
+
+.lore-mobile-read h3 {
+  margin: 1.1em 0 0.4em;
+  font-size: 1.1em;
+}
+
+.lore-mobile-read p {
+  margin: 0 0 0.85em;
+  text-indent: 2em;
+}
+
+.lore-mobile-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+  min-height: 52px;
+  /* Keep a minimum gap above the gesture pill even if insets are unavailable. */
+  padding: 4px calc(8px + var(--lore-safe-right)) calc(4px + max(8px, var(--lore-safe-bottom)))
+    calc(8px + var(--lore-safe-left));
+  border-top: 1px solid var(--lore-border);
+  background: var(--lore-surface-lowest);
+}
+
+html[data-ime-visible="true"] .lore-mobile-editor-bar {
+  /* The soft keyboard already covers the bottom; keep the writing area tall. */
+  display: none;
+}
+
+html[data-ime-visible="true"] .lore-mobile-editor-area {
+  padding-bottom: 0;
+}
+
+.lore-mobile-bar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--lore-radius-md);
+  background: transparent;
+  color: var(--lore-primary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lore-mobile-bar-button:active {
+  background: var(--lore-hover);
+}
+
+.lore-mobile-editor-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  min-width: 0;
+  color: var(--lore-muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.lore-mobile-editor-meta > * {
+  flex: none;
+}
+
+.lore-mobile-editor-meta .lore-status-save {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.lore-mobile-editor-meta .lore-status-badge {
+  max-width: 150px;
+}
+
+.lore-mobile-save-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--lore-error) 20%, transparent);
+  background: var(--lore-danger-soft);
+  color: var(--lore-on-error-container);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lore-mobile-save-error-text {
+  min-width: 0;
+}
+
+.lore-mobile-save-error-actions {
+  display: flex;
+  flex: none;
+}
+
+.lore-mobile-save-error .lore-mobile-bar-button {
+  min-height: 40px;
+  color: var(--lore-error);
+  font-size: 12px;
+}
+
+@media (max-width: 360px) {
+  .lore-mobile-editor-meta .lore-status-badge,
+  .lore-mobile-editor-meta .lore-mod-word-count-status {
+    display: none;
+  }
+}
+
+/* ---------- Mobile sheets ---------- */
+
+.lore-mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  background: var(--lore-scrim);
+}
+
+.lore-mobile-sheet {
+  width: 100%;
+  max-height: 74dvh;
+  overflow-y: auto;
+  padding: 10px calc(16px + var(--lore-safe-right)) calc(16px + var(--lore-safe-bottom))
+    calc(16px + var(--lore-safe-left));
+  border-radius: 16px 16px 0 0;
+  background: var(--lore-surface-lowest);
+  box-shadow: var(--lore-shadow);
+  animation: lore-sheet-up var(--lore-motion-normal) var(--lore-ease);
+}
+
+html[data-ime-visible="true"] .lore-mobile-sheet {
+  padding-bottom: 8px;
+}
+
+.lore-mobile-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding-bottom: 4px;
+}
+
+.lore-mobile-sheet-header strong {
+  color: var(--lore-on-surface);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.lore-mobile-sheet-header .ui-icon-button {
+  width: 40px;
+  height: 40px;
+}
+
+.lore-mobile-sheet-tabs,
+.lore-mobile-panel-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 10px;
+  scrollbar-width: none;
+}
+
+.lore-mobile-panel-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--lore-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lore-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.lore-mobile-panel-tab.active {
+  border-color: color-mix(in srgb, var(--lore-primary) 45%, transparent);
+  background: var(--lore-accent-soft);
+  color: var(--lore-primary);
+  font-weight: 600;
+}
+
+.lore-mobile-panel-content {
+  min-height: 120px;
+  padding-bottom: 8px;
+}
+
+.lore-sheet-form,
+.lore-action-sheet {
+  padding: 6px calc(18px + var(--lore-safe-right)) calc(20px + var(--lore-safe-bottom))
+    calc(18px + var(--lore-safe-left));
+}
+
+.lore-sheet-form h2,
+.lore-action-sheet h2 {
+  margin: 8px 0 12px;
+  font-size: var(--lore-font-size-title);
+  font-weight: 700;
+}
+
+.lore-sheet-form .lore-form {
+  margin-top: 8px;
+}
+
+.lore-sheet-form .lore-field input {
+  height: 44px;
+  font-size: 15px;
+}
+
+.lore-sheet-form .lore-modal-actions {
+  margin-top: 16px;
+}
+
+.lore-sheet-form .lore-modal-actions .lore-primary-button,
+.lore-sheet-form .lore-modal-actions .lore-ghost-button,
+.lore-sheet-form .lore-modal-actions .lore-danger-button {
+  min-height: 44px;
+}
+
+.lore-action-sheet .lore-modal-actions .lore-ghost-button {
+  min-height: 44px;
+}
+
+.lore-mobile-action-list {
+  margin-top: 4px;
+  gap: 0;
+}
+
+.lore-mobile-action-list .lore-action-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 0 12px;
+  border-radius: var(--lore-radius-lg);
+  font-size: 15px;
+}
+
+.lore-mobile-action-list .lore-action-item .ui-icon {
+  color: var(--lore-muted);
+}
+
+@keyframes lore-sheet-up {
+  from {
+    transform: translateY(18px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (min-width: 600px) {
+  .lore-mobile-bookshelf {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .lore-mobile-read {
+    padding-right: 48px;
+    padding-left: 48px;
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --lore-editor-padding: 28px 22px 120px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lore-mobile-sheet {
+    animation: none;
+  }
+
+  .lore-mobile-book-card {
+    transition: none;
+  }
+}

@@ -33,8 +33,12 @@ packages/editor-kernel/src/
                         core.ts（EditorCore）、chapter.ts（章节语法）、decorations.ts（装饰聚合）
   __tests__/            单元测试
 packages/ui/src/
-  components/           外壳与 EditorMount 等组件
-  workbench/            useWorkbench（书库状态、快照绑定）、document-store（host 适配）
+  components/           外壳、对话框与 EditorMount 等组件
+    desktop/            桌面顶栏、侧栏、标签、路径栏、工具轨与状态栏
+    mobile/             移动端页面视图、列表行、编辑栏与底部 sheet
+    ui/                 自建基础组件（UiIcon / UiButton / UiIconButton / UiMenu / UiSheet / PaneSeparator）
+  styles/               主题 token 与 base / ui / desktop / mobile 样式
+  workbench/            状态、桌面布局、移动导航、动作、格式化与对应单测
   __tests__/            运行时单元测试
 mods/<name>/src/        官方 Mod 源码
   __tests__/            单元测试

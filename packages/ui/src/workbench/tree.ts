@@ -10,6 +10,10 @@ export function bookChapters(book: BookSummary): ChapterSummary[] {
   return [...book.chapters, ...book.volumes.flatMap((volume) => volume.chapters)];
 }
 
+export function bookChapterCount(book: BookSummary): number {
+  return bookChapters(book).length;
+}
+
 export function allChapters(tree: VaultTree | null): ChapterSummary[] {
   return (tree?.books ?? []).flatMap(bookChapters);
 }
@@ -99,55 +103,14 @@ export function findDirectory(
   return undefined;
 }
 
-/** Locate the ordinary directory that directly owns `relPath`. */
-export function directoryParent(tree: VaultTree | null, relPath: string): string | null {
-  if (!tree) {
-    return null;
-  }
-  const contains = (
-    dirs: readonly DirectorySummary[],
-    owner: string | null,
-  ): string | null | undefined => {
-    for (const dir of dirs) {
-      if (dir.relPath === relPath) {
-        return owner;
-      }
-      if (
-        dir.documents.some((doc) => doc.relPath === relPath) ||
-        [...dir.directories].some((child) => child.relPath === relPath)
-      ) {
-        return dir.relPath;
-      }
-      const nested = contains(dir.directories, dir.relPath);
-      if (nested !== undefined) {
-        return nested;
-      }
-    }
-    return undefined;
-  };
-  const rootResult = contains(tree.directories, null);
-  if (rootResult !== undefined) {
-    return rootResult;
-  }
-  for (const book of tree.books) {
-    const result = contains(book.directories, book.relPath);
-    if (result !== undefined) {
-      return result;
-    }
-  }
-  return null;
-}
-
-export interface TreeRow {
-  readonly kind: "book" | "volume" | "chapter" | "directory" | "document";
-  readonly relPath: string;
-  readonly title: string;
-  readonly bookRelPath?: string;
-  readonly volumeName?: string;
-  readonly fileName?: string;
-}
-
 export function pathBasename(relPath: string): string {
   const index = relPath.lastIndexOf("/");
   return index === -1 ? relPath : relPath.slice(index + 1);
+}
+
+/** Book that owns `relPath`, including chapters/documents below it. */
+export function findBookForPath(tree: VaultTree | null, relPath: string): BookSummary | undefined {
+  return tree?.books.find(
+    (book) => relPath === book.relPath || relPath.startsWith(`${book.relPath}/`),
+  );
 }

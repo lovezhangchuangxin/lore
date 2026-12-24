@@ -1,5 +1,7 @@
 import { nextTick, onBeforeUnmount, onMounted, type Ref } from "vue";
 
+import { isImeComposing } from "../ime";
+
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
@@ -12,7 +14,7 @@ export function useModalFocus(root: Ref<HTMLElement | null>, onClose: () => void
 
   function onKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape") {
-      if (event.isComposing || event.keyCode === 229) {
+      if (isImeComposing(event)) {
         return;
       }
       event.preventDefault();

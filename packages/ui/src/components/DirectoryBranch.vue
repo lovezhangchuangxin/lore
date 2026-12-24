@@ -4,38 +4,31 @@ import type { DirectorySummary, DocumentSummary } from "@loreapp/host";
 
 import { directoryTarget, documentTarget, type EntryTarget } from "../workbench/actions";
 import { useWorkbench } from "../workbench/useWorkbench";
+import UiIcon from "./ui/UiIcon.vue";
+import EntryMenu from "./desktop/EntryMenu.vue";
 
 const { activeId } = useWorkbench();
 
 const props = defineProps<{
   directory: DirectorySummary;
   bookRelPath?: string;
-  ownerRelPath: string | null;
 }>();
 const emit = defineEmits<{
   selectDocument: [document: DocumentSummary];
-  action: [target: EntryTarget];
+  action: [target: EntryTarget, actionId: string];
 }>();
 const expanded = ref(true);
 
-function emitDirectoryAction(): void {
-  emit(
-    "action",
-    directoryTarget(props.directory, {
-      bookRelPath: props.bookRelPath,
-      parentRelPath: props.ownerRelPath,
-    }),
-  );
+function directoryTargetValue(): EntryTarget {
+  return directoryTarget(props.directory);
 }
 
-function emitDocumentAction(document: DocumentSummary): void {
-  emit(
-    "action",
-    documentTarget(document, {
-      bookRelPath: props.bookRelPath,
-      parentRelPath: props.directory.relPath,
-    }),
-  );
+function documentTargetValue(document: DocumentSummary): EntryTarget {
+  return documentTarget(document);
+}
+
+function forwardAction(target: EntryTarget, actionId: string): void {
+  emit("action", target, actionId);
 }
 </script>
 
@@ -48,19 +41,16 @@ function emitDocumentAction(document: DocumentSummary): void {
         :aria-expanded="expanded"
         @click="expanded = !expanded"
       >
-        <span class="lore-tree-chevron" :class="{ open: expanded }">›</span>
+        <UiIcon
+          class="lore-tree-chevron"
+          :class="{ open: expanded }"
+          name="chevron-right"
+          :size="14"
+        />
+        <UiIcon class="lore-tree-icon" :name="expanded ? 'folder-open' : 'folder'" :size="16" />
         <span class="lore-tree-label">{{ directory.name }}</span>
       </button>
-      <button
-        type="button"
-        class="lore-row-more"
-        aria-label="更多操作"
-        :aria-description="`更多操作：${directory.name}`"
-        :title="`更多操作：${directory.name}`"
-        @click="emitDirectoryAction"
-      >
-        ⋯
-      </button>
+      <EntryMenu :target="directoryTargetValue()" @action="forwardAction" />
     </div>
     <ul v-if="expanded" class="lore-tree-list">
       <DirectoryBranch
@@ -68,9 +58,8 @@ function emitDocumentAction(document: DocumentSummary): void {
         :key="child.relPath"
         :directory="child"
         :book-rel-path="bookRelPath"
-        :owner-rel-path="directory.relPath"
         @select-document="emit('selectDocument', $event)"
-        @action="emit('action', $event)"
+        @action="forwardAction"
       />
       <li v-for="document in directory.documents" :key="document.relPath" class="lore-tree-doc">
         <div class="lore-tree-row">
@@ -78,22 +67,14 @@ function emitDocumentAction(document: DocumentSummary): void {
             type="button"
             class="lore-tree-main lore-document-item"
             :class="{ active: activeId === document.relPath }"
+            :aria-current="activeId === document.relPath ? 'page' : undefined"
             :title="document.fileName"
             @click="emit('selectDocument', document)"
           >
-            <span aria-hidden="true">▤</span>
+            <UiIcon class="lore-tree-icon" name="file-text" :size="16" />
             <span class="lore-tree-label">{{ document.title }}</span>
           </button>
-          <button
-            type="button"
-            class="lore-row-more"
-            aria-label="更多操作"
-            :aria-description="`更多操作：${document.title}`"
-            :title="`更多操作：${document.title}`"
-            @click="emitDocumentAction(document)"
-          >
-            ⋯
-          </button>
+          <EntryMenu :target="documentTargetValue(document)" @action="forwardAction" />
         </div>
       </li>
     </ul>

@@ -1,0 +1,312 @@
+import { computed, ref, watch } from "vue";
+
+import type { BookSummary, ChapterSummary, DocumentSummary, DirectorySummary } from "@loreapp/host";
+
+import { getWorkbenchRuntime } from "../runtime";
+import { parseReadBlocks } from "./read-blocks";
+import { bookChapters, findBookForPath, findDirectory, mapPath, pathAffected } from "./tree";
+import { useWorkbench } from "./useWorkbench";
+
+export type MobileScreen =
+  | { readonly name: "library" }
+  | { readonly name: "book"; readonly bookRelPath: string }
+  | { readonly name: "folder"; readonly folderRelPath: string }
+  | { readonly name: "chapter" }
+  | { readonly name: "document"; readonly docRelPath: string };
+
+/**
+ * Mobile stack navigation. Desktop keeps its three-pane workspace, while the
+ * phone shell moves through library → book/folder/chapter/document pages.
+ */
+export function useMobileNavigation() {
+  const workbench = useWorkbench();
+  const {
+    busy,
+    tree,
+    pathChange,
+    activeId,
+    activeTab,
+    tabs,
+    contentRevision,
+    docFor,
+    lastCreatedPath,
+  } = workbench;
+  const runtime = getWorkbenchRuntime();
+
+  const routeStack = ref<MobileScreen[]>([{ name: "library" }]);
+  const bookRelPath = ref<string | null>(null);
+  const readMode = ref(false);
+  const readRevision = ref(0);
+  const tocOpen = ref(false);
+  const tocSection = ref<"toc" | "open">("toc");
+  const openTabsOpen = ref(false);
+
+  const screen = computed<MobileScreen>(
+    () => routeStack.value[routeStack.value.length - 1] ?? { name: "library" },
+  );
+  const selectedBook = computed<BookSummary | undefined>(() => {
+    if (bookRelPath.value === null) return undefined;
+    return tree.value?.books.find((book) => book.relPath === bookRelPath.value);
+  });
+  const selectedFolder = computed<DirectorySummary | undefined>(() => {
+    if (screen.value.name !== "folder") return undefined;
+    return findDirectory(tree.value, screen.value.folderRelPath);
+  });
+  const flatChapters = computed<ChapterSummary[]>(() => {
+    const book = selectedBook.value;
+    return book ? bookChapters(book) : [];
+  });
+  const readBlocks = computed(() => {
+    if (!readMode.value) return [];
+    void contentRevision.value;
+    void readRevision.value;
+    const id = activeTab.value?.id;
+    return parseReadBlocks(id ? docFor(id) : "");
+  });
+
+  function hideKeyboard(): void {
+    runtime.editorCore.blurContent();
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      (active.isContentEditable || active.tagName === "INPUT" || active.tagName === "TEXTAREA")
+    ) {
+      active.blur();
+    }
+    if (document.documentElement.dataset.imeVisible === "true") {
+      document.documentElement.dataset.imeVisible = "false";
+    }
+  }
+
+  function navigate(route: MobileScreen): void {
+    routeStack.value = [...routeStack.value, route];
+  }
+
+  function replaceScreen(route: MobileScreen): void {
+    const stack = routeStack.value;
+    routeStack.value = stack.length === 0 ? [route] : [...stack.slice(0, -1), route];
+  }
+
+  function goBack(): void {
+    routeStack.value =
+      routeStack.value.length > 1 ? routeStack.value.slice(0, -1) : [{ name: "library" }];
+  }
+
+  function syncBookFromChapter(id: string): void {
+    const book = findBookForPath(tree.value, id);
+    if (book) bookRelPath.value = book.relPath;
+  }
+
+  function reconcilePathChange(): void {
+    const change = pathChange.value;
+    if (!change) return;
+    const mapRoute = (route: MobileScreen): MobileScreen | null => {
+      if (route.name === "book") {
+        if (!pathAffected(route.bookRelPath, change.from)) return route;
+        return change.to === null
+          ? null
+          : { name: "book", bookRelPath: mapPath(route.bookRelPath, change.from, change.to) };
+      }
+      if (route.name === "folder") {
+        if (!pathAffected(route.folderRelPath, change.from)) return route;
+        return change.to === null
+          ? null
+          : {
+              name: "folder",
+              folderRelPath: mapPath(route.folderRelPath, change.from, change.to),
+            };
+      }
+      if (route.name === "document") {
+        if (!pathAffected(route.docRelPath, change.from)) return route;
+        return change.to === null
+          ? null
+          : { name: "document", docRelPath: mapPath(route.docRelPath, change.from, change.to) };
+      }
+      if (
+        route.name === "chapter" &&
+        change.to === null &&
+        pathAffected(activeId.value ?? "", change.from)
+      ) {
+        return null;
+      }
+      return route;
+    };
+    const mapped = routeStack.value
+      .map(mapRoute)
+      .filter((route): route is MobileScreen => route !== null);
+    routeStack.value = mapped.length > 0 ? mapped : [{ name: "library" }];
+    if (bookRelPath.value !== null && pathAffected(bookRelPath.value, change.from)) {
+      bookRelPath.value =
+        change.to === null ? null : mapPath(bookRelPath.value, change.from, change.to);
+    }
+  }
+
+  watch(pathChange, (change) => {
+    if (change) reconcilePathChange();
+  });
+
+  watch(
+    () => [activeTab.value?.id ?? null, activeTab.value?.kind ?? null, busy.value] as const,
+    ([id, kind, isBusy]) => {
+      if (isBusy) return;
+      const current = screen.value;
+      if (id === null) {
+        if (current.name === "chapter" || current.name === "document") {
+          routeStack.value = [{ name: "library" }];
+        }
+        return;
+      }
+      if (current.name === "document" && kind !== "document") {
+        if (kind === "chapter") syncBookFromChapter(id);
+        replaceScreen({ name: "chapter" });
+      } else if (current.name === "chapter" && kind !== "chapter") {
+        replaceScreen({ name: "document", docRelPath: id });
+      } else if (current.name === "document" && kind === "document" && current.docRelPath !== id) {
+        replaceScreen({ name: "document", docRelPath: id });
+      } else if (current.name === "chapter" && kind === "chapter") {
+        syncBookFromChapter(id);
+      }
+    },
+  );
+
+  function openBook(book: BookSummary): void {
+    bookRelPath.value = book.relPath;
+    navigate({ name: "book", bookRelPath: book.relPath });
+  }
+
+  function openFolder(folder: DirectorySummary): void {
+    navigate({ name: "folder", folderRelPath: folder.relPath });
+  }
+
+  async function openChapter(chapter: ChapterSummary): Promise<void> {
+    const book = findBookForPath(tree.value, chapter.relPath);
+    if (book) bookRelPath.value = book.relPath;
+    await workbench.selectChapter(chapter);
+    if (activeId.value === chapter.relPath) {
+      tocOpen.value = false;
+      openTabsOpen.value = false;
+      if (screen.value.name !== "chapter") navigate({ name: "chapter" });
+    }
+  }
+
+  async function openDocument(document: DocumentSummary): Promise<void> {
+    const ok = await workbench.openEntry(document.relPath, document.title);
+    if (ok && activeId.value === document.relPath) {
+      navigate({ name: "document", docRelPath: document.relPath });
+    }
+  }
+
+  async function continueBook(book: BookSummary): Promise<void> {
+    const chapters = bookChapters(book);
+    const active = activeTab.value;
+    const target = chapters.find((chapter) => chapter.relPath === active?.id) ?? chapters[0];
+    if (target) await openChapter(target);
+  }
+
+  function openCreatedDocument(): void {
+    if (activeId.value !== null && activeId.value === lastCreatedPath.value) {
+      navigate({ name: "document", docRelPath: activeId.value });
+    }
+  }
+
+  function openCreatedChapter(): void {
+    if (activeId.value !== null && activeId.value === lastCreatedPath.value) {
+      syncBookFromChapter(activeId.value);
+      navigate({ name: "chapter" });
+    }
+  }
+
+  function backToLibrary(): void {
+    hideKeyboard();
+    routeStack.value = [{ name: "library" }];
+    tocOpen.value = false;
+    openTabsOpen.value = false;
+  }
+
+  function backToBook(): void {
+    hideKeyboard();
+    if (routeStack.value.length > 1) {
+      const previous = routeStack.value[routeStack.value.length - 2];
+      if (previous?.name === "book") {
+        goBack();
+        tocOpen.value = false;
+        return;
+      }
+    }
+    if (bookRelPath.value !== null) {
+      routeStack.value = [{ name: "library" }, { name: "book", bookRelPath: bookRelPath.value }];
+    } else {
+      routeStack.value = [{ name: "library" }];
+    }
+    tocOpen.value = false;
+  }
+
+  function toggleReadMode(): void {
+    readMode.value = !readMode.value;
+    if (readMode.value) {
+      hideKeyboard();
+      readRevision.value += 1;
+    }
+  }
+
+  function toggleToc(): void {
+    if (!tocOpen.value) hideKeyboard();
+    tocOpen.value = !tocOpen.value;
+    openTabsOpen.value = false;
+    if (tocOpen.value && tabs.value.length === 0) tocSection.value = "toc";
+  }
+
+  function toggleOpenTabs(): void {
+    if (!openTabsOpen.value) hideKeyboard();
+    openTabsOpen.value = !openTabsOpen.value;
+    tocOpen.value = false;
+  }
+
+  async function switchToTab(id: string): Promise<void> {
+    workbench.activateTab(id);
+    tocOpen.value = false;
+    openTabsOpen.value = false;
+    const tab = tabs.value.find((item) => item.id === id);
+    if (!tab) return;
+    if (tab.kind === "chapter") {
+      syncBookFromChapter(id);
+      if (screen.value.name !== "chapter") replaceScreen({ name: "chapter" });
+    } else if (screen.value.name !== "document" || screen.value.docRelPath !== id) {
+      replaceScreen({ name: "document", docRelPath: id });
+    }
+  }
+
+  function closeOpenTab(id: string): void {
+    workbench.closeTab(id);
+    tocOpen.value = false;
+    openTabsOpen.value = false;
+  }
+
+  return {
+    screen,
+    selectedBook,
+    selectedFolder,
+    flatChapters,
+    readBlocks,
+    readMode,
+    tocOpen,
+    tocSection,
+    openTabsOpen,
+    hideKeyboard,
+    goBack,
+    openBook,
+    openFolder,
+    openChapter,
+    openDocument,
+    continueBook,
+    openCreatedDocument,
+    openCreatedChapter,
+    backToLibrary,
+    backToBook,
+    toggleReadMode,
+    toggleToc,
+    toggleOpenTabs,
+    switchToTab,
+    closeOpenTab,
+  };
+}

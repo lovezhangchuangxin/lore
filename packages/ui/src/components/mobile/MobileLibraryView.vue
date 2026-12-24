@@ -1,0 +1,148 @@
+<script setup lang="ts">
+import { computed } from "vue";
+
+import type { BookSummary, DirectorySummary, DocumentSummary, VaultTree } from "@loreapp/host";
+
+import { getWorkbenchRuntime } from "../../runtime";
+import { directoryTarget, documentTarget, type EntryTarget } from "../../workbench/actions";
+import { bookChapterCount } from "../../workbench/tree";
+import MobileEntryRow from "./MobileEntryRow.vue";
+import MobileTopbar from "./MobileTopbar.vue";
+import UiIcon from "../ui/UiIcon.vue";
+import UiIconButton from "../ui/UiIconButton.vue";
+
+const props = defineProps<{
+  tree: VaultTree | null;
+  vaultPath: string | null;
+  busy: boolean;
+  loading: boolean;
+  hasPanels: boolean;
+}>();
+
+const emit = defineEmits<{
+  openRootMenu: [];
+  chooseVault: [];
+  togglePanel: [];
+  newBook: [];
+  importBook: [];
+  newDocument: [];
+  importDocument: [];
+  openBook: [book: BookSummary];
+  openFolder: [folder: DirectorySummary];
+  openDocument: [document: DocumentSummary];
+  action: [target: EntryTarget];
+}>();
+
+const runtime = getWorkbenchRuntime();
+const { SlotList } = runtime.slots;
+const librarySlotProps = computed(() => ({ vaultPath: props.vaultPath ?? "" }));
+
+function folderAction(folder: DirectorySummary): void {
+  emit("action", directoryTarget(folder));
+}
+
+function documentAction(document: DocumentSummary): void {
+  emit("action", documentTarget(document));
+}
+</script>
+
+<template>
+  <MobileTopbar brand>
+    <SlotList name="shell.topbar.actions" :slot-props="{ shell: 'mobile' }" />
+    <UiIconButton
+      label="新建或导入"
+      title="新建或导入"
+      :disabled="busy || loading"
+      @click="emit('openRootMenu')"
+    >
+      <UiIcon name="plus" :size="20" />
+    </UiIconButton>
+    <UiIconButton
+      label="切换书库"
+      title="切换书库"
+      :disabled="loading || busy"
+      @click="emit('chooseVault')"
+    >
+      <UiIcon name="folder-open" :size="19" />
+    </UiIconButton>
+    <UiIconButton v-if="hasPanels" label="辅助面板" title="辅助面板" @click="emit('togglePanel')">
+      <UiIcon name="panel-right" :size="19" />
+    </UiIconButton>
+  </MobileTopbar>
+
+  <main class="lore-mobile-page">
+    <section class="lore-mobile-section">
+      <div class="lore-mobile-section-head">
+        <h2>书籍</h2>
+        <button type="button" class="lore-link-button" @click="emit('newBook')">新建书</button>
+      </div>
+      <div v-if="!tree || tree.books.length === 0" class="lore-mobile-empty">
+        书库里还没有书。
+        <button type="button" class="lore-link-button" @click="emit('newBook')">新建书</button>
+        或
+        <button type="button" class="lore-link-button" @click="emit('importBook')">导入 TXT</button
+        >。
+      </div>
+      <div v-else class="lore-mobile-bookshelf">
+        <button
+          v-for="book in tree.books"
+          :key="book.relPath"
+          type="button"
+          class="lore-mobile-book-card"
+          @click="emit('openBook', book)"
+        >
+          <span class="lore-mobile-book-cover">{{ book.name.slice(0, 1) }}</span>
+          <span class="lore-mobile-book-meta">
+            <span class="lore-mobile-book-name">{{ book.name }}</span>
+            <span class="lore-mobile-book-count">{{ bookChapterCount(book) }} 章</span>
+          </span>
+        </button>
+      </div>
+    </section>
+
+    <section class="lore-mobile-section">
+      <div class="lore-mobile-section-head">
+        <h2>文档</h2>
+        <button type="button" class="lore-link-button" @click="emit('newDocument')">
+          新建文档
+        </button>
+      </div>
+      <div
+        v-if="!tree || (tree.directories.length === 0 && tree.documents.length === 0)"
+        class="lore-mobile-empty"
+      >
+        还没有普通目录或文档。
+        <button type="button" class="lore-link-button" @click="emit('newDocument')">
+          新建文档
+        </button>
+        或
+        <button type="button" class="lore-link-button" @click="emit('importDocument')">
+          导入文档</button
+        >。
+      </div>
+      <ul v-else class="lore-mobile-doc-list">
+        <MobileEntryRow
+          v-for="folder in tree.directories"
+          :key="folder.relPath"
+          :label="folder.name"
+          icon="folder"
+          action-label="更多操作"
+          :action-title="`更多操作：${folder.name}`"
+          @select="emit('openFolder', folder)"
+          @action="folderAction(folder)"
+        />
+        <MobileEntryRow
+          v-for="document in tree.documents"
+          :key="document.relPath"
+          :label="document.title"
+          icon="file-text"
+          action-label="更多操作"
+          :action-title="`更多操作：${document.title}`"
+          @select="emit('openDocument', document)"
+          @action="documentAction(document)"
+        />
+      </ul>
+    </section>
+    <SlotList name="library.page.sections" :slot-props="librarySlotProps" />
+  </main>
+</template>

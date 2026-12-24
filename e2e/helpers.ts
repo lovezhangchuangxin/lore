@@ -75,6 +75,26 @@ export function tab(page: Page, title: string) {
   return page.locator(".lore-tab").filter({ hasText: title });
 }
 
+/** Open a desktop sidebar create/import menu and pick one item. */
+export async function chooseSidebarMenu(
+  page: Page,
+  trigger: "新建" | "导入",
+  item: string,
+): Promise<void> {
+  await page.locator(".lore-sidebar-toolbar").getByRole("button", { name: trigger }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: item, exact: true }).click();
+}
+
+/** Open a row's "更多操作" anchored menu and choose one action. */
+export async function chooseRowAction(
+  page: Page,
+  scope: ReturnType<Page["locator"]>,
+  item: string,
+): Promise<void> {
+  await scope.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: item, exact: true }).click();
+}
+
 export function scrollTop(page: Page): Promise<number> {
   return page.locator(".cm-scroller").evaluate((el) => el.scrollTop);
 }

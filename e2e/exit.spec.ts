@@ -11,7 +11,7 @@ import { chooseMockVault, mockEmit, mockState, setConflictNext } from "./helpers
 test("关窗前先保存未落盘修改，重复关闭请求只执行一次", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   await page.keyboard.type("关窗前");
   await expect(page.locator(".lore-status-save")).toHaveText("未保存");
 
@@ -31,7 +31,7 @@ test("关窗前先保存未落盘修改，重复关闭请求只执行一次", as
 test("桌面退出事件先保存，重复触发只退出一次", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   await page.keyboard.type("退出前");
   await expect(page.locator(".lore-status-save")).toHaveText("未保存");
 
@@ -50,7 +50,7 @@ test("桌面退出事件先保存，重复触发只退出一次", async ({ page 
 test("关窗时保存失败会留在应用并显示原因，处理后可以再关闭", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   await page.keyboard.type("不能丢");
   await expect(page.locator(".lore-status-save")).toHaveText("未保存");
   await setConflictNext(page);
@@ -82,7 +82,7 @@ test("关窗时保存失败会留在应用并显示原因，处理后可以再�
 test("编码转换确认阻止关窗，保留现有弹窗交互", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第2章 夜雨" }).click();
+  await page.getByRole("button", { name: "第2章 夜雨", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第2章 夜雨");
   await page.keyboard.type("改");
   await expect(page.locator(".lore-status-save")).toHaveText("未保存");

@@ -6,7 +6,7 @@ import { DOCUMENT_END_KEY, UNDO_KEY, chooseMockVault, mockState, scrollTop, tab 
 test("输入法组字不会破坏章节装饰后的正文", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第3章 输入法测试" }).click();
+  await page.getByRole("button", { name: "第3章 输入法测试", exact: true }).click();
 
   const content = page.locator(".cm-content");
   await expect(content).toBeVisible();
@@ -47,9 +47,9 @@ test("切换标签后各章保留自己的撤销记录和滚动位置", async ({
   await installTauriMock(page);
   await chooseMockVault(page);
 
-  await page.getByRole("button", { name: "第1章 初入" }).click();
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   await page.keyboard.type("甲");
-  await page.getByRole("button", { name: "第5章 长夜" }).click();
+  await page.getByRole("button", { name: "第5章 长夜", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第5章 长夜");
   // A long chapter first opens at the top with its caret on the first body
   // line; jump to the end to continue writing there for this scenario.
@@ -98,7 +98,7 @@ test("切换标签后各章保留自己的撤销记录和滚动位置", async ({
 test("首次打开的章节从顶部开始显示", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
-  await page.getByRole("button", { name: "第5章 长夜" }).click();
+  await page.getByRole("button", { name: "第5章 长夜", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第5章 长夜");
   await page.locator(".cm-scroller").evaluate((el) => {
     el.scrollTop = 1500;
@@ -107,7 +107,7 @@ test("首次打开的章节从顶部开始显示", async ({ page }) => {
 
   // A chapter shown for the first time starts at its beginning, not where the
   // previous one happened to be scrolled to.
-  await page.getByRole("button", { name: "第6章 再长" }).click();
+  await page.getByRole("button", { name: "第6章 再长", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("第6章 再长");
   await expect.poll(() => scrollTop(page)).toBe(0);
   await expect(page.locator(".cm-content")).toContainText("再长第1段");

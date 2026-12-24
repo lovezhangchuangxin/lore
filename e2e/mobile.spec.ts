@@ -46,7 +46,7 @@ test.describe("移动端外壳", () => {
     await page.getByRole("button", { name: "目录" }).click();
     const sheet = page.getByRole("dialog", { name: "章节目录" });
     await expect(sheet).toBeVisible();
-    await sheet.getByRole("button", { name: "第2章 夜雨" }).click();
+    await sheet.getByRole("button", { name: "第2章 夜雨", exact: true }).click();
     await expect(reading).toContainText("第2章 夜雨");
     await expect(page.getByRole("button", { name: "切换到写作模式" })).toBeVisible();
     await page.getByRole("button", { name: "切换到写作模式" }).click();
@@ -56,6 +56,28 @@ test.describe("移动端外壳", () => {
     await expect(page.getByRole("heading", { name: "目录" })).toBeVisible();
     await page.getByRole("button", { name: "返回书库" }).click();
     await expect(page.getByRole("heading", { name: "书籍" })).toBeVisible();
+  });
+
+  test("目录 sheet 锁定焦点，Escape 关闭后焦点回到目录按钮", async ({ page }) => {
+    await installTauriMock(page);
+    await chooseMockVault(page);
+    await page.locator(".lore-mobile-book-card").click();
+    await page.getByRole("button", { name: "继续写作" }).click();
+    await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
+    const tocButton = page.getByRole("button", { name: "目录", exact: true });
+    await tocButton.click();
+    const sheet = page.getByRole("dialog", { name: "章节目录" });
+    await expect(sheet).toBeVisible();
+    for (let index = 0; index < 5; index += 1) {
+      await page.keyboard.press("Tab");
+      const insideSheet = await page.evaluate(
+        () => document.activeElement?.closest('[role="dialog"]') !== null,
+      );
+      expect(insideSheet).toBe(true);
+    }
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(tocButton).toBeFocused();
   });
 
   test("目录 sheet 的“已打开”里可以切换和关闭章节", async ({ page }) => {
@@ -68,7 +90,7 @@ test.describe("移动端外壳", () => {
     await page.getByRole("button", { name: "目录", exact: true }).click();
     await page
       .getByRole("dialog", { name: "章节目录" })
-      .getByRole("button", { name: "第2章 夜雨" })
+      .getByRole("button", { name: "第2章 夜雨", exact: true })
       .click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第2章 夜雨");
 

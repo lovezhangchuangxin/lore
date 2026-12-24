@@ -71,29 +71,32 @@ export const chapterExtensions: Extension = EditorView.theme({
   "&": {
     height: "100%",
     fontSize: "var(--lore-editor-font-size, 18px)",
-    color: "var(--lore-fg, #1f2328)",
+    color: "var(--lore-fg, #191c1e)",
     backgroundColor: "transparent",
   },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": {
-    fontFamily:
-      'var(--lore-editor-font, "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif)',
-    lineHeight: "var(--lore-editor-line-height, 1.9)",
+    fontFamily: 'var(--lore-editor-font, "LXGW WenKai", "Kaiti SC", "STKaiti", "Songti SC", serif)',
+    lineHeight: "var(--lore-editor-line-height, 1.45)",
+    letterSpacing: "var(--lore-editor-letter-spacing, 0.2px)",
     overflow: "auto",
     overscrollBehavior: "contain",
   },
   ".cm-content": {
-    maxWidth: "760px",
+    maxWidth: "900px",
     margin: "0 auto",
-    padding: "var(--lore-editor-padding, 56px 64px 160px)",
-    caretColor: "var(--lore-accent, #7c3aed)",
+    padding: "var(--lore-editor-padding, 42px 52px 160px)",
+    caretColor: "var(--lore-caret, rgba(25, 28, 30, 0.82))",
   },
   ".cm-line": { padding: "0" },
+  ".cm-line:not(.cm-chapter-title):not(.cm-chapter-h2):not(.cm-chapter-h3)": {
+    textIndent: "2em",
+  },
   ".cm-line.cm-chapter-title": {
-    fontSize: "1.5em",
+    fontSize: "1.3em",
     fontWeight: "700",
-    textAlign: "center",
-    lineHeight: "1.7",
+    textAlign: "left",
+    lineHeight: "1.2",
   },
   ".cm-line.cm-chapter-h2": { fontSize: "1.25em", fontWeight: "700" },
   ".cm-line.cm-chapter-h3": { fontSize: "1.1em", fontWeight: "700" },
@@ -109,5 +112,7 @@ export const chapterExtensions: Extension = EditorView.theme({
     {
       backgroundColor: "var(--lore-selection, rgba(124, 58, 237, 0.18))",
     },
-  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--lore-accent, #7c3aed)" },
+  ".cm-cursor, .cm-dropCursor": {
+    borderLeftColor: "var(--lore-caret, rgba(25, 28, 30, 0.82))",
+  },
 });

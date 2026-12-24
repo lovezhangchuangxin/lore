@@ -1,31 +1,25 @@
 <script setup lang="ts">
 import { ref } from "vue";
 
-import { useModalFocus } from "./modal-focus";
+import type { EntryAction } from "../../workbench/actions";
+import { useModalFocus } from "../modal-focus";
 
-export interface ActionListItem {
-  readonly id: string;
-  readonly label: string;
-  readonly danger?: boolean;
-}
-
-const props = defineProps<{
+defineProps<{
   title: string;
-  actions: readonly ActionListItem[];
-  sheet?: boolean;
+  actions: readonly EntryAction[];
 }>();
+
 const emit = defineEmits<{ select: [id: string]; cancel: [] }>();
 const dialog = ref<HTMLElement | null>(null);
 useModalFocus(dialog, () => emit("cancel"));
 </script>
 
 <template>
-  <div
-    :class="sheet ? 'lore-mobile-sheet-backdrop' : 'lore-modal-backdrop'"
-    @click.self="emit('cancel')"
-  >
+  <div class="lore-mobile-sheet-backdrop" @click.self="emit('cancel')">
     <div
-      :class="sheet ? 'lore-mobile-sheet lore-action-sheet' : 'lore-modal lore-action-dialog'"
+      ref="dialog"
+      tabindex="-1"
+      class="lore-mobile-sheet lore-action-sheet"
       role="dialog"
       aria-modal="true"
       :aria-label="title"

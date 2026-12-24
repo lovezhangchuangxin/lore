@@ -1,0 +1,156 @@
+@font-face {
+  font-family: "Lore Brand";
+  src: url("../assets/fonts/LXGWWenKai-Brand.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+/* Full LXGW WenKai for the writing/reading surface (OFL-1.1, same license file). */
+@font-face {
+  font-family: "LXGW WenKai";
+  src: url("../assets/fonts/LXGWWenKai-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+/*
+ * Visual tokens mirror the reference Lore desktop theme (seed #5D87B8 for
+ * light, #8FB4DD for dark). Existing --lore-* names remain the public layer
+ * that Mods and the editor kernel may override; new component CSS consumes
+ * only these variables.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Material-derived reference palette, light */
+  --lore-primary: #37618e;
+  --lore-on-primary: #ffffff;
+  --lore-primary-container: #d2e4ff;
+  --lore-on-primary-container: #1a4975;
+  --lore-secondary: #51606f;
+  --lore-secondary-container: #d7e3f8;
+  --lore-on-secondary-container: #3c4858;
+  --lore-surface: #fcfbf9;
+  --lore-surface-lowest: #ffffff;
+  --lore-surface-low: #f7f6f3;
+  --lore-surface-container: #f1f0ed;
+  --lore-surface-high: #ecebe8;
+  --lore-surface-highest: #e6e5e2;
+  --lore-on-surface: #191c1e;
+  --lore-on-surface-variant: #41484d;
+  --lore-outline: #72777f;
+  --lore-outline-variant: #e7e5e1;
+  --lore-inverse-surface: #2e3133;
+  --lore-on-inverse-surface: #eff1f3;
+  --lore-error: #ba1a1a;
+  --lore-on-error: #ffffff;
+  --lore-error-container: #ffdad6;
+  --lore-on-error-container: #93000a;
+  --lore-success: #2e7d5b;
+  --lore-warning: #b26500;
+
+  /* Public aliases used by the shell, editor kernel and Mods */
+  --lore-bg: var(--lore-surface);
+  --lore-sidebar-bg: var(--lore-surface-low);
+  --lore-rail-bg: var(--lore-surface-low);
+  --lore-border: var(--lore-outline-variant);
+  --lore-fg: var(--lore-on-surface);
+  --lore-muted: #41484d;
+  --lore-accent: var(--lore-primary);
+  --lore-on-accent: var(--lore-on-primary);
+  --lore-accent-soft: color-mix(in srgb, var(--lore-primary) 10%, transparent);
+  --lore-accent-container: var(--lore-primary-container);
+  --lore-on-accent-container: var(--lore-on-primary-container);
+  --lore-danger: var(--lore-error);
+  --lore-on-danger: var(--lore-on-error);
+  --lore-danger-soft: var(--lore-error-container);
+  --lore-hover: rgb(25 28 30 / 5.5%);
+  --lore-pressed: rgb(25 28 30 / 9%);
+  --lore-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+  --lore-card-shadow: 0 2px 10px rgb(25 28 30 / 4%);
+  --lore-selection: rgb(55 97 142 / 28%);
+  --lore-caret: rgb(25 28 30 / 82%);
+  --lore-scrim: rgb(0 0 0 / 38%);
+  /* Native Android window insets (set on <html>) win when larger than WebView env(). */
+  --lore-safe-top: max(var(--lore-inset-top, 0px), env(safe-area-inset-top, 0px));
+  --lore-safe-right: max(var(--lore-inset-right, 0px), env(safe-area-inset-right, 0px));
+  --lore-safe-bottom: max(var(--lore-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --lore-safe-left: max(var(--lore-inset-left, 0px), env(safe-area-inset-left, 0px));
+
+  /* Shape, density and motion */
+  --lore-radius-xs: 4px;
+  --lore-radius-sm: 5px;
+  --lore-radius-md: 8px;
+  --lore-radius-lg: 10px;
+  --lore-radius-xl: 14px;
+  --lore-topbar-height: 46px;
+  --lore-tabs-height: 38px;
+  --lore-pathbar-height: 38px;
+  --lore-statusbar-height: 34px;
+  --lore-sidebar-footer-height: 34px;
+  --lore-mobile-topbar-height: 52px;
+  --lore-motion-fast: 120ms;
+  --lore-motion-normal: 180ms;
+  --lore-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Typography */
+  --lore-font-ui:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --lore-font-brand: "Lore Brand", "LXGW WenKai", "PingFang SC", sans-serif;
+  --lore-font-size-xs: 11px;
+  --lore-font-size-sm: 12px;
+  --lore-font-size-md: 13px;
+  --lore-font-size-lg: 14px;
+  --lore-font-size-title: 17px;
+
+  /* Editor defaults mirror the reference writing view (18px / 1.45 / 900px,
+     LXGW WenKai, 2em first-line indent). Mods and future settings may override. */
+  --lore-editor-font: "LXGW WenKai", "Kaiti SC", "STKaiti", "BiauKaiTC", Kai, "Songti SC", serif;
+  --lore-editor-font-size: 18px;
+  --lore-editor-line-height: 1.45;
+  --lore-editor-letter-spacing: 0.2px;
+  --lore-editor-padding: 42px 52px 160px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lore-primary: #9dcafc;
+    --lore-on-primary: #003258;
+    --lore-primary-container: #144a74;
+    --lore-on-primary-container: #d2e4ff;
+    --lore-secondary: #bac8da;
+    --lore-secondary-container: #3b4857;
+    --lore-on-secondary-container: #d4e4f6;
+    --lore-surface: #191a1c;
+    --lore-surface-lowest: #151618;
+    --lore-surface-low: #202124;
+    --lore-surface-container: #27282c;
+    --lore-surface-high: #303237;
+    --lore-surface-highest: #3b3d42;
+    --lore-on-surface: #e0e2e8;
+    --lore-on-surface-variant: #c2c7ce;
+    --lore-outline: #8c9199;
+    --lore-outline-variant: #34363b;
+    --lore-inverse-surface: #e0e2e8;
+    --lore-on-inverse-surface: #2e3133;
+    --lore-error: #ffb4ab;
+    --lore-on-error: #690005;
+    --lore-error-container: #93000a;
+    --lore-on-error-container: #ffdad6;
+    --lore-success: #6fbf8e;
+    --lore-warning: #e0a04a;
+
+    --lore-muted: #aab0b7;
+    --lore-accent-soft: color-mix(in srgb, var(--lore-primary) 15%, transparent);
+    --lore-hover: rgb(226 226 229 / 7%);
+    --lore-pressed: rgb(226 226 229 / 11%);
+    --lore-shadow: 0 10px 28px rgb(0 0 0 / 48%);
+    --lore-card-shadow: 0 4px 14px rgb(0 0 0 / 34%);
+    --lore-selection: rgb(155 199 248 / 28%);
+    --lore-caret: rgb(226 226 229 / 82%);
+    --lore-scrim: rgb(0 0 0 / 58%);
+  }
+}

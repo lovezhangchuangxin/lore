@@ -8,7 +8,7 @@
 | [native-feel.md](native-feel.md)                 | 原生手感的维度、指标与必须使用的系统能力                                   | 发版必过                    |
 | [ime-matrix.md](ime-matrix.md)                   | 中文输入法真机测试矩阵与已知风险                                           | **首轮真机验证 + 每次发版** |
 | [performance-budgets.md](performance-budgets.md) | 启动、打字、切章、搜索、内存的预算                                         | 发版必过                    |
-| `visual-language.md`                             | 设计变量、字体、主题规范                                                   | 待写                        |
+| [visual-language.md](visual-language.md)         | 视觉变量、字体、桌面布局、自建组件与移动端视觉约定                         | 已有                        |
 
 写法要求：
 

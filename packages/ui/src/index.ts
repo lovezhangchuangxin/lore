@@ -1,4 +1,4 @@
-import "./styles.css";
+import "./styles/index.css";
 
 export { default as LoreWorkbench } from "./components/LoreWorkbench.vue";
 export { detectShellKind, type ShellKind } from "./platform";
