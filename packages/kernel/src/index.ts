@@ -20,9 +20,8 @@ export {
   type DocumentStore,
   type FlushPurpose,
   type FlushResult,
-  type SaveDocumentInput,
-  type StoredDocument,
 } from "./documents-service";
+export type { SaveDocumentInput, StoredDocument } from "./document-model";
 export {
   EditorService,
   type EditorErrorEvent,

@@ -3,17 +3,28 @@ import { Service, type Context } from "cordis";
 import type {
   DocumentEncoding,
   DocumentId,
-  DocumentPending,
-  DocumentSaveState,
   DocumentsApi,
   DocumentsEvents,
   DocumentsSnapshot,
-  DocumentStatus,
   EditorViewKind,
   EventsEmitter,
   OpenDocumentOptions,
 } from "@loreapp/mod-api";
 
+import {
+  countWords,
+  createDocRecord,
+  encodingOf,
+  errorText,
+  isConflict,
+  needsNormalization,
+  statusOf,
+  type DocRecord,
+  type PendingOpen,
+  type SaveDocumentInput,
+  type SaveOptions,
+  type StoredDocument,
+} from "./document-model";
 import type { Kernel } from "./kernel";
 
 const AUTOSAVE_DELAY_MS = 2000;
@@ -30,23 +41,6 @@ const SAVED_ENCODING: DocumentEncoding = {
   lossy: false,
 };
 
-type Timer = ReturnType<typeof setTimeout>;
-
-/** A document as read from or written to disk by the host. */
-export interface StoredDocument extends DocumentEncoding {
-  readonly content: string;
-  readonly kind: EditorViewKind;
-  readonly mtimeMs: number;
-  readonly hash: string;
-}
-
-export interface SaveDocumentInput {
-  readonly relPath: DocumentId;
-  readonly content: string;
-  /** `null` skips the on-disk change check and overwrites the file. */
-  readonly expectedMtimeMs: number | null;
-}
-
 /** File access for open documents; the shell adapts `@loreapp/host` to this. */
 export interface DocumentStore {
   open(relPath: DocumentId): Promise<StoredDocument>;
@@ -62,76 +56,6 @@ export type FlushResult = { readonly ok: true } | { readonly ok: false; readonly
 
 /** Why the shell is flushing: wording tells the user what was cancelled. */
 export type FlushPurpose = "switch-vault" | "exit";
-
-interface SaveOptions {
-  readonly overwrite: boolean;
-  readonly bypassNormalization: boolean;
-}
-
-interface DocRecord {
-  readonly id: DocumentId;
-  title: string;
-  readonly kind: EditorViewKind;
-  content: string;
-  savedContent: string;
-  mtimeMs: number;
-  hash: string;
-  encoding: DocumentEncoding;
-  normalizationAccepted: boolean;
-  statusTimer: Timer | null;
-  saveTimer: Timer | null;
-  saving: Promise<void> | null;
-  saveState: DocumentSaveState;
-  saveError: string | null;
-  conflict: boolean;
-  pending: DocumentPending | null;
-  /** Remove the tab once the pending decision is accepted. */
-  closing: boolean;
-  /** Request order of the `open` that added the tab; tabs are arranged by it. */
-  openSeq: number;
-  wordCount: number;
-  hasUnsaved: boolean;
-}
-
-interface PendingOpen {
-  /** Request order; a tab takes its place by it even when its file arrives late. */
-  readonly seq: number;
-  /** The caller, or a later one for the same path, wants the tab in front once it is open. */
-  activate: boolean;
-  /** Settles when the tab is open, or rejects when the file could not be read. */
-  done: Promise<void>;
-}
-
-function countWords(text: string): number {
-  // 口径暂按非空白字符计数；Rust 侧统一字数口径后替换（data-model §3）。
-  return text.replace(/\s/g, "").length;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** Host errors are plain `{ code, message }` objects; the kernel cannot import `@loreapp/host`. */
-function isConflict(error: unknown): boolean {
-  return (
-    typeof error === "object" && error !== null && (error as { code?: unknown }).code === "conflict"
-  );
-}
-
-function encodingOf(stored: StoredDocument): DocumentEncoding {
-  return {
-    encoding: stored.encoding,
-    newline: stored.newline,
-    bom: stored.bom,
-    lossy: stored.lossy,
-  };
-}
-
-function needsNormalization(encoding: DocumentEncoding): boolean {
-  return (
-    encoding.encoding !== "UTF-8" || encoding.newline !== "lf" || encoding.bom || encoding.lossy
-  );
-}
 
 /**
  * Cordis service holding every open document: text, saved text, mtime, autosave
@@ -381,7 +305,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     doc.wordCount = countWords(stored.content);
     this.publish();
     this.events.emit("reload", id);
-    this.events.emit("change", id, this.statusOf(doc));
+    this.events.emit("change", id, statusOf(doc));
   }
 
   /** The user accepted converting the file to UTF-8 / LF on save. */
@@ -586,28 +510,9 @@ export class DocumentsService extends Service implements DocumentsApi {
 
   // ---- Internals --------------------------------------------------------
 
-  private statusOf(doc: DocRecord): DocumentStatus {
-    return Object.freeze({
-      id: doc.id,
-      title: doc.title,
-      kind: doc.kind,
-      saveState: doc.saveState,
-      hasUnsaved: doc.hasUnsaved,
-      wordCount: doc.wordCount,
-      encoding: doc.encoding.encoding,
-      newline: doc.encoding.newline,
-      bom: doc.encoding.bom,
-      lossy: doc.encoding.lossy,
-      needsNormalization: needsNormalization(doc.encoding),
-      saveError: doc.saveError,
-      conflict: doc.conflict,
-      pending: doc.pending,
-    });
-  }
-
   private publish(): void {
     this.revision += 1;
-    const tabs = this.order.map((id) => this.statusOf(this.docs.get(id) as DocRecord));
+    const tabs = this.order.map((id) => statusOf(this.docs.get(id) as DocRecord));
     this.published = Object.freeze({
       tabs: Object.freeze(tabs),
       activeId: this.active,
@@ -624,28 +529,7 @@ export class DocumentsService extends Service implements DocumentsApi {
   }
 
   private insert(id: DocumentId, title: string, stored: StoredDocument, seq: number): DocRecord {
-    const doc: DocRecord = {
-      id,
-      title,
-      kind: stored.kind,
-      content: stored.content,
-      savedContent: stored.content,
-      mtimeMs: stored.mtimeMs,
-      hash: stored.hash,
-      encoding: encodingOf(stored),
-      normalizationAccepted: false,
-      statusTimer: null,
-      saveTimer: null,
-      saving: null,
-      saveState: "saved",
-      saveError: null,
-      conflict: false,
-      pending: null,
-      closing: false,
-      openSeq: seq,
-      wordCount: countWords(stored.content),
-      hasUnsaved: false,
-    };
+    const doc = createDocRecord(id, title, stored, seq);
     this.docs.set(id, doc);
     // Tabs sit in request order even when their files arrive in another order:
     // before the first tab that was asked for later.
@@ -793,7 +677,7 @@ export class DocumentsService extends Service implements DocumentsApi {
       doc.saveState = "dirty";
     }
     this.publish();
-    this.events.emit("change", doc.id, this.statusOf(doc));
+    this.events.emit("change", doc.id, statusOf(doc));
   }
 
   /** Resolve `true` when the document is saved or unchanged, `false` when blocked or failed. */
@@ -858,7 +742,7 @@ export class DocumentsService extends Service implements DocumentsApi {
         doc.saveState = stillDirty ? "dirty" : "saved";
         this.publish();
         this.events.emit("save", id, "saved");
-        this.events.emit("change", id, this.statusOf(doc));
+        this.events.emit("change", id, statusOf(doc));
         if (stillDirty) {
           void this.saveRecord(id, { overwrite: false, bypassNormalization: true });
         }
@@ -872,7 +756,7 @@ export class DocumentsService extends Service implements DocumentsApi {
         doc.saveError = doc.conflict ? CONFLICT_MESSAGE : errorText(error);
         this.publish();
         this.events.emit("save", id, "failed");
-        this.events.emit("change", id, this.statusOf(doc));
+        this.events.emit("change", id, statusOf(doc));
       }
     })();
     doc.saving = task;

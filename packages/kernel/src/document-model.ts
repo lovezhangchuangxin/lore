@@ -1,0 +1,144 @@
+import type {
+  DocumentEncoding,
+  DocumentId,
+  DocumentPending,
+  DocumentSaveState,
+  DocumentStatus,
+  EditorViewKind,
+} from "@loreapp/mod-api";
+
+type Timer = ReturnType<typeof setTimeout>;
+
+/** A document as read from or written to disk by the host. */
+export interface StoredDocument extends DocumentEncoding {
+  readonly content: string;
+  readonly kind: EditorViewKind;
+  readonly mtimeMs: number;
+  readonly hash: string;
+}
+
+export interface SaveDocumentInput {
+  readonly relPath: DocumentId;
+  readonly content: string;
+  /** `null` skips the on-disk change check and overwrites the file. */
+  readonly expectedMtimeMs: number | null;
+}
+
+export interface DocRecord {
+  readonly id: DocumentId;
+  title: string;
+  readonly kind: EditorViewKind;
+  content: string;
+  savedContent: string;
+  mtimeMs: number;
+  hash: string;
+  encoding: DocumentEncoding;
+  normalizationAccepted: boolean;
+  statusTimer: Timer | null;
+  saveTimer: Timer | null;
+  saving: Promise<void> | null;
+  saveState: DocumentSaveState;
+  saveError: string | null;
+  conflict: boolean;
+  pending: DocumentPending | null;
+  /** Remove the tab once the pending decision is accepted. */
+  closing: boolean;
+  /** Request order of the `open` that added the tab; tabs are arranged by it. */
+  openSeq: number;
+  wordCount: number;
+  hasUnsaved: boolean;
+}
+
+export interface PendingOpen {
+  /** Request order; a tab takes its place by it even when its file arrives late. */
+  readonly seq: number;
+  /** The caller, or a later one for the same path, wants the tab in front once it is open. */
+  activate: boolean;
+  /** Settles when the tab is open, or rejects when the file could not be read. */
+  done: Promise<void>;
+}
+
+export interface SaveOptions {
+  readonly overwrite: boolean;
+  readonly bypassNormalization: boolean;
+}
+
+export function countWords(text: string): number {
+  // 口径暂按非空白字符计数；Rust 侧统一字数口径后替换（data-model §3）。
+  return text.replace(/\s/g, "").length;
+}
+
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Host errors are plain `{ code, message }` objects; the kernel cannot import `@loreapp/host`. */
+export function isConflict(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && (error as { code?: unknown }).code === "conflict"
+  );
+}
+
+export function encodingOf(stored: StoredDocument): DocumentEncoding {
+  return {
+    encoding: stored.encoding,
+    newline: stored.newline,
+    bom: stored.bom,
+    lossy: stored.lossy,
+  };
+}
+
+export function needsNormalization(encoding: DocumentEncoding): boolean {
+  return (
+    encoding.encoding !== "UTF-8" || encoding.newline !== "lf" || encoding.bom || encoding.lossy
+  );
+}
+
+export function createDocRecord(
+  id: DocumentId,
+  title: string,
+  stored: StoredDocument,
+  seq: number,
+): DocRecord {
+  return {
+    id,
+    title,
+    kind: stored.kind,
+    content: stored.content,
+    savedContent: stored.content,
+    mtimeMs: stored.mtimeMs,
+    hash: stored.hash,
+    encoding: encodingOf(stored),
+    normalizationAccepted: false,
+    statusTimer: null,
+    saveTimer: null,
+    saving: null,
+    saveState: "saved",
+    saveError: null,
+    conflict: false,
+    pending: null,
+    closing: false,
+    openSeq: seq,
+    wordCount: countWords(stored.content),
+    hasUnsaved: false,
+  };
+}
+
+export function statusOf(doc: DocRecord): DocumentStatus {
+  return Object.freeze({
+    id: doc.id,
+    title: doc.title,
+    kind: doc.kind,
+    saveState: doc.saveState,
+    hasUnsaved: doc.hasUnsaved,
+    wordCount: doc.wordCount,
+    encoding: doc.encoding.encoding,
+    newline: doc.encoding.newline,
+    bom: doc.encoding.bom,
+    lossy: doc.encoding.lossy,
+    needsNormalization: needsNormalization(doc.encoding),
+    saveError: doc.saveError,
+    conflict: doc.conflict,
+    pending: doc.pending,
+  });
+}
