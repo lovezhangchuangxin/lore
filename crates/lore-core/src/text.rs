@@ -185,6 +185,48 @@ fn guess_bomless_utf16(bytes: &[u8]) -> Option<&'static Encoding> {
     }
 }
 
+/// A UTF-8 text with a few damaged bytes, as a file broken in transfer or
+/// saved with a stray byte in it is: fewer than a tenth of its 100-byte
+/// windows hold an invalid sequence, and the valid text has characters beyond
+/// ASCII, which every encoding reads alike.
+fn mostly_utf8(bytes: &[u8]) -> bool {
+    const WINDOW: usize = 100;
+    let windows = bytes.len().div_ceil(WINDOW);
+    let mut damaged = 0usize;
+    // Every window before this one is counted.
+    let mut counted_to = 0usize;
+    let mut multibyte = 0usize;
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let error = match std::str::from_utf8(&bytes[at..]) {
+            Ok(text) => {
+                multibyte += text.chars().filter(|ch| !ch.is_ascii()).count();
+                break;
+            }
+            Err(error) => error,
+        };
+        let valid = at + error.valid_up_to();
+        multibyte += bytes[at..valid]
+            .iter()
+            .filter(|&&byte| byte >= 0x80)
+            .count();
+        let invalid = valid + error.error_len().unwrap_or(bytes.len() - valid);
+        let first = (valid / WINDOW).max(counted_to);
+        let last = (invalid - 1) / WINDOW;
+        if last >= first {
+            damaged += last - first + 1;
+            counted_to = last + 1;
+        }
+        // Text in another encoding fails early and often: once a tenth of all
+        // windows is damaged the file cannot pass, so stop reading it.
+        if damaged * 10 >= windows {
+            return false;
+        }
+        at = invalid;
+    }
+    damaged * 10 < windows && multibyte >= 16
+}
+
 fn decode_bytes(bytes: &[u8]) -> DecodedText {
     if bytes.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) {
         let (text, lossy) = decode_utf32(&bytes[4..], true);
@@ -240,6 +282,14 @@ fn decode_bytes(bytes: &[u8]) -> DecodedText {
             encoding: "UTF-8".to_string(),
             bom: false,
             lossy: text.contains('\0'),
+        };
+    }
+    if mostly_utf8(bytes) {
+        return DecodedText {
+            text: String::from_utf8_lossy(bytes).into_owned(),
+            encoding: "UTF-8".to_string(),
+            bom: false,
+            lossy: true,
         };
     }
     if let Some(encoding) = guess_bomless_utf16(bytes) {
@@ -679,6 +729,62 @@ mod tests {
         assert_eq!(file.encoding, "UTF-8");
         assert!(file.lossy);
         assert!(file.needs_notice());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_utf8_with_a_few_damaged_bytes() {
+        let dir = temp_dir("damaged-utf8");
+        let line = "第一章 开始\n正文。\n";
+        let mut bytes = Vec::new();
+        let mut expected = String::new();
+        // A stray byte every two hundred lines, as a file broken in transfer shows.
+        for index in 0..600 {
+            bytes.extend_from_slice(line.as_bytes());
+            expected.push_str(line);
+            if index % 200 == 100 {
+                bytes.push(0xFF);
+                expected.push('\u{FFFD}');
+            }
+        }
+        let path = dir.join("damaged.txt");
+        fs::write(&path, &bytes).unwrap();
+        let file = read_text_file(&path).unwrap();
+        assert_eq!(file.encoding, "UTF-8");
+        assert!(file.lossy);
+        assert!(file.needs_notice());
+        assert_eq!(file.text, expected);
+
+        // Text in a single-byte or double-byte encoding is not mistaken for it.
+        for text in ["中文测试内容", &line.repeat(600)] {
+            let (encoded, _, had_errors) = encoding_rs::GBK.encode(text);
+            assert!(!had_errors);
+            let path = dir.join("gbk.txt");
+            fs::write(&path, &encoded[..]).unwrap();
+            let file = read_text_file(&path).unwrap();
+            assert_ne!(file.encoding, "UTF-8");
+            assert_eq!(&file.text, text);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_utf8_with_a_damaged_block_near_the_start() {
+        let dir = temp_dir("damaged-block");
+        let line = "第一章 开始\n正文。\n";
+        // A block of another encoding near the start of a long file: more than a
+        // tenth of the first 64 KiB, a small part of the whole.
+        let mut bytes = line.repeat(4000).into_bytes();
+        let (encoded, _, _) = encoding_rs::GBK.encode(line);
+        let block = &encoded.repeat(8_000 / encoded.len() + 1)[..8_000];
+        bytes.splice(20_000..28_000, block.iter().copied());
+        let path = dir.join("block.txt");
+        fs::write(&path, &bytes).unwrap();
+        let file = read_text_file(&path).unwrap();
+        assert_eq!(file.encoding, "UTF-8");
+        assert!(file.lossy);
+        assert_eq!(file.text, String::from_utf8_lossy(&bytes));
+        assert!(file.text.ends_with(line));
         fs::remove_dir_all(dir).unwrap();
     }
 
