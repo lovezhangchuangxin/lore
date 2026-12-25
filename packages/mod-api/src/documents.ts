@@ -38,13 +38,22 @@ export interface DocumentStatus extends DocumentEncoding {
   /** Editor configuration selected for this file (path-classified by the vault). */
   readonly kind: EditorViewKind;
   readonly saveState: DocumentSaveState;
+  /** The editor text is not on disk: edits, a write in flight, or a file that changed or vanished. */
   readonly hasUnsaved: boolean;
   /** Non-whitespace characters; replaced by the Rust count once the index lands. */
   readonly wordCount: number;
   /** Saving converts the file to UTF-8 / LF and the user has not accepted yet. */
   readonly needsNormalization: boolean;
+  /**
+   * Why the text is not saved: the last save's error, or the external change
+   * or deletion that blocks a plain save.
+   */
   readonly saveError: string | null;
-  /** The last save was refused because the file changed on disk. */
+  /**
+   * The file on disk no longer matches what this document last read or wrote
+   * (it changed or was deleted), so a plain save is refused until the user
+   * overwrites or loads from disk. It stays set while retries fail for other reasons.
+   */
   readonly conflict: boolean;
   readonly pending: DocumentPending | null;
   /** Pending recovery log that differs from disk, awaiting a user decision. */

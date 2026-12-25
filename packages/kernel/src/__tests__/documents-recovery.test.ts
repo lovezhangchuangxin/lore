@@ -252,43 +252,249 @@ describe("DocumentsService recovery logs and external changes", () => {
     await kernel.dispose();
   });
 
-  it("serializes same-path recovery cleanup across close and reopen", async () => {
+  it("reads nothing for a reopened path until the closed tab's log cleanup has landed", async () => {
     vi.useFakeTimers();
-    const initialLog = recoveryOf({ content: "原文" });
     const { kernel, documents } = setup();
-    const store = createStore({ [CHAPTER_A]: { content: "原文" } }, { [CHAPTER_A]: initialLog });
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
     documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    // A failed save leaves a draft log behind; the user drops the edits and closes.
+    documents.updateContent(CHAPTER_A, "放弃的草稿");
+    store.conflictNext = true;
+    await documents.close(CHAPTER_A);
+    await flushMicrotasks();
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).pending).toBe("discard");
+    expect(store.logs[CHAPTER_A]?.content).toBe("放弃的草稿");
 
     let releaseClear!: () => void;
-    let clearStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      clearStarted = resolve;
-    });
     const held = new Promise<void>((resolve) => {
       releaseClear = resolve;
     });
     const clear = store.clearRecovery!.bind(store);
-    let firstClear = true;
     store.clearRecovery = async (id) => {
-      if (firstClear) {
-        firstClear = false;
-        clearStarted();
-        await held;
-      }
+      await held;
       await clear(id);
     };
+    const open = vi.fn(store.open.bind(store));
+    store.open = open;
+    documents.discardAndClose(CHAPTER_A);
+    let reopened = false;
+    const reopening = documents.open(CHAPTER_A).then(() => {
+      reopened = true;
+    });
+    await flushMicrotasks();
 
-    await documents.open(CHAPTER_A);
-    await started;
-    await documents.close(CHAPTER_A);
-    await documents.open(CHAPTER_A);
-    documents.updateContent(CHAPTER_A, "重新打开后的草稿");
+    // The cleanup is still with the host: reading now would find the old draft.
+    expect(reopened).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+
     releaseClear();
+    await reopening;
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(documents.getText(CHAPTER_A)).toBe("原文");
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recovery).toBeNull();
+    expect(store.logs[CHAPTER_A]).toBeUndefined();
+    await kernel.dispose();
+  });
+
+  it("reads the log only after a discarded draft has finished clearing on immediate reopen", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "已放弃的草稿");
+    store.conflictNext = true;
+    await documents.close(CHAPTER_A);
+    await flushMicrotasks();
+    expect(store.logs[CHAPTER_A]?.content).toBe("已放弃的草稿");
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const clear = store.clearRecovery!.bind(store);
+    store.clearRecovery = async (id) => {
+      await held;
+      await clear(id);
+    };
+    const prompts: string[] = [];
+    documents.subscribe(({ tabs }) => {
+      if (tabs[0]?.recovery) prompts.push(tabs[0].recovery.content);
+    });
+    documents.discardAndClose(CHAPTER_A);
+    const reopening = documents.open(CHAPTER_A);
+    await flushMicrotasks();
+    release();
+    await reopening;
+    expect(prompts).toEqual([]);
+    expect(documents.snapshot().tabs[0]?.recovery).toBeNull();
+    expect(documents.getText(CHAPTER_A)).toBe("原文");
+    await kernel.dispose();
+  });
+
+  it("protects the current draft when the recovery log stays unreadable", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    store.readRecovery = async () => {
+      throw new Error("unsupported format");
+    };
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recoveryError).toContain(
+      "读取恢复日志失败",
+    );
+
+    // The log is read once more before the first write. Still unreadable, the draft
+    // in the editor wins and the stale read error is gone.
+    documents.updateContent(CHAPTER_A, "本地新稿");
+    await vi.advanceTimersByTimeAsync(400);
+    await flushMicrotasks();
+    expect(store.written).toEqual([{ relPath: CHAPTER_A, content: "本地新稿" }]);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recoveryError).toBeNull();
+
+    // From then on the log follows the edits like any other.
+    documents.updateContent(CHAPTER_A, "本地新稿，再改");
+    await vi.advanceTimersByTimeAsync(400);
+    await flushMicrotasks();
+    expect(store.logs[CHAPTER_A]?.content).toBe("本地新稿，再改");
+    await kernel.dispose();
+  });
+
+  it("treats a log that already matches the file as settled once its log can be read", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore(
+      { [CHAPTER_A]: { content: "原文" } },
+      { [CHAPTER_A]: recoveryOf({ content: "原文" }) },
+    );
+    const read = store.readRecovery!.bind(store);
+    let failFirst = true;
+    store.readRecovery = async (relPath) => {
+      if (failFirst) {
+        failFirst = false;
+        throw new Error("busy");
+      }
+      return read(relPath);
+    };
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recoveryError).toContain(
+      "读取恢复日志失败",
+    );
+
+    documents.updateContent(CHAPTER_A, "本地新稿");
     await vi.advanceTimersByTimeAsync(400);
     await flushMicrotasks();
 
-    expect(store.logs[CHAPTER_A]?.content).toBe("重新打开后的草稿");
-    expect(documents.getText(CHAPTER_A)).toBe("重新打开后的草稿");
+    // The log only says what the file already says: nothing to ask, the draft replaces it.
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recovery).toBeNull();
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recoveryError).toBeNull();
+    expect(store.written).toEqual([{ relPath: CHAPTER_A, content: "本地新稿" }]);
+    await kernel.dispose();
+  });
+
+  it("never clears a recovery log it could not read", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    store.readRecovery = async () => {
+      throw new Error("unsupported format");
+    };
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+
+    // An edit that is undone right away leaves nothing to protect.
+    documents.updateContent(CHAPTER_A, "改了又撤回");
+    documents.updateContent(CHAPTER_A, "原文");
+    await flushMicrotasks();
+
+    // Deleting a file this session never managed to read is not this session's call.
+    expect(store.cleared).toEqual([]);
+    expect(store.written).toEqual([]);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recoveryError).toContain(
+      "读取恢复日志失败",
+    );
+    await kernel.dispose();
+  });
+
+  it("asks about a draft that turns up once its log can be read, instead of writing over it", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore(
+      { [CHAPTER_A]: { content: "原文" } },
+      { [CHAPTER_A]: recoveryOf({ content: "另一份草稿" }) },
+    );
+    const read = store.readRecovery!.bind(store);
+    let failFirst = true;
+    store.readRecovery = async (relPath) => {
+      if (failFirst) {
+        failFirst = false;
+        throw new Error("busy");
+      }
+      return read(relPath);
+    };
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recoveryError).toContain(
+      "读取恢复日志失败",
+    );
+
+    documents.updateContent(CHAPTER_A, "本地新稿");
+    await vi.advanceTimersByTimeAsync(400);
+    await flushMicrotasks();
+
+    // The second read found another draft: it is the user's to decide, not ours to replace.
+    const status = statusOf(documents.snapshot().tabs, CHAPTER_A);
+    expect(status.recovery?.content).toBe("另一份草稿");
+    expect(status.recoveryError).toBeNull();
+    expect(store.written).toEqual([]);
+    expect(store.logs[CHAPTER_A]?.content).toBe("另一份草稿");
+    await kernel.dispose();
+  });
+
+  it("does not report a deletion again while an overwrite is recreating the file", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原有正文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "继续写的正文");
+    await vi.advanceTimersByTimeAsync(2000);
+    delete store.files[CHAPTER_A];
+    await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "deleted" }]);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).conflict).toBe(true);
+
+    // "Keep mine" is still writing when the watcher reports the deletion once more.
+    let release!: () => void;
+    let writing!: () => void;
+    const started = new Promise<void>((resolve) => {
+      writing = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const save = store.save.bind(store);
+    store.save = async (input) => {
+      writing();
+      await held;
+      return save(input);
+    };
+    const overwriting = documents.save(CHAPTER_A, { overwrite: true });
+    await started;
+    const refreshing = documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "deleted" }]);
+    release();
+
+    // The write has recreated the file by the time the deletion is looked into.
+    expect(await overwriting).toBe(true);
+    await refreshing;
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "saved",
+      conflict: false,
+      hasUnsaved: false,
+    });
+    expect(store.files[CHAPTER_A]?.content).toBe("继续写的正文");
     await kernel.dispose();
   });
 

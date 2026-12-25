@@ -37,6 +37,7 @@ crates/lore-vault/src/
 crates/lore-mods/src/   官方 Mod 同步、读取与 tests.rs
 packages/kernel/src/
   loader/               Mod 加载（URL import、注册脚本执行 / 串行队列、导出规范化）与 Blob 执行器
+  documents/            文档状态与持久化协调：store.ts（宿主文件访问的类型）、open-document.ts（单个打开的文档）、recovery-log.ts（恢复日志）、service.ts（标签会话与退出前保存）
   __tests__/            单元测试与 fixtures
 packages/editor-kernel/src/
                         core.ts（EditorCore）、chapter.ts（章节语法）、decorations.ts（装饰聚合）

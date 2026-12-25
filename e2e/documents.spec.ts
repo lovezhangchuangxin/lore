@@ -8,6 +8,7 @@ import {
   installTauriMock,
 } from "./fixtures/tauri-mock";
 import {
+  calledCommands,
   chooseMockVault,
   mockState,
   setChapterDeleted,
@@ -60,6 +61,43 @@ test("保存冲突时可以覆盖磁盘或加载磁盘版本", async ({ page }) 
     [`${FIRST_CHAPTER_CONTENT}再次修改`, 1000],
     [`${FIRST_CHAPTER_CONTENT}再次修改`, null],
   ]);
+});
+
+test("加载磁盘版本还没返回时覆盖磁盘成功，迟到的读取不会回滚编辑器", async ({ page }) => {
+  await installTauriMock(page);
+  await chooseMockVault(page);
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
+  await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
+  await setConflictNext(page);
+  await page.keyboard.type("本地修改");
+  await expect(page.locator(".lore-status-save")).toHaveText("保存失败");
+
+  // "Load from disk" answers late, with the file as it was when it was asked.
+  await setOpenDelays(page, { [CHAPTER_PATHS.first]: 1500 });
+  await page.getByRole("button", { name: "加载磁盘版本" }).click();
+  await expect
+    .poll(async () => (await calledCommands(page)).filter((cmd) => cmd === "open_file").length)
+    .toBe(2);
+  // "Keep mine" succeeds while that read is still out.
+  await page.getByRole("button", { name: "覆盖磁盘" }).click();
+  await expect(page.locator(".lore-status-save")).toHaveText("已保存");
+
+  // The stale read has answered: it must not put the old text back, show the old
+  // text as saved, or report a failed load.
+  await expect.poll(async () => (await mockState(page)).opened).toBe(2);
+  await expect(page.locator(".cm-content")).toContainText("本地修改");
+  await expect(page.locator(".lore-status-save")).toHaveText("已保存");
+  await expect(page.locator(".lore-error-banner")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "加载磁盘版本" })).toHaveCount(0);
+
+  // The next autosave continues from the file the overwrite wrote.
+  await setOpenDelays(page, {});
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("再写");
+  await expect.poll(async () => (await mockState(page)).saved.length).toBe(3);
+  const last = (await mockState(page)).saved[2];
+  expect(last).toMatchObject({ expectedMtimeMs: 1002 });
+  expect(last?.content).toContain("再写");
 });
 
 test("重新打开应用后恢复上次的标签", async ({ page }) => {

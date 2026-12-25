@@ -55,6 +55,8 @@ export interface MockState {
   dialogPaths: Array<string | null>;
   /** Commands invoked so far (including plugin calls). */
   calls: string[];
+  /** `open_file` calls that have answered, delayed ones included. */
+  opened: number;
   /** Force the next invocation of a command to fail. */
   failNext: Record<string, { code: string; message: string } | undefined>;
   /** Recovery logs persisted across `page.reload()` via localStorage. */
@@ -278,6 +280,7 @@ export async function installTauriMock(
         appExited: 0,
         dialogPaths: [],
         calls: [],
+        opened: 0,
         failNext: {},
         recovery: loadRecovery(),
         watchedVaultPath: null,
@@ -651,23 +654,32 @@ export async function installTauriMock(
               state.watchedVaultPath = null;
               return undefined;
             case "open_file": {
-              const chapter = files[String(args.relPath)];
-              if (!chapter || state.deleted.includes(String(args.relPath))) {
+              const relPath = String(args.relPath);
+              const vaultKey = String(args.vaultPath);
+              const chapter = files[relPath];
+              if (!chapter || state.deleted.includes(relPath)) {
                 throw { code: "not-found", message: "chapter not found" };
               }
-              const delays = JSON.parse(
-                localStorage.getItem("__loreMockOpenDelays") ?? "{}",
-              ) as Record<string, number>;
-              const delay = delays[String(args.relPath)] ?? 0;
-              if (delay > 0) {
-                await new Promise((resolve) => setTimeout(resolve, delay));
-              }
-              const relPath = String(args.relPath);
-              const relForContent = relPath;
+              // A delayed answer describes the file as it was when the request
+              // came in, like a slow read that returns after a later write.
               const isChapter =
                 /^[^/]+\/正文\/(?:[^/]+\/)?[^/]+\.md$/i.test(relPath) &&
                 tree.books.some((book: any) => relPath.startsWith(`${book.relPath}/`));
-              const meta = metaFor(String(args.vaultPath), relPath);
+              const meta = metaFor(vaultKey, relPath);
+              const overlay = overlays[vaultKey];
+              const base =
+                vaultKey === secondVault && !(overlay && relPath in overlay)
+                  ? chapter.content.replace("正文第一行。", "另一个书库的同一章。")
+                  : chapter.content;
+              const content = contentAt(vaultKey, relPath, base);
+              const delays = JSON.parse(
+                localStorage.getItem("__loreMockOpenDelays") ?? "{}",
+              ) as Record<string, number>;
+              const delay = delays[relPath] ?? 0;
+              if (delay > 0) {
+                await new Promise((resolve) => setTimeout(resolve, delay));
+              }
+              state.opened += 1;
               return frame(
                 {
                   relPath,
@@ -679,15 +691,7 @@ export async function installTauriMock(
                   mtimeMs: meta.mtimeMs,
                   hash: meta.hash,
                 },
-                (() => {
-                  const vaultKey = String(args.vaultPath);
-                  const base =
-                    vaultKey === secondVault &&
-                    !(overlays[vaultKey] && relForContent in overlays[vaultKey])
-                      ? chapter.content.replace("正文第一行。", "另一个书库的同一章。")
-                      : chapter.content;
-                  return contentAt(vaultKey, relForContent, base);
-                })(),
+                content,
               );
             }
             case "save_file": {

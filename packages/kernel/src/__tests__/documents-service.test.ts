@@ -110,6 +110,14 @@ function holdOpens(store: FakeStore): (relPath: string) => void {
   };
 }
 
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
+
 describe("DocumentsService", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -250,6 +258,739 @@ describe("DocumentsService", () => {
     release();
     await reload;
     expect(documents.getText(CHAPTER_A)).toBe("新正文");
+    await kernel.dispose();
+  });
+
+  it.each(["reload", "not-found"])(
+    "ignores a stale %s after a successful overwrite",
+    async (operation) => {
+      const { kernel, documents } = setup();
+      const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+      documents.attachVault("/vault", store);
+      await documents.open(CHAPTER_A);
+      documents.updateContent(CHAPTER_A, "保留此稿");
+      store.conflictNext = true;
+      expect(await documents.save(CHAPTER_A)).toBe(false);
+
+      const started = gate();
+      const finish = gate();
+      const read = store.open.bind(store);
+      store.open = async (id) => {
+        const previous = await read(id);
+        started.release();
+        await finish.wait;
+        if (operation === "not-found") throw { code: "not-found" };
+        return previous;
+      };
+      const reload = vi.fn();
+      documents.events.on("reload", reload);
+      const loading =
+        operation === "reload"
+          ? documents.reload(CHAPTER_A)
+          : documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+      await started.wait;
+      expect(await documents.save(CHAPTER_A, { overwrite: true })).toBe(true);
+      finish.release();
+      await loading;
+      expect(documents.getText(CHAPTER_A)).toBe("保留此稿");
+      expect(reload).not.toHaveBeenCalled();
+      expect(documents.snapshot().tabs[0]).toMatchObject({
+        saveState: "saved",
+        hasUnsaved: false,
+        conflict: false,
+      });
+      documents.updateContent(CHAPTER_A, "下一稿");
+      expect(await documents.save(CHAPTER_A)).toBe(true);
+      expect(store.saved.at(-1)).toMatchObject({
+        expectedMtimeMs: 1001,
+        expectedHash: "hash-1001",
+      });
+      await kernel.dispose();
+    },
+  );
+
+  it("reports a manual load that a newer external read cancelled on a conflicted tab", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "本地修改");
+    store.files[CHAPTER_A] = {
+      content: "外部修改",
+      encoding: "UTF-8",
+      newline: "lf",
+      mtimeMs: 2000,
+    };
+    expect(await documents.save(CHAPTER_A)).toBe(false);
+    expect(documents.snapshot().tabs[0]?.conflict).toBe(true);
+
+    // "Load from disk" is still reading when the watcher reports the same file.
+    const started = gate();
+    const finish = gate();
+    const read = store.open.bind(store);
+    let hold = true;
+    store.open = async (id) => {
+      if (!hold) return read(id);
+      hold = false;
+      const previous = await read(id);
+      started.release();
+      await finish.wait;
+      return previous;
+    };
+    const loading = documents.reload(CHAPTER_A);
+    const outcome = loading.then(
+      () => "resolved",
+      (error: Error) => error.message,
+    );
+    await started.wait;
+    await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+    finish.release();
+
+    // The newer read kept the conflict, so the click achieved nothing: say so
+    // instead of resolving as if the file had been loaded.
+    expect(await outcome).toContain("已取消加载磁盘版本");
+    expect(documents.getText(CHAPTER_A)).toBe("本地修改");
+    expect(documents.snapshot().tabs[0]?.conflict).toBe(true);
+    await kernel.dispose();
+  });
+
+  it.each(["external read", "save"])(
+    "stays quiet when a newer %s gave the document something newer than a manual load",
+    async (newer) => {
+      const { kernel, documents } = setup();
+      const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+      documents.attachVault("/vault", store);
+      await documents.open(CHAPTER_A);
+      if (newer === "save") documents.updateContent(CHAPTER_A, "之后的保存");
+
+      const started = gate();
+      const finish = gate();
+      const read = store.open.bind(store);
+      let hold = true;
+      store.open = async (id) => {
+        if (!hold) return read(id);
+        hold = false;
+        const previous = await read(id);
+        started.release();
+        await finish.wait;
+        return previous;
+      };
+      const reloads: string[] = [];
+      documents.events.on("reload", (id) => reloads.push(id));
+      const loading = documents.reload(CHAPTER_A);
+      await started.wait;
+      if (newer === "save") {
+        expect(await documents.save(CHAPTER_A)).toBe(true);
+      } else {
+        store.files[CHAPTER_A] = {
+          content: "外部修改",
+          encoding: "UTF-8",
+          newline: "lf",
+          mtimeMs: 2000,
+        };
+        await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+      }
+      finish.release();
+
+      // The latest intent already stands: no late read, no error to act on.
+      await expect(loading).resolves.toBeUndefined();
+      expect(documents.getText(CHAPTER_A)).toBe(newer === "save" ? "之后的保存" : "外部修改");
+      expect(documents.snapshot().tabs[0]).toMatchObject({
+        saveState: "saved",
+        hasUnsaved: false,
+        conflict: false,
+      });
+      expect(reloads).toEqual(newer === "save" ? [] : [CHAPTER_A]);
+
+      // The next save continues from the baseline that newer operation left.
+      documents.updateContent(CHAPTER_A, "再改");
+      expect(await documents.save(CHAPTER_A)).toBe(true);
+      expect(store.saved.at(-1)?.expectedMtimeMs).toBe(newer === "save" ? 1001 : 2000);
+      await kernel.dispose();
+    },
+  );
+
+  it("joins a second load request while one is still reading", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "本地修改");
+    const started = gate();
+    const finish = gate();
+    const read = vi.fn(store.open.bind(store));
+    let first = true;
+    store.open = async (id) => {
+      if (first) {
+        first = false;
+        started.release();
+        await finish.wait;
+      }
+      return read(id);
+    };
+    const reloads: string[] = [];
+    documents.events.on("reload", (id) => reloads.push(id));
+
+    // A double click on "Load from disk" must not cancel itself.
+    const firstClick = documents.reload(CHAPTER_A);
+    await started.wait;
+    const secondClick = documents.reload(CHAPTER_A);
+    finish.release();
+
+    await expect(Promise.all([firstClick, secondClick])).resolves.toEqual([undefined, undefined]);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(documents.getText(CHAPTER_A)).toBe("原文");
+    expect(reloads).toEqual([CHAPTER_A]);
+    await kernel.dispose();
+  });
+
+  it("stays quiet when an external read that will adopt the disk supersedes a manual load", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+
+    const read = store.open.bind(store);
+    const releases: Array<() => void> = [];
+    let atGate = 0;
+    let bothReading!: () => void;
+    const readsStarted = new Promise<void>((resolve) => {
+      bothReading = resolve;
+    });
+    store.open = async (id) => {
+      const previous = await read(id);
+      atGate += 1;
+      if (atGate === 2) bothReading();
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return previous;
+    };
+    store.files[CHAPTER_A] = {
+      content: "外部修改",
+      encoding: "UTF-8",
+      newline: "lf",
+      mtimeMs: 2000,
+    };
+    const loading = documents.reload(CHAPTER_A);
+    const outcome = loading.then(
+      () => "resolved",
+      (error: Error) => error.message,
+    );
+    const refreshing = documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+    await readsStarted;
+
+    // The manual read comes back first; the watcher's read is still out.
+    releases[0]?.();
+    expect(await outcome).toBe("resolved");
+    expect(documents.getText(CHAPTER_A)).toBe("原文");
+    releases[1]?.();
+    await refreshing;
+    expect(documents.getText(CHAPTER_A)).toBe("外部修改");
+    expect(documents.snapshot().tabs[0]).toMatchObject({ saveState: "saved", conflict: false });
+    await kernel.dispose();
+  });
+
+  it("a newer deletion supersedes an earlier read even when disk metadata has not advanced", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    const finish = gate();
+    const started = gate();
+    const read = store.open.bind(store);
+    store.open = async (id) => {
+      const previous = await read(id);
+      started.release();
+      await finish.wait;
+      return { ...previous, content: "短暂存在的文件", mtimeMs: 2000 };
+    };
+    const loading = documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+    await started.wait;
+    delete store.files[CHAPTER_A];
+    await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "deleted" }]);
+    finish.release();
+    await loading;
+    expect(documents.snapshot().tabs[0]?.saveError).toContain("删除");
+    expect(documents.getText(CHAPTER_A)).toBe("原文");
+    await kernel.dispose();
+  });
+
+  it.each(["exit", "switch-vault"] as const)(
+    "bounds %s even if the same tab changes on every write",
+    async (purpose) => {
+      vi.useFakeTimers();
+      const { kernel, documents } = setup();
+      const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+      documents.attachVault("/vault", store);
+      await documents.open(CHAPTER_A);
+      documents.updateContent(CHAPTER_A, "稿0");
+      const save = store.save.bind(store);
+      store.save = async (input) => {
+        const result = await save(input);
+        // A finite safety stop keeps a regression from hanging the runner.
+        if (store.saved.length < 12) documents.updateContent(CHAPTER_A, `稿${store.saved.length}`);
+        return result;
+      };
+      const result = await documents.flushAll(purpose);
+      expect(result).toMatchObject({ ok: false, reason: expect.stringContaining("仍在变化") });
+      expect(store.saved).toHaveLength(4);
+      expect(documents.getText(CHAPTER_A)).toBe("稿4");
+      expect(documents.snapshot().tabs[0]).toMatchObject({ saveState: "dirty", hasUnsaved: true });
+      store.save = save;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(store.files[CHAPTER_A]?.content).toBe("稿4");
+      await kernel.dispose();
+    },
+  );
+
+  it("does not let an old close or joined save act on a replacement tab", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "旧书库" } });
+    documents.attachVault("/old", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "旧稿");
+    const held = gate();
+    const save = store.save.bind(store);
+    store.save = async (input) => {
+      await held.wait;
+      return save(input);
+    };
+    const writing = documents.save(CHAPTER_A);
+    const closing = documents.close(CHAPTER_A);
+    documents.detachVault();
+    const next = createStore({ [CHAPTER_A]: { content: "新书库" } });
+    documents.attachVault("/new", next);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "未提交的新稿");
+    held.release();
+    await closing;
+    expect(await writing).toBe(false);
+    expect(next.saved).toHaveLength(0);
+    expect(documents.getText(CHAPTER_A)).toBe("未提交的新稿");
+    await kernel.dispose();
+  });
+
+  it("does not stay failed when the text was undone to the disk baseline during the write", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    const results: string[] = [];
+    documents.events.on("save", (_id, result) => results.push(result));
+    documents.updateContent(CHAPTER_A, "修改");
+    const started = gate();
+    const finish = gate();
+    store.save = async (input) => {
+      store.saved.push(input);
+      started.release();
+      await finish.wait;
+      throw { code: "io", message: "disk full" };
+    };
+    const writing = documents.save(CHAPTER_A);
+    await started.wait;
+    documents.updateContent(CHAPTER_A, "原文");
+    finish.release();
+    expect(await writing).toBe(false);
+
+    // Nothing is left to write, so nothing has failed: no retry, no prompt, no refusal.
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "saved",
+      hasUnsaved: false,
+      saveError: null,
+    });
+    expect(results).toEqual([]);
+    expect(await documents.retry(CHAPTER_A)).toBe(true);
+    expect(await documents.flushAll("exit")).toEqual({ ok: true });
+    await documents.close(CHAPTER_A);
+    expect(documents.session().tabs).toEqual([]);
+    await kernel.dispose();
+  });
+
+  it("keeps the conflict when an overwrite fails for another reason", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "本地");
+    store.files[CHAPTER_A] = {
+      content: "外部",
+      encoding: "UTF-8",
+      newline: "lf",
+      mtimeMs: 2000,
+    };
+    expect(await documents.save(CHAPTER_A)).toBe(false);
+    const save = store.save.bind(store);
+    store.save = async (input) => {
+      store.saved.push(input);
+      throw { code: "io", message: "disk full" };
+    };
+
+    expect(await documents.save(CHAPTER_A, { overwrite: true })).toBe(false);
+    // The file on disk still differs from the baseline, so a plain retry would be
+    // refused again: the conflict stays and carries the actual reason.
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "error",
+      conflict: true,
+      saveError: "disk full",
+    });
+
+    store.save = save;
+    expect(await documents.save(CHAPTER_A, { overwrite: true })).toBe(true);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "saved",
+      conflict: false,
+      saveError: null,
+    });
+    await kernel.dispose();
+  });
+
+  it("does not ask again about a conversion whose accepted write failed", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({
+      [CHAPTER_B]: { content: "# 夜雨", encoding: "GBK", newline: "crlf" },
+    });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_B, { title: "第2章 夜雨" });
+    documents.updateContent(CHAPTER_B, "# 夜雨改");
+    expect(await documents.save(CHAPTER_B)).toBe(false);
+    const save = store.save.bind(store);
+    store.save = async (input) => {
+      store.saved.push(input);
+      throw { code: "io", message: "disk full" };
+    };
+    expect(await documents.acceptNormalization(CHAPTER_B)).toBe(false);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_B)).toMatchObject({
+      saveState: "error",
+      pending: null,
+      needsNormalization: true,
+    });
+
+    // "Retry" writes the conversion the user already agreed to.
+    store.save = save;
+    expect(await documents.retry(CHAPTER_B)).toBe(true);
+    expect(store.saved.map((input) => input.content)).toEqual(["# 夜雨改", "# 夜雨改"]);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_B)).toMatchObject({
+      saveState: "saved",
+      encoding: "UTF-8",
+    });
+
+    // The answer is about one version of the file: read again from disk, it asks anew.
+    store.files[CHAPTER_B] = {
+      content: "# 夜雨",
+      encoding: "GBK",
+      newline: "crlf",
+      mtimeMs: 5000,
+    };
+    await documents.reload(CHAPTER_B);
+    documents.updateContent(CHAPTER_B, "# 夜雨再改");
+    expect(await documents.save(CHAPTER_B)).toBe(false);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_B).pending).toBe("normalize");
+    await kernel.dispose();
+  });
+
+  it("carries an accepted overwrite through the conversion confirmation", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({
+      [CHAPTER_B]: { content: "# 夜雨", encoding: "GBK", newline: "crlf" },
+    });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_B, { title: "第2章 夜雨" });
+    documents.updateContent(CHAPTER_B, "# 夜雨改");
+    store.files[CHAPTER_B] = {
+      content: "外部改过的夜雨",
+      encoding: "GBK",
+      newline: "crlf",
+      mtimeMs: 5000,
+    };
+
+    // "Keep mine" has to convert the file first; the question is not the answer to
+    // the conflict, so the overwrite waits behind it.
+    expect(await documents.save(CHAPTER_B, { overwrite: true })).toBe(false);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_B)).toMatchObject({
+      pending: "normalize",
+      conflict: false,
+    });
+    expect(await documents.acceptNormalization(CHAPTER_B)).toBe(true);
+    expect(store.saved.at(-1)).toMatchObject({ expectedMtimeMs: null, expectedHash: null });
+    expect(store.files[CHAPTER_B]?.content).toBe("# 夜雨改");
+    await kernel.dispose();
+  });
+
+  it("stops flushing once the vault has changed underneath it", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "A 改");
+    const started = gate();
+    const finish = gate();
+    const save = store.save.bind(store);
+    store.save = async (input) => {
+      started.release();
+      await finish.wait;
+      return save(input);
+    };
+    const flushing = documents.flushAll("exit");
+    await started.wait;
+    documents.detachVault();
+    finish.release();
+
+    // The vault on screen is no longer the one that was being flushed.
+    expect(await flushing).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("书库已变更"),
+    });
+    expect(store.saved).toHaveLength(1);
+    await kernel.dispose();
+  });
+
+  it("leaves the tab open when its text keeps changing while it is being closed", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "稿0");
+    const save = store.save.bind(store);
+    store.save = async (input) => {
+      const result = await save(input);
+      // A finite safety stop keeps a regression from hanging the runner.
+      if (store.saved.length < 12) documents.updateContent(CHAPTER_A, `稿${store.saved.length}`);
+      return result;
+    };
+
+    await documents.close(CHAPTER_A);
+
+    // Bounded like a flush: the text is kept and autosave carries on.
+    expect(store.saved).toHaveLength(4);
+    expect(documents.session().tabs).toEqual([CHAPTER_A]);
+    expect(documents.getText(CHAPTER_A)).toBe("稿4");
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "dirty",
+      hasUnsaved: true,
+      pending: null,
+    });
+    store.save = save;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(store.files[CHAPTER_A]?.content).toBe("稿4");
+    await kernel.dispose();
+  });
+
+  it("joins a write in flight instead of overwriting on its behalf", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "A 改");
+    const started = gate();
+    const finish = gate();
+    const save = store.save.bind(store);
+    store.save = async (input) => {
+      started.release();
+      await finish.wait;
+      return save(input);
+    };
+    const writing = documents.save(CHAPTER_A);
+    await started.wait;
+
+    // The overwrite request arrives while the checked write is still out.
+    const overwriting = documents.save(CHAPTER_A, { overwrite: true });
+    finish.release();
+
+    expect(await Promise.all([writing, overwriting])).toEqual([true, true]);
+    expect(store.saved).toHaveLength(1);
+    expect(store.saved[0]).toMatchObject({ expectedMtimeMs: 1000, expectedHash: "hash" });
+    await kernel.dispose();
+  });
+
+  it("waits for a write left by a detached vault before opening the same path again", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "旧稿");
+    const started = gate();
+    const finish = gate();
+    const save = store.save.bind(store);
+    store.save = async (input) => {
+      started.release();
+      await finish.wait;
+      return save(input);
+    };
+    const writing = documents.save(CHAPTER_A);
+    await started.wait;
+    documents.detachVault();
+    // The same files are opened again while the write is still with the host.
+    documents.attachVault("/vault", store);
+    const read = vi.fn(store.open.bind(store));
+    store.open = read;
+    const reopening = documents.open(CHAPTER_A);
+    await Promise.resolve();
+    expect(read).not.toHaveBeenCalled();
+
+    finish.release();
+    await Promise.all([writing, reopening]);
+    // What the tab shows is the file as the left-behind write left it.
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(documents.getText(CHAPTER_A)).toBe("旧稿");
+    await kernel.dispose();
+  });
+
+  it("treats the deletion of a folder above an open document as deleting the document", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+
+    await documents.applyExternalChanges([{ relPath: "示例书/正文", kind: "deleted" }]);
+
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "error",
+      conflict: true,
+      hasUnsaved: true,
+      saveError: expect.stringContaining("删除"),
+    });
+    expect(documents.getText(CHAPTER_A)).toBe("原文");
+    await kernel.dispose();
+  });
+
+  it("keeps the document as it is when an external change cannot be read", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    store.files[CHAPTER_A] = {
+      content: "外部",
+      encoding: "UTF-8",
+      newline: "lf",
+      mtimeMs: 2000,
+    };
+    const read = store.open.bind(store);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    store.open = async () => {
+      throw { code: "permission", message: "denied" };
+    };
+
+    await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+
+    // Not a deletion and not a reload: the tab waits for the next notification.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(documents.getText(CHAPTER_A)).toBe("原文");
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "saved",
+      conflict: false,
+    });
+    store.open = read;
+    warn.mockRestore();
+    await kernel.dispose();
+  });
+
+  it("reports a failed manual load and leaves the document as it is", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "本地");
+    await vi.advanceTimersByTimeAsync(150);
+    const denied = { code: "permission", message: "denied" };
+    store.open = async () => {
+      throw denied;
+    };
+
+    await expect(documents.reload(CHAPTER_A)).rejects.toBe(denied);
+
+    expect(documents.getText(CHAPTER_A)).toBe("本地");
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "dirty",
+      hasUnsaved: true,
+      conflict: false,
+    });
+    await kernel.dispose();
+  });
+
+  it("stays quiet when a manual load fails after a save superseded it", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "之后的保存");
+    const started = gate();
+    const finish = gate();
+    store.open = async () => {
+      started.release();
+      await finish.wait;
+      throw { code: "not-found", message: "gone" };
+    };
+    const loading = documents.reload(CHAPTER_A);
+    await started.wait;
+    expect(await documents.save(CHAPTER_A)).toBe(true);
+    finish.release();
+
+    await expect(loading).resolves.toBeUndefined();
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "saved",
+      conflict: false,
+    });
+    await kernel.dispose();
+  });
+
+  it("treats the disk matching the local text as saved when an external change is reported", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "本地");
+    store.files[CHAPTER_A] = {
+      content: "本地",
+      encoding: "UTF-8",
+      newline: "lf",
+      mtimeMs: 2000,
+    };
+    const events: string[] = [];
+    documents.events.on("reload", () => events.push("reload"));
+    documents.events.on("save", (_id, result) => events.push(`save:${result}`));
+
+    await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+
+    // Someone else wrote the same text: no conflict, no reload of the editor.
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "saved",
+      hasUnsaved: false,
+      conflict: false,
+    });
+    expect(events).toEqual(["save:saved"]);
+    documents.updateContent(CHAPTER_A, "本地再改");
+    expect(await documents.save(CHAPTER_A)).toBe(true);
+    expect(store.saved.at(-1)?.expectedMtimeMs).toBe(2000);
+    await kernel.dispose();
+  });
+
+  it("raises a conflict instead of reloading when a conversion confirmation is pending", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({
+      [CHAPTER_B]: { content: "# 夜雨", encoding: "GBK", newline: "crlf" },
+    });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_B, { title: "第2章 夜雨" });
+    documents.updateContent(CHAPTER_B, "# 夜雨改");
+    expect(await documents.save(CHAPTER_B)).toBe(false);
+    store.files[CHAPTER_B] = {
+      content: "外部改过的夜雨",
+      encoding: "GBK",
+      newline: "crlf",
+      mtimeMs: 5000,
+    };
+
+    await documents.applyExternalChanges([{ relPath: CHAPTER_B, kind: "modified" }]);
+
+    // The text is not reloaded and the question is not answered on the user's behalf.
+    expect(documents.getText(CHAPTER_B)).toBe("# 夜雨改");
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_B)).toMatchObject({
+      saveState: "error",
+      conflict: true,
+      pending: "normalize",
+    });
+    expect(store.saved).toHaveLength(0);
     await kernel.dispose();
   });
 

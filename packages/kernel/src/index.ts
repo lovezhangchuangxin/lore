@@ -17,17 +17,17 @@ export {
 export {
   DocumentsService,
   type DocumentsSession,
-  type DocumentStore,
-  type ExternalChangeGuard,
   type FlushPurpose,
   type FlushResult,
-} from "./documents-service";
+} from "./documents/service";
 export type {
+  DocumentStore,
   ExternalChange,
+  ExternalChangeGuard,
   SaveDocumentInput,
   StoredDocument,
   StoredRecovery,
-} from "./document-model";
+} from "./documents/store";
 export {
   EditorService,
   type EditorErrorEvent,

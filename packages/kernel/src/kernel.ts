@@ -8,7 +8,7 @@ import {
 } from "@loreapp/mod-api";
 
 import { CommandsService } from "./commands-service";
-import { DocumentsService } from "./documents-service";
+import { DocumentsService } from "./documents/service";
 import { EditorService } from "./editor-service";
 import { KernelErrorReporter } from "./error-reporter";
 import { ModLoadError, type KernelErrorReport } from "./errors";

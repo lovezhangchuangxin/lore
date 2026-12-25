@@ -2,13 +2,13 @@
 
 面向贡献者和 AI 协作者。脚手架已建立（2026-12-22），环境与命令见 [getting-started.md](getting-started.md)，选型理由见 [ADR-0009](../adr/0009-scaffold-toolchain.md)。
 
-## 当前状态（2026-12-24）
+## 当前状态（2026-12-26）
 
 Phase 1：Mod 运行时与界面骨架。
 
 - 基础：Tauri 2 + Vue 3 + Vite 壳、`@loreapp/host`、`@loreapp/editor-kernel`、`@loreapp/ui`、`crates/lore-core`、`crates/lore-vault`、`crates/lore-mods`；支持扫描书库、打开章节、所见即所得编辑、2 秒自动保存、编码转换提示。输入法首轮验证通过，技术栈固定 Tauri 2（[ADR-0010](../adr/0010-tauri2-fixed-and-perf-deferred.md)）；性能预算验证推迟到优化完成后。
 - 界面与 Mod：PC 三栏与移动端书架 / 书页面 / 章节页两套外壳（`useWorkbench` 只管书库状态和快照绑定，其余走 slots）；`@loreapp/kernel` 提供 Cordis 封装、错误上报、共享模块表、注册脚本加载、热重载、原版模式、`slots`、`commands`、`documents`、`editor` 与隔离事件分发；`@loreapp/mod-api` 提供 `defineEvents` / 命令契约并保留薄 API、`@loreapp/ui-slots`、`@loreapp/ui-renderer-vue`、`@loreapp/mod-build` 就绪。官方 Mod `@loreapp/mod-word-count` 以构建产物动态加载（状态栏 + 面板）；Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/`，官方身份记录在 `mods/.official.json`；CSP `script-src 'self' blob:`。验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。
-- 文档与编辑器服务（[ADR-0012](../adr/0012-kernel-document-editor-services.md)）：打开文档的状态在内核 `documents` 服务里，编辑器是单 `EditorView` + 每文档 `EditorState`，切标签保留撤销记录和滚动位置；保存冲突可选“覆盖磁盘 / 加载磁盘版本”；恢复上次打开的标签；移动端可关标签。官方 Mod `@loreapp/mod-dialogue`（对话分色）经 `ctx.editor` 加装饰、经 `ctx.documents` 读状态，是首个从共享模块表取 `@codemirror/view` 的 Mod。关闭窗口、桌面退出菜单 / 快捷键（macOS / Windows）与 Android 根页返回退出前先 flush，失败时留在应用并提示；验证见 [spikes/2026-12-23-editor-services.md](spikes/2026-12-23-editor-services.md) 与 [spikes/2026-12-23-exit-flush.md](spikes/2026-12-23-exit-flush.md)。
+- 文档与编辑器服务（[ADR-0012](../adr/0012-kernel-document-editor-services.md)）：打开文档的状态在内核 `documents` 服务里，编辑器是单 `EditorView` + 每文档 `EditorState`，切标签保留撤销记录和滚动位置；保存冲突可选“覆盖磁盘 / 加载磁盘版本”；恢复上次打开的标签；移动端可关标签。官方 Mod `@loreapp/mod-dialogue`（对话分色）经 `ctx.editor` 加装饰、经 `ctx.documents` 读状态，是首个从共享模块表取 `@codemirror/view` 的 Mod。关闭窗口、桌面退出菜单 / 快捷键（macOS / Windows）与 Android 根页返回退出前先 flush，失败时留在应用并提示；验证见 [spikes/2026-12-23-editor-services.md](spikes/2026-12-23-editor-services.md) 与 [spikes/2026-12-23-exit-flush.md](spikes/2026-12-23-exit-flush.md)。文档状态模型已重构为每文档一个实例、派生状态与读版本（ADR-0012 第 2 节），验证见 [spikes/2026-12-26-document-state-model.md](spikes/2026-12-26-document-state-model.md)。
 - 基础文件操作与普通文档（[library.md](../product/features/library.md)、[documents.md](../product/features/documents.md)）：Rust 侧可新建书 / 卷 / 章 / 普通目录 / 普通文档、重命名、删除、导入 TXT 为书（拆卷拆章、编码探测、兜底与前言处理）、导入 TXT / Markdown 为普通文档；路径校验、防覆盖与暂存目录覆盖常规失败路径的清理（不含进程被强杀后的恢复）。扫描返回普通目录 / 文档树；Host、`documents` 与 `EditorCore` 贯通 `kind`，普通文档先提供基础原文编辑、自动保存、重命名 / 删除时的标签保存关闭重开与移动端目录 / 文档页面。桌面和移动端均有新建 / 导入 / 更多操作入口。验证见 [spikes/2026-12-24-files-import-documents.md](spikes/2026-12-24-files-import-documents.md)。
 - 数据安全三件套（[ADR-0013](../adr/0013-data-safety-recovery-watch-conflict.md)）：应用配置与书库 ID、章节 / 普通文档恢复日志、mtime + 哈希冲突检测、桌面 `notify` 监听与移动端前台重扫、恢复 / 冲突界面及失败降级。行为见 [rust-core.md](../architecture/rust-core.md)、[mobile.md](../architecture/mobile.md)、[frontend.md](../architecture/frontend.md)；验证见 [spikes/2026-12-24-data-safety.md](spikes/2026-12-24-data-safety.md)（单测 245 / Rust 81 / e2e 57 与 Android 目标检查通过；真机回归通过；IME、SAF、孤立日志扫描与冲突合并待补）。
 - macOS 原生全屏过渡：进入 / 退出全屏的动画里页面错位、结束才跳回，根因是过渡瞬间过期的 `contentLayoutRect` 被 WebKit 读到；过渡期间窗口只在 AppKit 的值与目标不一致时报告目标布局矩形，原生动画与窗口外观不变。行为见 [rust-core.md](../architecture/rust-core.md)，验证见 [spikes/2026-12-24-macos-fullscreen.md](spikes/2026-12-24-macos-fullscreen.md)（dev app 与纯 tao 复现的录屏验证通过；手动走查与输入法回归待补）。
@@ -50,6 +50,7 @@ Phase 1：Mod 运行时与界面骨架。
 | [spikes/2026-12-24-files-import-documents.md](spikes/2026-12-24-files-import-documents.md) | 基础文件操作、TXT / Markdown 导入、普通目录 / 文档树与普通文档基础编辑          | 单测 / e2e / Android 目标 cargo check 通过；真机输入法与手工走查待补                                                                     |
 | [spikes/2026-12-24-data-safety.md](spikes/2026-12-24-data-safety.md)                       | 应用配置 / 书库 ID、恢复日志、hash+mtime 冲突、文件监听与恢复 / 冲突界面        | 单测 245 / Rust 81 / e2e 57 通过；Android 目标检查通过；历史 macOS 真机回归与 Android 真机复测通过；IME、SAF、孤立日志扫描与冲突合并待补 |
 | [spikes/2026-12-24-macos-fullscreen.md](spikes/2026-12-24-macos-fullscreen.md)             | macOS 原生全屏过渡期间的页面错位：过期的 `contentLayoutRect` 与窗口侧的过渡覆盖 | 录屏验证通过（dev app 12 次过渡、纯 tao 复现对照）；手动走查与输入法回归待补                                                             |
+| [spikes/2026-12-26-document-state-model.md](spikes/2026-12-26-document-state-model.md)     | 文档状态模型重构：每文档一个实例、派生状态、读版本、有界保存、恢复日志单写者    | 单测 306 / Rust 157 / e2e 69 通过；真机走查待补                                                                                          |
 
 ## 现在就要遵守的流程
 

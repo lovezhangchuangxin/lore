@@ -599,7 +599,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
       reportActionFailure("覆盖磁盘", documents.save(id, { overwrite: true }));
     },
     reloadTab(id: DocumentId) {
-      reportActionFailure("加载磁盘版本", documents.reload(id));
+      reportActionFailure("加载磁盘版本", documents.reload(id, reloadGuard));
     },
     cancelDiscardClose() {
       if (discardPrompt.value) documents.cancelPending(discardPrompt.value.tabId);
