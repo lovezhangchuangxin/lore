@@ -197,6 +197,12 @@ describe("DocumentsService recovery logs and external changes", () => {
     };
     documents.updateContent(CHAPTER_A, "上一次");
     await vi.advanceTimersByTimeAsync(400);
+    // The deadline queues a snapshot behind the held write, ahead of close-time cleanup.
+    for (let edit = 1; edit <= 10; edit++) {
+      documents.updateContent(CHAPTER_A, `修改${edit}`);
+      await vi.advanceTimersByTimeAsync(300);
+    }
+    expect(store.written).toEqual([]);
     const closing = documents.close(CHAPTER_A);
     await flushMicrotasks();
     const reopening = documents.open(CHAPTER_A);
@@ -205,6 +211,11 @@ describe("DocumentsService recovery logs and external changes", () => {
     await vi.advanceTimersByTimeAsync(400);
     release();
     await Promise.all([closing, reopening]);
+    expect(store.written).toEqual([
+      { relPath: CHAPTER_A, content: "上一次" },
+      { relPath: CHAPTER_A, content: "修改10" },
+    ]);
+    expect(store.logs[CHAPTER_A]).toBeUndefined();
     documents.updateContent(CHAPTER_A, "新草稿");
     await vi.advanceTimersByTimeAsync(400);
     expect(store.logs[CHAPTER_A]?.content).toBe("新草稿");
@@ -240,10 +251,13 @@ describe("DocumentsService recovery logs and external changes", () => {
     documents.updateContent(CHAPTER_A, "旧版本");
     expect(await documents.save(CHAPTER_A)).toBe(true);
     await started;
+    // The saved draft's original deadline falls inside the next edit's debounce.
+    await vi.advanceTimersByTimeAsync(2900);
     documents.updateContent(CHAPTER_A, "新草稿");
     releaseClear();
-    await vi.advanceTimersByTimeAsync(400);
-    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(399);
+    expect(store.written).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
     expect(store.logs[CHAPTER_A]?.content).toBe("新草稿");
 
     expect(await documents.save(CHAPTER_A)).toBe(true);
@@ -523,6 +537,7 @@ describe("DocumentsService recovery logs and external changes", () => {
     await vi.advanceTimersByTimeAsync(400);
     await oldWriteReady;
 
+    documents.updateContent(CHAPTER_A, "切换前尚未入队的修改");
     documents.detachVault();
 
     const newStore = createStore({ [CHAPTER_A]: { content: "新书库正文" } });
@@ -534,7 +549,8 @@ describe("DocumentsService recovery logs and external changes", () => {
 
     expect(newStore.written).toEqual([{ relPath: CHAPTER_A, content: "新书库草稿" }]);
     releaseOldWrite();
-    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(oldStore.written).toEqual([{ relPath: CHAPTER_A, content: "旧书库草稿" }]);
     await kernel.dispose();
   });
 
@@ -761,6 +777,37 @@ describe("DocumentsService recovery logs and external changes", () => {
       expectedMtimeMs: 1000,
       expectedHash: hashOf("原文"),
     });
+    expect(store.logs[CHAPTER_A]).toBeUndefined();
+    await kernel.dispose();
+  });
+
+  it("writes the latest draft every three seconds of continuous edits without autosaving", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+
+    for (let round = 1; round <= 2; round++) {
+      for (let edit = 1; edit <= 10; edit++) {
+        if (edit > 1) await vi.advanceTimersByTimeAsync(300);
+        documents.updateContent(CHAPTER_A, `第${round}轮草稿${edit}`);
+      }
+      await vi.advanceTimersByTimeAsync(299);
+      expect(store.written).toHaveLength(round - 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.written).toHaveLength(round);
+      expect(store.logs[CHAPTER_A]?.content).toBe(`第${round}轮草稿10`);
+    }
+    expect(store.saved).toEqual([]);
+
+    // The last edit was 300 ms ago. Only the normal autosave should still fire.
+    await vi.advanceTimersByTimeAsync(1699);
+    expect(store.saved).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.saved).toHaveLength(1);
+    expect(store.saved[0]?.content).toBe("第2轮草稿10");
+    expect(store.written).toHaveLength(2);
     expect(store.logs[CHAPTER_A]).toBeUndefined();
     await kernel.dispose();
   });

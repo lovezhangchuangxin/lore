@@ -3,6 +3,7 @@ import type { DocumentId, DocumentRecovery } from "@loreapp/mod-api";
 import { errorText, type DocumentStore } from "./store";
 
 const RECOVERY_DELAY_MS = 400;
+const RECOVERY_MAX_WAIT_MS = 3000;
 
 /**
  * Only a log this session owns may be cleared, and a failed read is no proof that
@@ -32,7 +33,11 @@ export class RecoveryLog {
   /** The text this document last read from or wrote to the file. */
   private readonly disk: () => string;
   private source: RecoverySource;
-  private timer?: ReturnType<typeof setTimeout>;
+  private pending?: {
+    draft: string;
+    debounce: ReturnType<typeof setTimeout>;
+    maxWait: ReturnType<typeof setTimeout>;
+  };
   private tail: Promise<void> | null = null;
   error: string | null;
 
@@ -79,18 +84,40 @@ export class RecoveryLog {
 
   /** Null clears a settled draft. Failures and conflicts bypass the edit debounce. */
   sync(draft: string | null, immediate = false): void {
-    clearTimeout(this.timer);
     if (this.source.kind === "found") return;
     if (draft === null || immediate) {
+      this.cancelPending();
       this.enqueue(draft);
-    } else if (this.store.writeRecovery) {
-      this.timer = setTimeout(() => this.enqueue(draft), RECOVERY_DELAY_MS);
+      return;
     }
+    if (!this.store.writeRecovery) return;
+
+    // Edits move the debounce, but the first edit fixes the deadline for this batch.
+    clearTimeout(this.pending?.debounce);
+    this.pending = {
+      draft,
+      debounce: setTimeout(this.flushPending, RECOVERY_DELAY_MS),
+      maxWait: this.pending?.maxWait ?? setTimeout(this.flushPending, RECOVERY_MAX_WAIT_MS),
+    };
   }
 
   finish(): Promise<void> | null {
-    clearTimeout(this.timer);
+    this.cancelPending();
     return this.tail;
+  }
+
+  private readonly flushPending = (): void => {
+    if (!this.pending) return;
+    const { draft } = this.pending;
+    this.cancelPending();
+    this.enqueue(draft);
+  };
+
+  private cancelPending(): void {
+    if (!this.pending) return;
+    clearTimeout(this.pending.debounce);
+    clearTimeout(this.pending.maxWait);
+    this.pending = undefined;
   }
 
   private enqueue(draft: string | null): void {
@@ -117,6 +144,8 @@ export class RecoveryLog {
         this.source = { kind: "owned" };
       }
       if (this.source.kind !== "owned") {
+        // Edits may have started another batch while the log was being read.
+        if (this.source.kind === "found") this.cancelPending();
         this.error = this.source.kind === "unreadable" ? this.source.error : null;
         this.notify();
         return;
