@@ -193,3 +193,118 @@ fn case_only_rename_and_book_metadata_fields_are_preserved() {
     assert_eq!(doc.rel_path, "draft/notes.md");
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn the_app_s_operations_raise_no_watcher_batch_but_an_outside_write_does() {
+    use crate::import_document;
+    use crate::watch::{VaultChange, VaultWatcher};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    let root = fs::canonicalize(temp_vault("ops-watcher")).unwrap();
+    let sources = temp_vault("ops-watcher-sources");
+    fs::write(sources.join("文档.txt"), "导入来的文档").unwrap();
+    fs::write(sources.join("小书.txt"), "第1章 开始\n正文一。\n").unwrap();
+    let (tx, rx) = mpsc::channel::<Vec<VaultChange>>();
+    let watcher = VaultWatcher::start(&root, Duration::from_millis(20), move |changes| {
+        let _ = tx.send(changes);
+    })
+    .unwrap();
+    // FSEvents still hands a new stream the events from before it started.
+    thread::sleep(Duration::from_millis(300));
+    while rx.try_recv().is_ok() {}
+
+    create_book(&root, "书").unwrap();
+    create_volume(&root, "书", "第一卷").unwrap();
+    create_chapter(&root, "书", "第1章", None).unwrap();
+    create_chapter(&root, "书", "第2章", Some("第一卷")).unwrap();
+    create_directory(&root, Some("书"), "设定").unwrap();
+    create_document(&root, Some("书/设定"), "人物").unwrap();
+    import_document(
+        &root,
+        &sources.join("文档.txt"),
+        Some("书/设定"),
+        Some("导入"),
+    )
+    .unwrap();
+    crate::import_book_from_txt(&root, &sources.join("小书.txt"), "导入的书").unwrap();
+    rename_entry(&root, "书/设定/人物.md", "角色").unwrap();
+    rename_entry(&root, "书/设定", "资料").unwrap();
+    rename_entry(&root, "书", "书二").unwrap();
+    rename_chapter_title(&root, "书二/正文/第1章.md", "新标题").unwrap();
+    delete_entry(&root, "书二/资料/角色.md").unwrap();
+    delete_entry(&root, "书二/资料").unwrap();
+    delete_entry(&root, "书二").unwrap();
+    delete_entry(&root, "导入的书").unwrap();
+    let reported = rx.recv_timeout(Duration::from_millis(400));
+    assert!(
+        reported.is_err(),
+        "what the app itself did is not reported back to it: {reported:?}"
+    );
+
+    // A write from outside is.
+    fs::write(root.join("外来的.md"), "外面写的").unwrap();
+    let changes = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].rel_path, "外来的.md");
+    assert_eq!(changes[0].kind, crate::VaultChangeKind::Modified);
+    drop(watcher);
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(sources).unwrap();
+}
+
+#[test]
+fn a_refused_chapter_leaves_no_content_folder_behind() {
+    let root = temp_vault("ops-refused");
+    create_book(&root, "书").unwrap();
+    fs::remove_dir(root.join("书/正文")).unwrap();
+
+    // The book has no `正文` folder and the volume does not exist: nothing may
+    // be created, or its event would be recorded while the caller gets an error
+    // and no tree.
+    assert!(matches!(
+        create_chapter(&root, "书", "第1章", Some("没有的卷")),
+        Err(VaultError::NotFound(_))
+    ));
+    assert!(!root.join("书/正文").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_book_rename_that_is_undone_leaves_no_record_behind() {
+    use crate::VaultChangeKind;
+    use crate::self_writes::report_kind;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let root = fs::canonicalize(temp_vault("ops-rename-undone")).unwrap();
+    create_book(&root, "书").unwrap();
+    // The metadata cannot be rewritten once the book is renamed, so the rename
+    // is undone. Root is not held back by folder permissions.
+    let lore = root.join("书/.lore");
+    fs::set_permissions(&lore, fs::Permissions::from_mode(0o555)).unwrap();
+    let refused = rename_entry(&root, "书", "书二").is_err();
+    let _ = fs::set_permissions(&lore, fs::Permissions::from_mode(0o755));
+    if !refused {
+        assert!(
+            fs::write(lore.join("探针"), "").is_ok(),
+            "rename should have failed"
+        );
+        eprintln!("skipped: folder permissions do not hold back this process");
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    assert!(root.join("书/.lore/book.json").is_file());
+
+    // Nothing stays recorded as gone, under either name.
+    assert_eq!(
+        report_kind(&root.join("书二")),
+        Some(VaultChangeKind::Deleted)
+    );
+    assert_eq!(
+        report_kind(&root.join("书/不在的章.md")),
+        Some(VaultChangeKind::Deleted)
+    );
+    fs::remove_dir_all(root).unwrap();
+}

@@ -136,25 +136,11 @@ pub async fn rename_entry(
 
 #[tauri::command]
 pub async fn rename_chapter_title(
-    app: tauri::AppHandle,
     vault_path: String,
     rel_path: String,
     title: String,
 ) -> Result<TreeResult, CommandError> {
-    let watch_vault = vault_path.clone();
-    let watch_rel = rel_path.clone();
-    let result =
-        run(move || vault::rename_chapter_title(&vault(&vault_path), &rel_path, &title)).await?;
-    // The title rewrite is an app-originated write; record its hash so the
-    // watcher does not report it as an external modification.
-    if let Ok((path, _)) = vault::resolve_content_path(Path::new(&watch_vault), &watch_rel)
-        && let Ok(file) = lore_core::read_text_file(&path)
-    {
-        use tauri::Manager;
-        app.state::<super::data::WatchState>()
-            .note_self_write(&path, &file.hash);
-    }
-    Ok(result)
+    run(move || vault::rename_chapter_title(&vault(&vault_path), &rel_path, &title)).await
 }
 
 #[tauri::command]
@@ -173,14 +159,6 @@ pub async fn import_book_from_txt(
     name: String,
 ) -> Result<ImportBookResult, CommandError> {
     let (source, temp) = materialize_import_source(&app, &source_path, "book")?;
-    // The book arrives as a folder renamed into the vault. Its path is recorded
-    // first, so the watcher does not report that as an outside change and make
-    // the tree scan the whole vault a second time.
-    {
-        use tauri::Manager;
-        app.state::<super::data::WatchState>()
-            .note_self_write(&vault(&vault_path).join(name.trim()), "");
-    }
     let result =
         run(move || vault::import_book_from_txt(&vault(&vault_path), &source, &name)).await;
     if let Some(temp) = temp {

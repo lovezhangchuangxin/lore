@@ -1,11 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use lore_core::{OpenChapterMeta, SaveResult, read_text_file, write_text_atomic_checked};
-use lore_vault::{VaultTree, resolve_content_path};
-use tauri::Manager;
+use lore_vault::{SelfWrite, VaultTree, note_self_write, resolve_content_path};
 use tauri::ipc::Response;
 
-use super::data::WatchState;
 use super::{CommandError, join_error};
 
 fn open_frame(vault_path: &str, rel_path: &str) -> Result<Vec<u8>, CommandError> {
@@ -85,7 +83,6 @@ pub(crate) fn save_content(
 
 #[tauri::command]
 pub async fn save_file(
-    app: tauri::AppHandle,
     vault_path: String,
     rel_path: String,
     content: String,
@@ -103,8 +100,10 @@ pub async fn save_file(
     })
     .await
     .map_err(join_error)??;
-    app.state::<WatchState>()
-        .note_self_write(&path, &result.hash);
+    note_self_write(SelfWrite::Content {
+        path: &path,
+        hash: &result.hash,
+    });
     Ok(result)
 }
 

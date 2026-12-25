@@ -1,24 +1,22 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use lore_core::read_text_file;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::error::VaultError;
 use crate::paths::canonical_root;
+use crate::self_writes;
 
 /// Default quiet period before a batch of filesystem events is reported.
 pub const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(120);
 const MAX_DEBOUNCE_WAIT: Duration = Duration::from_secs(1);
-const SELF_WRITE_TTL: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../../packages/host/src/generated/")]
@@ -47,19 +45,10 @@ pub struct VaultChangedEvent {
     pub changes: Vec<VaultChange>,
 }
 
-struct SelfWrite {
-    hash: String,
-    at: Instant,
-}
-
-type SelfWrites = Arc<Mutex<HashMap<PathBuf, SelfWrite>>>;
-
 /// Debounced recursive watcher for one vault. `notify` events are collected
-/// on a worker thread and reported as relative paths; own saves recorded via
-/// [`VaultWatcher::note_self_write`] are suppressed by comparing file hashes.
+/// on a worker thread and reported as relative paths; changes the app made
+/// itself and recorded in [`self_writes`] are left out of the batches.
 pub struct VaultWatcher {
-    root: PathBuf,
-    self_writes: SelfWrites,
     stop: Arc<AtomicBool>,
     watcher: Option<RecommendedWatcher>,
     worker: Option<JoinHandle<()>>,
@@ -89,48 +78,15 @@ fn relative_change_path(root: &Path, path: &Path) -> Option<String> {
     }
 }
 
-fn classify_pending(
-    root: &Path,
-    pending: &HashSet<PathBuf>,
-    self_writes: &SelfWrites,
-) -> Vec<VaultChange> {
+fn classify_pending(root: &Path, pending: &HashSet<PathBuf>) -> Vec<VaultChange> {
     let mut changes: BTreeMap<String, VaultChangeKind> = BTreeMap::new();
     for path in pending {
         let Some(rel_path) = relative_change_path(root, path) else {
             continue;
         };
-        let exists = fs::symlink_metadata(path).is_ok();
-        if exists {
-            let expected = {
-                let writes = self_writes.lock().unwrap_or_else(|err| err.into_inner());
-                writes.get(path).map(|entry| entry.hash.clone())
-            };
-            if let Some(expected_hash) = expected {
-                match read_text_file(path) {
-                    Ok(file) if file.hash == expected_hash => {
-                        // Keep the record until its TTL: notify may deliver a
-                        // metadata event in a later batch for the same save.
-                        continue;
-                    }
-                    Ok(_) => {
-                        let mut writes = self_writes.lock().unwrap_or_else(|err| err.into_inner());
-                        writes.remove(path);
-                    }
-                    // Cannot verify our recorded write (e.g. transient read
-                    // failure): suppress it instead of risking a false conflict.
-                    Err(_) => continue,
-                }
-            }
-            changes.insert(rel_path, VaultChangeKind::Modified);
-        } else {
-            let mut writes = self_writes.lock().unwrap_or_else(|err| err.into_inner());
-            writes.remove(path);
-            changes.insert(rel_path, VaultChangeKind::Deleted);
+        if let Some(kind) = self_writes::report_kind(path) {
+            changes.insert(rel_path, kind);
         }
-    }
-    {
-        let mut writes = self_writes.lock().unwrap_or_else(|err| err.into_inner());
-        writes.retain(|_, entry| entry.at.elapsed() < SELF_WRITE_TTL);
     }
     changes
         .into_iter()
@@ -144,7 +100,6 @@ impl VaultWatcher {
         F: Fn(Vec<VaultChange>) + Send + 'static,
     {
         let root = canonical_root(root)?;
-        let self_writes: SelfWrites = Arc::new(Mutex::new(HashMap::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let (raw_tx, raw_rx) = mpsc::channel::<Vec<PathBuf>>();
 
@@ -161,7 +116,6 @@ impl VaultWatcher {
             .map_err(|err| VaultError::Io(std::io::Error::other(err)))?;
 
         let worker_root = root.clone();
-        let worker_writes = Arc::clone(&self_writes);
         let worker_stop = Arc::clone(&stop);
         let worker = thread::spawn(move || {
             let mut pending: HashSet<PathBuf> = HashSet::new();
@@ -196,7 +150,7 @@ impl VaultWatcher {
                         if let Some(at) = deadline
                             && Instant::now() >= at
                         {
-                            let changes = classify_pending(&worker_root, &pending, &worker_writes);
+                            let changes = classify_pending(&worker_root, &pending);
                             pending.clear();
                             deadline = None;
                             first_pending_at = None;
@@ -206,7 +160,7 @@ impl VaultWatcher {
                         }
                     }
                     Err(RecvTimeoutError::Disconnected) => {
-                        let changes = classify_pending(&worker_root, &pending, &worker_writes);
+                        let changes = classify_pending(&worker_root, &pending);
                         if !changes.is_empty() {
                             on_batch(changes);
                         }
@@ -217,43 +171,10 @@ impl VaultWatcher {
         });
 
         Ok(Self {
-            root,
-            self_writes,
             stop,
             watcher: Some(watcher),
             worker: Some(worker),
         })
-    }
-
-    /// Record a successful save so its filesystem event is not reported back as
-    /// an external change. The hash confirms the file still has our content.
-    pub fn note_self_write(&self, path: &Path, hash: &str) {
-        let normalized = if path.starts_with(&self.root) {
-            path.to_path_buf()
-        } else if let Ok(path) = fs::canonicalize(path) {
-            path
-        } else {
-            // A path that does not exist yet, as a book about to be imported,
-            // is where its parent will hold it.
-            path.parent()
-                .and_then(|parent| fs::canonicalize(parent).ok())
-                .and_then(|parent| path.file_name().map(|name| parent.join(name)))
-                .unwrap_or_else(|| path.to_path_buf())
-        };
-        if !normalized.starts_with(&self.root) {
-            return;
-        }
-        let mut writes = self
-            .self_writes
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
-        writes.insert(
-            normalized,
-            SelfWrite {
-                hash: hash.to_string(),
-                at: Instant::now(),
-            },
-        );
     }
 }
 
@@ -272,7 +193,9 @@ impl Drop for VaultWatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lore_core::write_text_atomic;
+    use crate::self_writes::{SelfWrite, note_self_write};
+    use lore_core::{write_text_atomic, write_text_new};
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -286,6 +209,29 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A watcher that has settled. FSEvents still hands a new stream events
+    /// from before it started, so those of preparing the vault must not land
+    /// in what a test measures: wait until nothing has been reported for a
+    /// while.
+    fn settled_watcher(
+        root: &Path,
+        debounce: Duration,
+    ) -> (VaultWatcher, mpsc::Receiver<Vec<VaultChange>>) {
+        let (tx, rx) = mpsc::channel::<Vec<VaultChange>>();
+        let watcher = VaultWatcher::start(root, debounce, move |changes| {
+            let _ = tx.send(changes);
+        })
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Ok(changes) = rx.recv_timeout(Duration::from_millis(400)) {
+            assert!(
+                Instant::now() < deadline,
+                "the watcher keeps reporting while nothing happens: {changes:?}"
+            );
+        }
+        (watcher, rx)
     }
 
     #[test]
@@ -302,7 +248,10 @@ mod tests {
 
         // A save made through the app is recorded and suppressed.
         let saved = write_text_atomic(&path, "新内容", None).unwrap();
-        watcher.note_self_write(&path, &saved.hash);
+        note_self_write(SelfWrite::Content {
+            path: &path,
+            hash: &saved.hash,
+        });
         std::thread::sleep(Duration::from_millis(300));
         assert!(
             rx.try_recv().is_err(),
@@ -349,7 +298,10 @@ mod tests {
         .unwrap();
 
         let saved = write_text_atomic(&path, "自身保存", None).unwrap();
-        watcher.note_self_write(&path, &saved.hash);
+        note_self_write(SelfWrite::Content {
+            path: &path,
+            hash: &saved.hash,
+        });
         // Another writer replaces the file before the debounce window closes:
         // the hash no longer matches the self-write record, so it must report.
         fs::write(&path, "外部覆盖").unwrap();
@@ -362,52 +314,110 @@ mod tests {
     }
 
     #[test]
-    fn suppresses_unreadable_recorded_self_writes_instead_of_false_conflicts() {
-        let root = temp_dir("unreadable-own");
-        let dir_path = root.join("子目录");
-        fs::create_dir(&dir_path).unwrap();
-        let writes: SelfWrites = Arc::new(Mutex::new(HashMap::new()));
-        writes.lock().unwrap().insert(
-            dir_path.clone(),
-            SelfWrite {
-                hash: "recorded".to_string(),
-                at: Instant::now(),
-            },
-        );
-        let pending: HashSet<PathBuf> = std::iter::once(dir_path).collect();
-        // Reading a directory as text fails; a matching self-write record
-        // still suppresses the event rather than raising a false conflict.
-        assert!(classify_pending(&root, &pending, &writes).is_empty());
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn keeps_a_self_write_record_until_the_hash_changes() {
         let root = temp_dir("repeat-own");
         let path = root.join("章节.md");
         fs::write(&path, "自身保存").unwrap();
-        let file = read_text_file(&path).unwrap();
-        let writes: SelfWrites = Arc::new(Mutex::new(HashMap::new()));
-        writes.lock().unwrap().insert(
-            path.clone(),
-            SelfWrite {
-                hash: file.hash,
-                at: Instant::now(),
-            },
-        );
+        let file = lore_core::read_text_file(&path).unwrap();
+        note_self_write(SelfWrite::Content {
+            path: &path,
+            hash: &file.hash,
+        });
         let pending: HashSet<PathBuf> = std::iter::once(path.clone()).collect();
-        // Repeated metadata events after one save stay suppressed.
-        assert!(classify_pending(&root, &pending, &writes).is_empty());
-        assert!(classify_pending(&root, &pending, &writes).is_empty());
-        assert!(writes.lock().unwrap().contains_key(&path));
+        // Repeated metadata events after one save stay out of the batches.
+        assert!(classify_pending(&root, &pending).is_empty());
+        assert!(classify_pending(&root, &pending).is_empty());
 
         // A real external rewrite differs in hash and is reported.
         fs::write(&path, "外部覆盖").unwrap();
-        let changes = classify_pending(&root, &pending, &writes);
+        let changes = classify_pending(&root, &pending);
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].rel_path, "章节.md");
         assert_eq!(changes[0].kind, VaultChangeKind::Modified);
-        assert!(!writes.lock().unwrap().contains_key(&path));
+        // The record left with the mismatch, so the next batch reports too.
+        assert_eq!(classify_pending(&root, &pending).len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_removal_the_app_recorded_is_not_reported_and_an_outside_one_is() {
+        let root = temp_dir("own-removal");
+        let own = root.join("自己删的.md");
+        let outside = root.join("外面的.md");
+        fs::write(&own, "内容").unwrap();
+        fs::write(&outside, "内容").unwrap();
+        let (watcher, rx) = settled_watcher(&root, Duration::from_millis(60));
+
+        fs::remove_file(&own).unwrap();
+        note_self_write(SelfWrite::Removed(&own));
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "a removal by the app is not an outside change"
+        );
+
+        fs::remove_file(&outside).unwrap();
+        let changes = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].rel_path, "外面的.md");
+        assert_eq!(changes[0].kind, VaultChangeKind::Deleted);
+        drop(watcher);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_app_created_and_the_directory_it_landed_in_are_not_reported() {
+        let root = temp_dir("own-created");
+        let dir = root.join("卷");
+        fs::create_dir(&dir).unwrap();
+        let (watcher, rx) = settled_watcher(&root, Duration::from_millis(60));
+
+        // A new chapter, recorded the way the operation records it: the file
+        // by hash and the directory an entry was added to.
+        let created = dir.join("第1章.md");
+        let saved = write_text_new(&created, "# 第一章\n").unwrap();
+        note_self_write(SelfWrite::Content {
+            path: &created,
+            hash: &saved.hash,
+        });
+        note_self_write(SelfWrite::Directory(&dir));
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "a file the app created is not an outside change, nor is its directory"
+        );
+
+        // Something else arriving in the same directory is still reported.
+        fs::write(dir.join("第2章.md"), "# 第二章").unwrap();
+        let changes = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].rel_path, "卷/第2章.md");
+        assert_eq!(changes[0].kind, VaultChangeKind::Modified);
+        drop(watcher);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recorded_directory_replaced_under_the_same_name_is_reported() {
+        let root = temp_dir("own-dir-replaced");
+        let dir = root.join("卷");
+        let other = root.join("别处");
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(&other).unwrap();
+        let (watcher, rx) = settled_watcher(&root, Duration::from_millis(60));
+        note_self_write(SelfWrite::Directory(&dir));
+
+        // Outside, the folder gives way to another under the same name within
+        // one debounce window. The two coexisted, so they are not the same directory.
+        fs::remove_dir(&dir).unwrap();
+        fs::rename(&other, &dir).unwrap();
+        let changes = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.rel_path == "卷" && change.kind == VaultChangeKind::Modified),
+            "a folder put in place from outside is reported: {changes:?}"
+        );
+        drop(watcher);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -459,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_recorded_before_it_is_renamed_in_is_not_reported() {
+    fn a_folder_recorded_once_it_is_renamed_in_is_not_reported() {
         let root = temp_dir("renamed-in");
         let staging = root.join(".lore-staging-1");
         fs::create_dir_all(staging.join("正文")).unwrap();
@@ -470,9 +480,9 @@ mod tests {
             let _ = tx.send(changes);
         })
         .unwrap();
-        // The importer records the book's path before the folder is renamed in.
-        watcher.note_self_write(&target, "");
         fs::rename(&staging, &target).unwrap();
+        // The importer records the book's folder as soon as it is renamed in.
+        note_self_write(SelfWrite::Directory(&target));
         std::thread::sleep(Duration::from_millis(400));
         assert!(
             rx.try_recv().is_err(),

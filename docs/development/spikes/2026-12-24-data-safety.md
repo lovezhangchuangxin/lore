@@ -33,6 +33,8 @@
 
 ## 实现要点
 
+自身写入抑制此后（2026-12-25）改为所有写操作登记、只吞磁盘还能核实的事件，下文相关表述是验证当时的实现；现行规则见 [rust-core.md](../../architecture/rust-core.md) 第 5 节。
+
 - `lore-core`：`write_text_atomic_checked` 同时校验 mtime 与规范化正文 SHA-256；`expected_mtime_ms: None` 跳过校验（覆盖写入）。原子写用进程内序号 + `create_new` 防临时文件碰撞；`write_text_new` 同样经唯一临时文件排他发布。
 - `lore-vault`：`config.rs` 管理设备 / 书库注册表与宽容迁移、只读高版本、损坏备份、进程锁、设备名（含旧占位替换）；`recovery.rs` 实现章节 / 普通文档日志路径、原子写与清理、路径安全、`stale` 与损坏保留；`watch.rs` 用 `notify` 去重防抖、最长 1 s 出批、自身写入哈希抑制与过期清理；`paths.rs` / `ops.rs` 支持覆盖写入时解析缺失的最终文件。
 - `apps/app/src-tauri`：只做命令装配（`register_vault`、恢复日志、`start_watching` / `stop_watching`、`save_file` 的 `expectedHash` 与 `expectedMtimeMs: null`、改标题登记自身写入）；`WatchState` 用 generation 串行化启停，推送 `lore://vault-changed`。

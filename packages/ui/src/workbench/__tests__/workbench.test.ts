@@ -711,6 +711,66 @@ describe("useWorkbench store", () => {
     expect(store.isVolumeExpanded(updated, treeVolume(updated, 1))).toBe(false);
   });
 
+  it("leaves typed text alone when the batch for a chapter it just created arrives", async () => {
+    const created = "示例书/正文/新章.md";
+    let tree = TREE;
+    const context = createBridge({
+      scan: async () => tree,
+      createChapter: async (_bookRelPath, title, _volume) => {
+        context.files.set(created, `# ${title}\n`);
+        const book = TREE.books[0];
+        if (!book) {
+          throw new Error("书不在树里");
+        }
+        tree = {
+          ...TREE,
+          books: [
+            {
+              ...book,
+              chapters: [...book.chapters, { title, relPath: created, fileName: `${title}.md` }],
+            },
+          ],
+        } as unknown as VaultTree;
+        return { tree, relPath: created };
+      },
+    });
+    localStorage.setItem("lore.vaultPath", "/vault");
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createWorkbenchStore({
+      bridge: context.bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    store.initialize();
+    await vi.waitFor(() => {
+      expect(store.loading.value).toBe(false);
+    });
+
+    await store.createChapter("示例书", "新章", null);
+    expect(store.activeTab.value?.id).toBe(created);
+    // Typing begins before the watcher's report has been through the second scan.
+    runtime.kernel.documents.updateContent(created, "# 新章\n刚打的字");
+    // What the watcher reports for a chapter the app created: the file and the
+    // directory it landed in.
+    context.emitVaultChanged({
+      vaultPath: "/vault",
+      changes: [
+        { relPath: "示例书/正文", kind: "modified" },
+        { relPath: created, kind: "modified" },
+      ],
+    });
+    await vi.waitFor(() => {
+      expect(context.calls.scans.length).toBe(2);
+    });
+    await flushMicrotasks();
+
+    // The disk still holds what the tab opened with, so nothing is reloaded and
+    // no conflict is raised.
+    expect(store.docFor(created)).toBe("# 新章\n刚打的字");
+    expect(store.activeTab.value).toMatchObject({ id: created, conflict: false, saveError: null });
+  });
+
   it("derives a stable isolated fallback vault id", () => {
     const first = fallbackVaultId("/mock/vault-a");
     expect(first).toBe(fallbackVaultId("/mock/vault-a"));
