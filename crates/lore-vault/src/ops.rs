@@ -11,6 +11,7 @@ use crate::paths::{
     strip_md_extension, trash_sibling, unique_child, validate_entry_name,
 };
 use crate::scan::{has_book_marker, scan_vault};
+use crate::self_writes::{SelfWrite, note_self_write};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
@@ -29,6 +30,15 @@ impl FileKind {
 
 fn scan(root: &Path) -> Result<VaultTree, VaultError> {
     scan_vault(root)
+}
+
+/// Tell the watcher about an entry the app created, renamed or removed in its
+/// directory: the watcher reports that directory along with the entry.
+pub(crate) fn note_entry(write: SelfWrite<'_>) {
+    if let Some(parent) = write.path().parent() {
+        note_self_write(SelfWrite::Directory(parent));
+    }
+    note_self_write(write);
 }
 
 fn book_is_valid(root: &Path, rel: &str) -> bool {
@@ -140,6 +150,7 @@ pub fn create_book(root: &Path, name: &str) -> Result<CreateResult, VaultError> 
         let _ = crate::paths::remove_path(&staging);
         return Err(VaultError::Io(err));
     }
+    note_self_write(SelfWrite::Directory(&target));
     Ok(CreateResult {
         tree: scan(&root)?,
         rel_path: name,
@@ -168,12 +179,14 @@ pub fn create_volume(
     let content = book.join(CONTENT_DIR);
     if !is_real_dir(&content) {
         fs::create_dir(&content)?;
+        note_entry(SelfWrite::Directory(&content));
     }
     let target = content.join(&name);
     if exists(&target) {
         return Err(VaultError::AlreadyExists(name_for_error));
     }
     fs::create_dir(&target)?;
+    note_entry(SelfWrite::Directory(&target));
     Ok(CreateResult {
         tree: scan(&real_root)?,
         rel_path: format!("{book_name}/{CONTENT_DIR}/{name}"),
@@ -190,9 +203,6 @@ pub fn create_chapter(
     let (book, book_name) = resolve_book(&real_root, book_rel_path)?;
     let title = clean_title(title, "章节")?;
     let content = book.join(CONTENT_DIR);
-    if !is_real_dir(&content) {
-        fs::create_dir(&content)?;
-    }
     let (parent, parent_rel) = match volume {
         Some(volume_name) => {
             let volume_name = validate_entry_name(volume_name)?;
@@ -205,7 +215,7 @@ pub fn create_chapter(
             let rel = format!("{book_name}/{CONTENT_DIR}/{volume_name}");
             (dir, rel)
         }
-        None => (content, format!("{book_name}/{CONTENT_DIR}")),
+        None => (content.clone(), format!("{book_name}/{CONTENT_DIR}")),
     };
     let stem = sanitize_stem(&title, "未命名章节");
     let file_name = format!("{stem}.md");
@@ -215,7 +225,17 @@ pub fn create_chapter(
             "{parent_rel}/{file_name}"
         )));
     }
-    write_text_new(&target, &format!("# {title}\n"))?;
+    // Only once the request is known to stand: a refusal must not leave a
+    // `正文` folder behind that the caller never got a tree for.
+    if !is_real_dir(&content) {
+        fs::create_dir(&content)?;
+        note_entry(SelfWrite::Directory(&content));
+    }
+    let saved = write_text_new(&target, &format!("# {title}\n"))?;
+    note_entry(SelfWrite::Content {
+        path: &target,
+        hash: &saved.hash,
+    });
     Ok(CreateResult {
         tree: scan(&real_root)?,
         rel_path: format!("{parent_rel}/{file_name}"),
@@ -252,6 +272,7 @@ pub fn create_directory(
         return Err(VaultError::AlreadyExists(name));
     }
     fs::create_dir(&target)?;
+    note_entry(SelfWrite::Directory(&target));
     let mut rel_parts = parts;
     rel_parts.push(name);
     Ok(CreateResult {
@@ -277,7 +298,11 @@ pub fn create_document(
             parts.join("/")
         )));
     }
-    write_text_new(&target, "")?;
+    let saved = write_text_new(&target, "")?;
+    note_entry(SelfWrite::Content {
+        path: &target,
+        hash: &saved.hash,
+    });
     parts.push(file_name.clone());
     Ok(CreateResult {
         tree: scan(&real_root)?,
@@ -341,6 +366,19 @@ pub fn rename_entry(
         let _ = fs::rename(&target, &source);
         return Err(err);
     }
+    // Recorded only now: a book whose metadata could not be rewritten is put
+    // back above, and nothing of it may stay recorded as gone.
+    if !exists(&source) {
+        note_entry(SelfWrite::Removed(&source));
+    }
+    if file_type.is_dir() {
+        note_entry(SelfWrite::Directory(&target));
+    } else if let Ok(file) = read_text_file(&target) {
+        note_entry(SelfWrite::Content {
+            path: &target,
+            hash: &file.hash,
+        });
+    }
     Ok(RenameResult {
         tree: scan(&real_root)?,
         rel_path: new_parts.join("/"),
@@ -366,7 +404,11 @@ pub fn rename_chapter_title(
         )));
     }
     let content = rewrite_chapter_title(&file.text, &title);
-    write_text_atomic(&path, &content, Some(file.mtime_ms))?;
+    let saved = write_text_atomic(&path, &content, Some(file.mtime_ms))?;
+    note_self_write(SelfWrite::Content {
+        path: &path,
+        hash: &saved.hash,
+    });
     Ok(TreeResult {
         tree: scan(&real_root)?,
     })
@@ -397,6 +439,7 @@ pub fn delete_entry(root: &Path, rel_path: &str) -> Result<TreeResult, VaultErro
     }
     let trash = trash_sibling(&source)?;
     fs::rename(&source, &trash)?;
+    note_entry(SelfWrite::Removed(&source));
     // The entry has already disappeared from its visible location. A cleanup
     // failure leaves only an ignored hidden directory, never a half-deleted tree.
     let _ = crate::paths::remove_path(&trash);

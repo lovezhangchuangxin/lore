@@ -6,6 +6,7 @@ mod ops;
 mod paths;
 mod recovery;
 mod scan;
+mod self_writes;
 #[cfg(test)]
 mod test_support;
 mod watch;
@@ -26,4 +27,5 @@ pub use ops::{
 pub use paths::{CONTENT_DIR, LORE_DIR};
 pub use recovery::{RecoveryInfo, RecoveryLog, clear_recovery, read_recovery, write_recovery};
 pub use scan::{has_book_marker, scan_vault};
+pub use self_writes::{SelfWrite, note_self_write};
 pub use watch::{DEFAULT_DEBOUNCE, VaultChange, VaultChangeKind, VaultChangedEvent, VaultWatcher};

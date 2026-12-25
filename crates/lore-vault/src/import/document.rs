@@ -6,9 +6,10 @@ use lore_core::read_text_file;
 
 use crate::error::VaultError;
 use crate::model::ImportDocumentResult;
-use crate::ops::{ordinary_parent_for_import, unique_document_target};
+use crate::ops::{note_entry, ordinary_parent_for_import, unique_document_target};
 use crate::paths::{canonical_root, clean_title, exists, sanitize_stem};
 use crate::scan::scan_vault;
+use crate::self_writes::SelfWrite;
 
 use super::report::base_report;
 use super::{extension, source_stem};
@@ -50,7 +51,11 @@ pub fn import_document(
         .file_name()
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_else(|| "未命名文档.md".to_string());
-    lore_core::write_text_new(&target, &file.text)?;
+    let saved = lore_core::write_text_new(&target, &file.text)?;
+    note_entry(SelfWrite::Content {
+        path: &target,
+        hash: &saved.hash,
+    });
     parts.push(file_name);
     let report = base_report(&file, 1, 0, false, false);
     Ok(ImportDocumentResult {

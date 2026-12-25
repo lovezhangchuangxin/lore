@@ -47,16 +47,6 @@ impl WatchState {
         *guard = None;
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
-
-    pub(crate) fn note_self_write(&self, path: &Path, hash: &str) {
-        let guard = self
-            .watcher
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(watcher) = guard.as_ref() {
-            watcher.note_self_write(path, hash);
-        }
-    }
 }
 
 fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
