@@ -24,6 +24,7 @@ defineProps<{
   hasPanels: boolean;
   tocOpen: boolean;
   tocSection: "toc" | "open";
+  typographyOpen: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -31,6 +32,8 @@ const emit = defineEmits<{
   togglePanel: [];
   toggleRead: [];
   toggleToc: [];
+  toggleTypography: [];
+  closeTypography: [];
   selectTocSection: [section: "toc" | "open"];
   openChapter: [chapter: ChapterSummary];
   switchTab: [id: string];
@@ -41,7 +44,6 @@ const emit = defineEmits<{
 }>();
 
 const editorRef = ref<InstanceType<typeof EditorMount> | null>(null);
-const typographyOpen = ref(false);
 const { cssVars: typographyVars } = useChapterTypography();
 
 function focusEditor(): void {
@@ -53,7 +55,7 @@ defineExpose({ focusEditor });
 
 <template>
   <MobileTopbar :title="tab.title" back-label="返回书页面" @back="emit('back')">
-    <UiIconButton label="排版设置" title="排版设置" @click="typographyOpen = true">
+    <UiIconButton label="排版设置" title="排版设置" @click="emit('toggleTypography')">
       <span class="lore-mobile-topbar-aa" aria-hidden="true">Aa</span>
     </UiIconButton>
     <UiIconButton v-if="hasPanels" label="辅助面板" title="辅助面板" @click="emit('togglePanel')">
@@ -108,7 +110,7 @@ defineExpose({ focusEditor });
     @close="emit('toggleToc')"
   />
 
-  <UiSheet v-if="typographyOpen" label="排版设置" @close="typographyOpen = false">
-    <ChapterTypographyPanel closable @close="typographyOpen = false" />
+  <UiSheet v-if="typographyOpen" label="排版设置" @close="emit('closeTypography')">
+    <ChapterTypographyPanel closable @close="emit('closeTypography')" />
   </UiSheet>
 </template>

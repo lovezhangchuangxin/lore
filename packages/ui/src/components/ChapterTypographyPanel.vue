@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   CHAPTER_TYPOGRAPHY_DEFAULTS,
+  CHAPTER_TYPOGRAPHY_LIMITS as LIMITS,
   type ChapterTypography,
   type TypographyFont,
 } from "../workbench/typography";
@@ -64,6 +65,7 @@ function reset(): void {
         <span>字体</span>
         <select
           class="lore-typography-select"
+          aria-label="字体"
           :value="typography.fontFamily"
           @change="patch({ fontFamily: stringValue($event) as TypographyFont })"
         >
@@ -77,52 +79,66 @@ function reset(): void {
         <span>字号</span>
         <input
           type="range"
-          min="12"
-          max="32"
-          step="1"
+          aria-label="字号"
+          :aria-valuetext="`${typography.fontSize}px`"
+          :min="LIMITS.fontSize.min"
+          :max="LIMITS.fontSize.max"
+          :step="LIMITS.fontSize.step"
           :value="typography.fontSize"
           @input="patch({ fontSize: numberValue($event) })"
         />
-        <output>{{ typography.fontSize }}px</output>
+        <span class="lore-typography-value" aria-hidden="true">{{ typography.fontSize }}px</span>
       </label>
 
       <label class="lore-typography-row">
         <span>行高</span>
         <input
           type="range"
-          min="1.4"
-          max="2.4"
-          step="0.05"
+          aria-label="行高"
+          :aria-valuetext="typography.lineHeight.toFixed(2)"
+          :min="LIMITS.lineHeight.min"
+          :max="LIMITS.lineHeight.max"
+          :step="LIMITS.lineHeight.step"
           :value="typography.lineHeight"
           @input="patch({ lineHeight: numberValue($event) })"
         />
-        <output>{{ typography.lineHeight.toFixed(2) }}</output>
+        <span class="lore-typography-value" aria-hidden="true">
+          {{ typography.lineHeight.toFixed(2) }}
+        </span>
       </label>
 
       <label class="lore-typography-row">
         <span>段间距</span>
         <input
           type="range"
-          min="0"
-          max="2"
-          step="0.1"
+          aria-label="段间距"
+          :aria-valuetext="`${typography.paragraphSpacing.toFixed(1)}em`"
+          :min="LIMITS.paragraphSpacing.min"
+          :max="LIMITS.paragraphSpacing.max"
+          :step="LIMITS.paragraphSpacing.step"
           :value="typography.paragraphSpacing"
           @input="patch({ paragraphSpacing: numberValue($event) })"
         />
-        <output>{{ typography.paragraphSpacing.toFixed(1) }}em</output>
+        <span class="lore-typography-value" aria-hidden="true">
+          {{ typography.paragraphSpacing.toFixed(1) }}em
+        </span>
       </label>
 
       <label class="lore-typography-row">
         <span>字间距</span>
         <input
           type="range"
-          min="0"
-          max="5"
-          step="0.1"
+          aria-label="字间距"
+          :aria-valuetext="`${typography.letterSpacing.toFixed(1)}px`"
+          :min="LIMITS.letterSpacing.min"
+          :max="LIMITS.letterSpacing.max"
+          :step="LIMITS.letterSpacing.step"
           :value="typography.letterSpacing"
           @input="patch({ letterSpacing: numberValue($event) })"
         />
-        <output>{{ typography.letterSpacing.toFixed(1) }}px</output>
+        <span class="lore-typography-value" aria-hidden="true">
+          {{ typography.letterSpacing.toFixed(1) }}px
+        </span>
       </label>
 
       <div class="lore-typography-row">
@@ -145,39 +161,66 @@ function reset(): void {
         <span>正文宽度</span>
         <input
           type="range"
-          min="480"
-          max="1200"
-          step="20"
+          aria-label="正文宽度"
+          :aria-valuetext="`${typography.contentWidth}px`"
+          :min="LIMITS.contentWidth.min"
+          :max="LIMITS.contentWidth.max"
+          :step="LIMITS.contentWidth.step"
           :value="typography.contentWidth"
           @input="patch({ contentWidth: numberValue($event) })"
         />
-        <output>{{ typography.contentWidth }}px</output>
+        <span class="lore-typography-value" aria-hidden="true"
+          >{{ typography.contentWidth }}px</span
+        >
       </label>
 
       <label class="lore-typography-row">
         <span>左右边距</span>
         <input
           type="range"
-          min="0"
-          max="120"
-          step="2"
+          aria-label="左右边距"
+          :aria-valuetext="`${typography.horizontalPadding}px`"
+          :min="LIMITS.horizontalPadding.min"
+          :max="LIMITS.horizontalPadding.max"
+          :step="LIMITS.horizontalPadding.step"
           :value="typography.horizontalPadding"
           @input="patch({ horizontalPadding: numberValue($event) })"
         />
-        <output>{{ typography.horizontalPadding }}px</output>
+        <span class="lore-typography-value" aria-hidden="true">
+          {{ typography.horizontalPadding }}px
+        </span>
       </label>
 
       <label class="lore-typography-row">
         <span>顶部留白</span>
         <input
           type="range"
-          min="0"
-          max="120"
-          step="2"
+          aria-label="顶部留白"
+          :aria-valuetext="`${typography.topPadding}px`"
+          :min="LIMITS.topPadding.min"
+          :max="LIMITS.topPadding.max"
+          :step="LIMITS.topPadding.step"
           :value="typography.topPadding"
           @input="patch({ topPadding: numberValue($event) })"
         />
-        <output>{{ typography.topPadding }}px</output>
+        <span class="lore-typography-value" aria-hidden="true">{{ typography.topPadding }}px</span>
+      </label>
+
+      <label class="lore-typography-row">
+        <span>底部留白</span>
+        <input
+          type="range"
+          aria-label="底部留白"
+          :aria-valuetext="`${typography.bottomPadding}px`"
+          :min="LIMITS.bottomPadding.min"
+          :max="LIMITS.bottomPadding.max"
+          :step="LIMITS.bottomPadding.step"
+          :value="typography.bottomPadding"
+          @input="patch({ bottomPadding: numberValue($event) })"
+        />
+        <span class="lore-typography-value" aria-hidden="true"
+          >{{ typography.bottomPadding }}px</span
+        >
       </label>
 
       <div class="lore-typography-divider" aria-hidden="true" />
@@ -186,13 +229,17 @@ function reset(): void {
         <span>标题字号</span>
         <input
           type="range"
-          min="1.1"
-          max="2"
-          step="0.05"
+          aria-label="标题字号"
+          :aria-valuetext="`${typography.titleScale.toFixed(2)}倍`"
+          :min="LIMITS.titleScale.min"
+          :max="LIMITS.titleScale.max"
+          :step="LIMITS.titleScale.step"
           :value="typography.titleScale"
           @input="patch({ titleScale: numberValue($event) })"
         />
-        <output>{{ typography.titleScale.toFixed(2) }}×</output>
+        <span class="lore-typography-value" aria-hidden="true">
+          {{ typography.titleScale.toFixed(2) }}×
+        </span>
       </label>
 
       <div class="lore-typography-row">
@@ -221,13 +268,17 @@ function reset(): void {
         <span>标题下方</span>
         <input
           type="range"
-          min="0"
-          max="4"
-          step="0.1"
+          aria-label="标题下方"
+          :aria-valuetext="`${typography.titleSpacing.toFixed(1)}em`"
+          :min="LIMITS.titleSpacing.min"
+          :max="LIMITS.titleSpacing.max"
+          :step="LIMITS.titleSpacing.step"
           :value="typography.titleSpacing"
           @input="patch({ titleSpacing: numberValue($event) })"
         />
-        <output>{{ typography.titleSpacing.toFixed(1) }}em</output>
+        <span class="lore-typography-value" aria-hidden="true">
+          {{ typography.titleSpacing.toFixed(1) }}em
+        </span>
       </label>
 
       <div class="lore-typography-divider" aria-hidden="true" />
@@ -267,13 +318,17 @@ function reset(): void {
         <span>线条深浅</span>
         <input
           type="range"
-          min="0.1"
-          max="1"
-          step="0.05"
+          aria-label="线条深浅"
+          :aria-valuetext="`${Math.round(typography.gridOpacity * 100)}%`"
+          :min="LIMITS.gridOpacity.min"
+          :max="LIMITS.gridOpacity.max"
+          :step="LIMITS.gridOpacity.step"
           :value="typography.gridOpacity"
           @input="patch({ gridOpacity: numberValue($event) })"
         />
-        <output>{{ Math.round(typography.gridOpacity * 100) }}%</output>
+        <span class="lore-typography-value" aria-hidden="true">
+          {{ Math.round(typography.gridOpacity * 100) }}%
+        </span>
       </label>
 
       <div class="lore-typography-row">

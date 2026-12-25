@@ -79,6 +79,7 @@ const {
   tocOpen,
   tocSection,
   openTabsOpen,
+  typographyOpen,
   hideKeyboard,
   goBack,
   openBook,
@@ -93,6 +94,7 @@ const {
   toggleReadMode,
   toggleToc,
   toggleOpenTabs,
+  toggleTypography,
   switchToTab,
   closeOpenTab,
 } = useMobileNavigation();
@@ -154,6 +156,7 @@ function togglePanelSheet(): void {
   panelSheetOpen.value = !panelSheetOpen.value;
   tocOpen.value = false;
   openTabsOpen.value = false;
+  typographyOpen.value = false;
 }
 
 function openPrompt(options: PromptOptions, apply: (value: string) => Promise<boolean>): void {
@@ -331,6 +334,10 @@ function handleBack(): void {
     tocOpen.value = false;
     return;
   }
+  if (typographyOpen.value) {
+    typographyOpen.value = false;
+    return;
+  }
   if (screen.value.name === "chapter" && activeTab.value !== null) {
     if (!readMode.value && document.documentElement.dataset.imeVisible === "true") {
       hideKeyboard();
@@ -432,10 +439,13 @@ onBeforeUnmount(() => {
       :has-panels="panelEntries.length > 0"
       :toc-open="tocOpen"
       :toc-section="tocSection"
+      :typography-open="typographyOpen"
       @back="backToBook"
       @toggle-panel="togglePanelSheet"
       @toggle-read="handleToggleRead"
       @toggle-toc="toggleToc"
+      @toggle-typography="toggleTypography"
+      @close-typography="typographyOpen = false"
       @select-toc-section="tocSection = $event"
       @open-chapter="openChapter"
       @switch-tab="switchToTab"

@@ -378,12 +378,14 @@ fn rewrite_chapter_title(text: &str, title: &str) -> String {
         if first.starts_with("# ") {
             return format!("{heading}\n{rest}");
         }
-        return format!("{heading}\n\n{text}");
+        // A chapter without a title line keeps its body untouched: adding the
+        // heading must not introduce an empty first paragraph.
+        return format!("{heading}\n{text}");
     }
     if text.starts_with("# ") || text.is_empty() {
         format!("{heading}\n")
     } else {
-        format!("{heading}\n\n{text}")
+        format!("{heading}\n{text}")
     }
 }
 

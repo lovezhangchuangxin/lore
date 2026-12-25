@@ -52,35 +52,44 @@ const FONT_STACKS: Record<TypographyFont, string> = {
 
 const FONTS: readonly TypographyFont[] = ["wenkai", "serif", "sans", "kai"];
 
-interface NumericLimit {
+export interface NumericLimit {
   readonly min: number;
   readonly max: number;
+  /** Slider step; stored values are snapped to it so controls never drift. */
+  readonly step?: number;
 }
 
-const LIMITS = {
-  fontSize: { min: 12, max: 32 },
-  lineHeight: { min: 1.4, max: 2.4 },
-  letterSpacing: { min: 0, max: 5 },
-  paragraphSpacing: { min: 0, max: 2 },
+/** Single source of truth for validation and the panel's range inputs. */
+export const CHAPTER_TYPOGRAPHY_LIMITS = {
+  fontSize: { min: 12, max: 32, step: 1 },
+  lineHeight: { min: 1.4, max: 2.4, step: 0.05 },
+  letterSpacing: { min: 0, max: 5, step: 0.1 },
+  paragraphSpacing: { min: 0, max: 2, step: 0.1 },
   firstLineIndent: { min: 0, max: 4 },
-  contentWidth: { min: 480, max: 1200 },
-  horizontalPadding: { min: 0, max: 160 },
-  topPadding: { min: 0, max: 160 },
-  bottomPadding: { min: 40, max: 360 },
-  titleScale: { min: 1.1, max: 2 },
-  titleSpacing: { min: 0, max: 4 },
-  gridOpacity: { min: 0.1, max: 1 },
+  contentWidth: { min: 480, max: 1200, step: 20 },
+  horizontalPadding: { min: 0, max: 160, step: 2 },
+  topPadding: { min: 0, max: 160, step: 2 },
+  bottomPadding: { min: 40, max: 360, step: 20 },
+  titleScale: { min: 1.1, max: 2, step: 0.05 },
+  titleSpacing: { min: 0, max: 4, step: 0.1 },
+  gridOpacity: { min: 0.1, max: 1, step: 0.05 },
 } as const satisfies Record<string, NumericLimit>;
 
 function clamp(value: unknown, fallback: number, limit: NumericLimit): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.min(limit.max, Math.max(limit.min, value));
+  let next = Math.min(limit.max, Math.max(limit.min, value));
+  if (limit.step !== undefined) {
+    const step = limit.step;
+    const decimals = (String(step).split(".")[1] ?? "").length;
+    next = Number((limit.min + Math.round((next - limit.min) / step) * step).toFixed(decimals));
+  }
+  return next;
 }
 
 function optionalColor(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  return /^#[0-9a-f]{3}(?:[0-9a-f]{3})?(?:[0-9a-f]{2})?$/i.test(trimmed) ? trimmed : null;
+  return /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed) ? trimmed : null;
 }
 
 /** Validate stored or edited values; every invalid field falls back to its default. */
@@ -95,31 +104,51 @@ export function normalizeChapterTypography(raw: unknown): ChapterTypography {
     : defaults.fontFamily;
   return {
     fontFamily,
-    fontSize: clamp(value.fontSize, defaults.fontSize, LIMITS.fontSize),
-    lineHeight: clamp(value.lineHeight, defaults.lineHeight, LIMITS.lineHeight),
-    letterSpacing: clamp(value.letterSpacing, defaults.letterSpacing, LIMITS.letterSpacing),
+    fontSize: clamp(value.fontSize, defaults.fontSize, CHAPTER_TYPOGRAPHY_LIMITS.fontSize),
+    lineHeight: clamp(value.lineHeight, defaults.lineHeight, CHAPTER_TYPOGRAPHY_LIMITS.lineHeight),
+    letterSpacing: clamp(
+      value.letterSpacing,
+      defaults.letterSpacing,
+      CHAPTER_TYPOGRAPHY_LIMITS.letterSpacing,
+    ),
     paragraphSpacing: clamp(
       value.paragraphSpacing,
       defaults.paragraphSpacing,
-      LIMITS.paragraphSpacing,
+      CHAPTER_TYPOGRAPHY_LIMITS.paragraphSpacing,
     ),
-    firstLineIndent: clamp(value.firstLineIndent, defaults.firstLineIndent, LIMITS.firstLineIndent),
-    contentWidth: clamp(value.contentWidth, defaults.contentWidth, LIMITS.contentWidth),
+    firstLineIndent: clamp(
+      value.firstLineIndent,
+      defaults.firstLineIndent,
+      CHAPTER_TYPOGRAPHY_LIMITS.firstLineIndent,
+    ),
+    contentWidth: clamp(
+      value.contentWidth,
+      defaults.contentWidth,
+      CHAPTER_TYPOGRAPHY_LIMITS.contentWidth,
+    ),
     horizontalPadding: clamp(
       value.horizontalPadding,
       defaults.horizontalPadding,
-      LIMITS.horizontalPadding,
+      CHAPTER_TYPOGRAPHY_LIMITS.horizontalPadding,
     ),
-    topPadding: clamp(value.topPadding, defaults.topPadding, LIMITS.topPadding),
-    bottomPadding: clamp(value.bottomPadding, defaults.bottomPadding, LIMITS.bottomPadding),
-    titleScale: clamp(value.titleScale, defaults.titleScale, LIMITS.titleScale),
+    topPadding: clamp(value.topPadding, defaults.topPadding, CHAPTER_TYPOGRAPHY_LIMITS.topPadding),
+    bottomPadding: clamp(
+      value.bottomPadding,
+      defaults.bottomPadding,
+      CHAPTER_TYPOGRAPHY_LIMITS.bottomPadding,
+    ),
+    titleScale: clamp(value.titleScale, defaults.titleScale, CHAPTER_TYPOGRAPHY_LIMITS.titleScale),
     titleAlign:
       value.titleAlign === "center"
         ? "center"
         : value.titleAlign === "left"
           ? "left"
           : defaults.titleAlign,
-    titleSpacing: clamp(value.titleSpacing, defaults.titleSpacing, LIMITS.titleSpacing),
+    titleSpacing: clamp(
+      value.titleSpacing,
+      defaults.titleSpacing,
+      CHAPTER_TYPOGRAPHY_LIMITS.titleSpacing,
+    ),
     gridEnabled: typeof value.gridEnabled === "boolean" ? value.gridEnabled : defaults.gridEnabled,
     gridStyle:
       value.gridStyle === "solid"
@@ -128,7 +157,11 @@ export function normalizeChapterTypography(raw: unknown): ChapterTypography {
           ? "dashed"
           : defaults.gridStyle,
     gridColor: optionalColor(value.gridColor),
-    gridOpacity: clamp(value.gridOpacity, defaults.gridOpacity, LIMITS.gridOpacity),
+    gridOpacity: clamp(
+      value.gridOpacity,
+      defaults.gridOpacity,
+      CHAPTER_TYPOGRAPHY_LIMITS.gridOpacity,
+    ),
   };
 }
 
@@ -159,7 +192,7 @@ export function typographyFontStack(font: TypographyFont): string {
 
 /** CSS variables consumed by the chapter writing view and mobile reading mode. */
 export function typographyCssVars(value: ChapterTypography): Record<string, string> {
-  const lineHeightPx = value.fontSize * value.lineHeight;
+  const lineHeightPx = Number((value.fontSize * value.lineHeight).toFixed(3));
   const gridMask =
     value.gridStyle === "solid"
       ? "linear-gradient(#000, #000)"

@@ -495,7 +495,7 @@
   right: 10px;
   z-index: 30;
   width: min(340px, calc(100vw - 24px));
-  max-height: min(72vh, 640px);
+  max-height: min(82vh, 720px);
   overflow-y: auto;
   border: 1px solid var(--lore-border);
   border-radius: var(--lore-radius-lg);

@@ -438,7 +438,7 @@ describe("createEditorCore", () => {
     expect(view.dom.style.getPropertyValue("--lore-editor-font-size")).toBe("");
 
     view.contentDOM.dispatchEvent(new Event("compositionend", { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await core.whenCompositionSettled();
     expect(view.dom.style.getPropertyValue("--lore-editor-font-size")).toBe("28px");
   });
 
@@ -452,5 +452,39 @@ describe("createEditorCore", () => {
     core.showDocument(B);
     const next = viewOf(parent);
     expect(next.dom.style.getPropertyValue("--lore-editor-font-size")).toBe("21px");
+  });
+
+  it("reapplies typography after unmount and mount", () => {
+    const { parent, core } = setup();
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    core.applyTypography({ "--lore-editor-font-size": "21px" });
+
+    core.unmount();
+    expect(parent.querySelector(".cm-editor")).toBeNull();
+    core.mount(parent);
+    const next = viewOf(parent);
+    expect(next.dom.style.getPropertyValue("--lore-editor-font-size")).toBe("21px");
+  });
+
+  it("marks empty and trailing lines differently in chapters only", () => {
+    const { parent, core } = setup();
+    core.openDocument(A, "a\n");
+    core.mount(parent);
+    const classes = () =>
+      Array.from(parent.querySelectorAll(".cm-line")).map((line) => line.className);
+    expect(parent.querySelectorAll(".cm-chapter-trailing")).toHaveLength(1);
+    expect(parent.querySelectorAll(".cm-chapter-empty")).toHaveLength(0);
+
+    core.openDocument(B, "a\n\n");
+    core.showDocument(B);
+    expect(parent.querySelectorAll(".cm-chapter-empty")).toHaveLength(1);
+    expect(parent.querySelectorAll(".cm-chapter-trailing")).toHaveLength(1);
+    expect(classes().some((name) => name.includes("cm-chapter-empty"))).toBe(true);
+
+    core.openDocument("doc", "a\n\n", "document");
+    core.showDocument("doc");
+    expect(parent.querySelectorAll(".cm-chapter-empty")).toHaveLength(0);
+    expect(parent.querySelectorAll(".cm-chapter-trailing")).toHaveLength(0);
   });
 });

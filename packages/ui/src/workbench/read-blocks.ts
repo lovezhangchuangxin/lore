@@ -14,7 +14,7 @@ export function parseReadBlocks(text: string): ReadBlock[] {
   if (text.endsWith("\n")) {
     lines.pop();
   }
-  for (const raw of lines) {
+  for (const [index, raw] of lines.entries()) {
     const line = raw.trim();
     if (line.length === 0) {
       blocks.push({ kind: "empty", text: "" });
@@ -22,8 +22,9 @@ export function parseReadBlocks(text: string): ReadBlock[] {
     }
     if (line.startsWith("### ")) blocks.push({ kind: "h3", text: line.slice(4) });
     else if (line.startsWith("## ")) blocks.push({ kind: "h2", text: line.slice(3) });
-    else if (line.startsWith("# ")) blocks.push({ kind: "title", text: line.slice(2) });
-    else blocks.push({ kind: "p", text: line });
+    else if (index === 0 && line.startsWith("# ")) {
+      blocks.push({ kind: "title", text: line.slice(2) });
+    } else blocks.push({ kind: "p", text: line });
   }
   return blocks;
 }

@@ -397,13 +397,28 @@
   background: var(--lore-surface);
 }
 
+.lore-mobile-read,
+.lore-mobile .cm-editor {
+  /* Keep at least 16 characters per line on narrow phones while still honouring
+     a smaller user-chosen horizontal padding. */
+  --lore-mobile-inline-padding: min(
+    var(--lore-editor-padding-inline, 52px),
+    max(16px, calc((100vw - 16 * var(--lore-editor-font-size, 18px)) / 2))
+  );
+}
+
+.lore-mobile .cm-editor .cm-content {
+  max-width: calc(var(--lore-editor-content-width, 800px) + 2 * var(--lore-mobile-inline-padding));
+  padding-left: var(--lore-mobile-inline-padding);
+  padding-right: var(--lore-mobile-inline-padding);
+}
+
 .lore-mobile-read {
   height: 100%;
-  max-width: calc(
-    var(--lore-editor-content-width, 800px) + 2 * var(--lore-editor-padding-inline, 52px)
-  );
+  max-width: calc(var(--lore-editor-content-width, 800px) + 2 * var(--lore-mobile-inline-padding));
   margin: 0 auto;
   padding: var(--lore-editor-padding, 42px 52px 160px);
+  padding-inline: var(--lore-mobile-inline-padding);
   overflow-y: auto;
   color: var(--lore-on-surface);
   font-family: var(--lore-editor-font, "LXGW WenKai", "Kaiti SC", "Songti SC", serif);
@@ -720,6 +735,59 @@ html[data-ime-visible="true"] .lore-mobile-sheet {
 
 .lore-mobile-action-list .lore-action-item .ui-icon {
   color: var(--lore-muted);
+}
+
+.lore-mobile-sheet .lore-typography-header {
+  min-height: 44px;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.lore-mobile-sheet .lore-typography-header .ui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.lore-mobile-sheet .lore-typography-header .lore-link-button,
+.lore-mobile-sheet .lore-typography-color .lore-link-button {
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.lore-mobile-sheet .lore-typography-body {
+  gap: 4px;
+  padding: 4px 0 8px;
+}
+
+.lore-mobile-sheet .lore-typography-row {
+  grid-template-columns: 72px minmax(0, 1fr) 56px;
+  min-height: 48px;
+  font-size: 13.5px;
+}
+
+.lore-mobile-sheet .lore-typography-row input[type="range"] {
+  height: 44px;
+}
+
+.lore-mobile-sheet .lore-typography-row input[type="checkbox"] {
+  width: 24px;
+  height: 24px;
+}
+
+.lore-mobile-sheet .lore-typography-select {
+  height: 44px;
+  font-size: 14px;
+}
+
+.lore-mobile-sheet .lore-typography-seg button {
+  min-height: 40px;
+  font-size: 13px;
+}
+
+.lore-mobile-sheet .lore-typography-color input[type="color"] {
+  width: 44px;
+  height: 40px;
 }
 
 @keyframes lore-sheet-up {

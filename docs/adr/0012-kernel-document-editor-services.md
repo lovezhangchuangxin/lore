@@ -29,7 +29,7 @@
 ### 3. 单视图 + 每文档 `EditorState`
 
 - `EditorCore` 只持有一个 `EditorView`；每个打开的文档保留自己的 `EditorState`，撤销历史是 state 字段，所以随文档保留。
-- 切走时保存 `scrollSnapshot()` 和精确像素偏移，切回后先用快照定位；只有视口尺寸未变化时在下一帧恢复精确偏移，旋转或键盘尺寸变化后以快照按行定位。视图有焦点或正在组字时切标签销毁重建视图，否则用 `view.setState()`：CodeMirror 6.44.4 的 `setState` 对进行中的组字没有保护，且 Android / 百度输入法会把未提交的拼音留在 WebView 的 `InputConnection` 里而不发 DOM 组字事件，重建视图才能拿到干净的输入连接（首轮 IME-10 与真机回归验证通过）。
+- 切走时保存 `scrollSnapshot()` 和精确像素偏移，切回后先用快照定位；只有视口尺寸未变化且排版版本号未变化时在下一帧恢复精确偏移，旋转、键盘尺寸变化或排版实际应用后以快照按行定位；排版版本号在 CSS 变量写入视图时递增，组字期间被延后的修改不会提前标记。视图有焦点或正在组字时切标签销毁重建视图，否则用 `view.setState()`：CodeMirror 6.44.4 的 `setState` 对进行中的组字没有保护，且 Android / 百度输入法会把未提交的拼音留在 WebView 的 `InputConnection` 里而不发 DOM 组字事件，重建视图才能拿到干净的输入连接（首轮 IME-10 与真机回归验证通过）。
 - 首次显示或重新挂载的文档没有滚动快照：新视图从顶部开始，长章节若光标在视口外，把光标移到首个正文行，保证首次打开时光标可见、可直接输入。
 - 组字用 `compositionstart` / `compositionend` 跟踪；组字中的 preedit 不向内核上报。失焦、切标签、关闭章节、进入阅读模式或卸载时丢弃未提交的 preedit 并恢复组字前状态，重建成干净视图后不保存任何半截拼音。`compositionend` 后在下一帧才到内核的已提交文本，会在退出 flush 前由 `flushPendingChanges()` 等待同步；组字中的 preedit 仍不上报也不保存。
 

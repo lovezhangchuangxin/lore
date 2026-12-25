@@ -168,6 +168,29 @@ fn chapter_title_rename_requires_normalized_encoding_and_keeps_conflict_check() 
     fs::write(root.join("书/正文/第2章.md"), "# 其他").unwrap();
     let result = rename_chapter_title(&root, rel, "新标题").unwrap();
     assert_eq!(result.tree.books[0].chapters[0].title, "新标题");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "# 新标题\n正文");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn chapter_title_rename_does_not_add_an_empty_first_paragraph() {
+    let root = temp_vault("title-no-blank");
+    create_book(&root, "书").unwrap();
+    let rel = "书/正文/无题.md";
+    let path = root.join(rel);
+    fs::write(&path, "正文一。\n\n正文二。\n").unwrap();
+    rename_chapter_title(&root, rel, "新标题").unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "# 新标题\n正文一。\n\n正文二。\n"
+    );
+
+    fs::write(&path, "只有一行正文").unwrap();
+    rename_chapter_title(&root, rel, "另一个标题").unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "# 另一个标题\n只有一行正文"
+    );
     fs::remove_dir_all(&root).unwrap();
 }
 

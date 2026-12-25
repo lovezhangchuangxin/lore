@@ -78,11 +78,11 @@ function body(charCount) {
     total += block.length;
     index += 1;
   }
-  return blocks.join("\n\n");
+  return blocks.join("\n");
 }
 
 function chapterFile(title, charCount) {
-  return `# ${title}\n\n${body(charCount)}\n`;
+  return `# ${title}\n${body(charCount)}\n`;
 }
 
 function writeFile(filePath, content) {
@@ -115,12 +115,12 @@ function buildDevVault() {
     [2, "夜雨", ""],
     [3, "旧信", ""],
   ]) {
-    const text = `# ${padChapter(n)} ${title}\n\n${paragraph(120)}\n\n**重要** 的段落在这里，*强调* 也支持。\n\n3*4*5 不是斜体。\n${extra}`;
+    const text = `# ${padChapter(n)} ${title}\n${paragraph(120)}\n**重要** 的段落在这里，*强调* 也支持。\n3*4*5 不是斜体。\n${extra}`;
     writeFile(path.join(book, "正文", `${padChapter(n)} ${title}.md`), text);
   }
   writeFile(
     path.join(book, "正文", "第一卷 起势", "第4章 风起.md"),
-    `# 第4章 风起\n\n${paragraph(160)}\n`,
+    `# 第4章 风起\n${paragraph(160)}\n`,
   );
   writeFile(path.join(book, "大纲.md"), "# 大纲\n\n- 第一卷：起势\n- 第二卷：风云\n");
   return vault;
@@ -150,7 +150,7 @@ function buildPerfVault() {
   const bigToc = createBook(vault, "两千章目录");
   for (let i = 1; i <= 2000; i += 1) {
     const title = `${padChapter(i)} 第${i}个故事`;
-    writeFile(path.join(bigToc, "正文", `${title}.md`), `# ${title}\n\n${paragraph(120)}\n`);
+    writeFile(path.join(bigToc, "正文", `${title}.md`), `# ${title}\n${paragraph(120)}\n`);
   }
   return vault;
 }

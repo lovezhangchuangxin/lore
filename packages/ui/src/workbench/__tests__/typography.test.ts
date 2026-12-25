@@ -56,6 +56,31 @@ describe("chapter typography preferences", () => {
     expect(readChapterTypography(corrupt)).toEqual(CHAPTER_TYPOGRAPHY_DEFAULTS);
   });
 
+  it("rejects malformed hex colours and snaps stored values to the panel steps", () => {
+    for (const gridColor of ["#12345", "#1234", "#gggggg", "red"]) {
+      expect(
+        normalizeChapterTypography({ ...CHAPTER_TYPOGRAPHY_DEFAULTS, gridColor }).gridColor,
+      ).toBeNull();
+    }
+    for (const gridColor of ["#abc", "#abcdef", "#abcdef12"]) {
+      expect(
+        normalizeChapterTypography({ ...CHAPTER_TYPOGRAPHY_DEFAULTS, gridColor }).gridColor,
+      ).toBe(gridColor);
+    }
+
+    const snapped = normalizeChapterTypography({
+      ...CHAPTER_TYPOGRAPHY_DEFAULTS,
+      fontSize: 18.5,
+      horizontalPadding: 159,
+      bottomPadding: 150,
+      lineHeight: 1.57,
+    });
+    expect(snapped.fontSize).toBe(19);
+    expect(snapped.horizontalPadding).toBe(160);
+    expect(snapped.bottomPadding).toBe(160);
+    expect(snapped.lineHeight).toBe(1.55);
+  });
+
   it("emits CSS variables for paragraph spacing, title alignment and grid style", () => {
     const vars = typographyCssVars({
       ...CHAPTER_TYPOGRAPHY_DEFAULTS,
@@ -77,5 +102,9 @@ describe("chapter typography preferences", () => {
 
     const hidden = typographyCssVars({ ...CHAPTER_TYPOGRAPHY_DEFAULTS, gridEnabled: false });
     expect(hidden["--lore-editor-grid-opacity"]).toBe("0");
+
+    expect(typographyCssVars(CHAPTER_TYPOGRAPHY_DEFAULTS)["--lore-editor-line-height-px"]).toBe(
+      "27.9px",
+    );
   });
 });

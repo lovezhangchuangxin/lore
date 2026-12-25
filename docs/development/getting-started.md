@@ -80,6 +80,8 @@ pnpm lint:deps      # dependency-cruiser（host 独占 Tauri；editor-kernel / u
 pnpm typecheck      # vue-tsc / tsc（TypeScript 6.0.3，见 ADR-0009）
 pnpm test           # Vitest（packages/*、mods/*、apps/* 下的 src/**/*.test.ts）
 pnpm test:e2e       # Playwright：用本机 Chrome + 模拟 Tauri IPC 跑界面流程（需已装 Google Chrome）
+# 默认连接 http://localhost:1420；dev 服务已在别处运行或端口被占用时可指定：
+LORE_E2E_BASE_URL=http://localhost:1421 pnpm test:e2e
 pnpm test:rust      # cargo test --workspace（同时导出 ts-rs 类型）
 pnpm format:rust    # cargo fmt --all
 pnpm lint:rust      # cargo clippy --workspace --all-targets -- -D warnings

@@ -112,7 +112,11 @@ export const chapterExtensions: Extension = EditorView.theme({
     paddingBottom: "var(--lore-editor-paragraph-spacing, 1.1em)",
   },
   ".cm-line.cm-chapter-empty, .cm-line.cm-chapter-trailing": {
-    textIndent: "0",
+    // Keep the paragraph indent on an empty line: the caret waits where the
+    // first character will land, so starting a paragraph (or committing an IME
+    // composition) does not shift the text sideways. The line still has no
+    // paragraph spacing or grid rule.
+    textIndent: "var(--lore-editor-indent, 2em)",
     paddingBottom: "0",
   },
   [BODY_GRID]: {

@@ -390,6 +390,24 @@ fn txt_import_keeps_multiple_internal_blank_paragraphs_but_trims_chapter_edges()
 }
 
 #[test]
+fn txt_import_fallback_keeps_internal_blank_and_invisible_lines_but_trims_edges() {
+    let root = temp_vault("import-fallback-blank");
+    let src = temp_vault("source-fallback-blank");
+    let file = src.join("空行兜底.txt");
+    fs::write(&file, "\n\n第一段。\n\u{200B}\u{3000}\n\n第二段。\n\n\n").unwrap();
+    import_book_from_txt(&root, &file, "空行兜底").unwrap();
+    assert_eq!(
+        loose(&root, "空行兜底"),
+        vec![(
+            "空行兜底".to_string(),
+            "# 空行兜底\n第一段。\n\n\n第二段。\n".to_string()
+        )]
+    );
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&src).unwrap();
+}
+
+#[test]
 fn txt_import_copes_with_brackets_left_open_in_the_text() {
     let root = temp_vault("import-open-bracket");
     let src = temp_vault("source-open-bracket");

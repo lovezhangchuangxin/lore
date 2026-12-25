@@ -40,6 +40,7 @@ export function useMobileNavigation() {
   const tocOpen = ref(false);
   const tocSection = ref<"toc" | "open">("toc");
   const openTabsOpen = ref(false);
+  const typographyOpen = ref(false);
 
   const screen = computed<MobileScreen>(
     () => routeStack.value[routeStack.value.length - 1] ?? { name: "library" },
@@ -185,6 +186,7 @@ export function useMobileNavigation() {
     if (activeId.value === chapter.relPath) {
       tocOpen.value = false;
       openTabsOpen.value = false;
+      typographyOpen.value = false;
       if (screen.value.name !== "chapter") navigate({ name: "chapter" });
     }
   }
@@ -192,6 +194,7 @@ export function useMobileNavigation() {
   async function openDocument(document: DocumentSummary): Promise<void> {
     const ok = await workbench.openEntry(document.relPath, document.title);
     if (ok && activeId.value === document.relPath) {
+      typographyOpen.value = false;
       navigate({ name: "document", docRelPath: document.relPath });
     }
   }
@@ -221,10 +224,12 @@ export function useMobileNavigation() {
     routeStack.value = [{ name: "library" }];
     tocOpen.value = false;
     openTabsOpen.value = false;
+    typographyOpen.value = false;
   }
 
   function backToBook(): void {
     hideKeyboard();
+    typographyOpen.value = false;
     if (routeStack.value.length > 1) {
       const previous = routeStack.value[routeStack.value.length - 2];
       if (previous?.name === "book") {
@@ -242,6 +247,7 @@ export function useMobileNavigation() {
   }
 
   function toggleReadMode(): void {
+    typographyOpen.value = false;
     readMode.value = !readMode.value;
     if (readMode.value) {
       hideKeyboard();
@@ -253,6 +259,7 @@ export function useMobileNavigation() {
     if (!tocOpen.value) hideKeyboard();
     tocOpen.value = !tocOpen.value;
     openTabsOpen.value = false;
+    typographyOpen.value = false;
     if (tocOpen.value && tabs.value.length === 0) tocSection.value = "toc";
   }
 
@@ -260,12 +267,26 @@ export function useMobileNavigation() {
     if (!openTabsOpen.value) hideKeyboard();
     openTabsOpen.value = !openTabsOpen.value;
     tocOpen.value = false;
+    typographyOpen.value = false;
+  }
+
+  function toggleTypography(): void {
+    if (!typographyOpen.value) {
+      // Opening the sheet must release the editor's input connection first,
+      // just like the TOC and panel sheets, so an active preedit is discarded
+      // before focus moves into the sheet.
+      hideKeyboard();
+      tocOpen.value = false;
+      openTabsOpen.value = false;
+    }
+    typographyOpen.value = !typographyOpen.value;
   }
 
   async function switchToTab(id: string): Promise<void> {
     workbench.activateTab(id);
     tocOpen.value = false;
     openTabsOpen.value = false;
+    typographyOpen.value = false;
     const tab = tabs.value.find((item) => item.id === id);
     if (!tab) return;
     if (tab.kind === "chapter") {
@@ -280,6 +301,7 @@ export function useMobileNavigation() {
     workbench.closeTab(id);
     tocOpen.value = false;
     openTabsOpen.value = false;
+    typographyOpen.value = false;
   }
 
   return {
@@ -292,6 +314,7 @@ export function useMobileNavigation() {
     tocOpen,
     tocSection,
     openTabsOpen,
+    typographyOpen,
     hideKeyboard,
     goBack,
     openBook,
@@ -306,6 +329,7 @@ export function useMobileNavigation() {
     toggleReadMode,
     toggleToc,
     toggleOpenTabs,
+    toggleTypography,
     switchToTab,
     closeOpenTab,
   };

@@ -160,6 +160,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   let restoreFrame: number | null = null;
   let typographyVars: Record<string, string> = {};
   let appliedTypographyKeys: string[] = [];
+  let appliedTypography: Record<string, string> | null = null;
   let pendingTypography = false;
   let layoutVersion = 0;
   const pendingCompositionSyncs = new Set<Promise<void>>();
@@ -390,6 +391,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   }
 
   function writeTypography(target: EditorView): void {
+    const changed = appliedTypography === null || !sameTypographyVars(appliedTypography);
     for (const key of appliedTypographyKeys) {
       if (!(key in typographyVars)) {
         target.dom.style.removeProperty(key);
@@ -399,6 +401,12 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       target.dom.style.setProperty(key, value);
     }
     appliedTypographyKeys = Object.keys(typographyVars);
+    if (changed) {
+      // Bump where the new layout actually lands, not when it is requested:
+      // a change deferred during composition must not tag the old layout.
+      layoutVersion += 1;
+      appliedTypography = { ...typographyVars };
+    }
   }
 
   /**
@@ -406,12 +414,15 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
    * place on screen and CodeMirror re-measures every line block (paragraph
    * padding and grid rhythm are CSS, so only geometry changed).
    */
-  function flushTypography(target: EditorView): void {
+  function flushTypography(target: EditorView, anchorScroll = true): void {
     if (!pendingTypography || isComposingNow()) {
       return;
     }
     const entry = activeId === null ? undefined : docs.get(activeId);
-    const preserve = entry?.kind === "chapter";
+    // A hidden view (mobile reading mode uses v-show) has no layout; snapshotting
+    // it would anchor the chapter to line 1 when it comes back.
+    const visible = target.scrollDOM.clientHeight > 0 && target.scrollDOM.clientWidth > 0;
+    const preserve = anchorScroll && entry?.kind === "chapter" && visible;
     const snapshot = preserve ? target.scrollSnapshot() : null;
     pendingTypography = false;
     writeTypography(target);
@@ -635,11 +646,14 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       return;
     }
     view.setState(entry.state);
+    // Apply deferred typography before the saved line-anchored snapshot, not
+    // after: taking a live snapshot here would capture the old scroll position
+    // before the restore has been measured and override the saved anchor.
+    if (pendingTypography && view !== null && !isComposingNow()) {
+      flushTypography(view, false);
+    }
     restoreScroll(view, scroll);
     afterViewChange();
-    if (pendingTypography && view !== null && !isComposingNow()) {
-      flushTypography(view);
-    }
   }
 
   function closeDocument(id: string): void {
@@ -714,7 +728,6 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       return;
     }
     typographyVars = { ...vars };
-    layoutVersion += 1;
     pendingTypography = true;
     if (view !== null) {
       flushTypography(view);

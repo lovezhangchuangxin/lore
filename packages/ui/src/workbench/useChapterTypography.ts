@@ -2,6 +2,7 @@ import { computed, shallowRef, watch } from "vue";
 
 import { getWorkbenchRuntime } from "../runtime";
 import {
+  normalizeChapterTypography,
   readChapterTypography,
   typographyCssVars,
   writeChapterTypography,
@@ -44,14 +45,22 @@ function createStore() {
   );
   syncEditor();
 
+  function sameTypography(a: ChapterTypography, b: ChapterTypography): boolean {
+    return (Object.keys(a) as Array<keyof ChapterTypography>).every((key) => a[key] === b[key]);
+  }
+
+  function commit(next: ChapterTypography): void {
+    if (sameTypography(typography.value, next)) return;
+    typography.value = next;
+    persist(next);
+  }
+
   function update(patch: Partial<ChapterTypography>): void {
-    typography.value = { ...typography.value, ...patch };
-    persist(typography.value);
+    commit(normalizeChapterTypography({ ...typography.value, ...patch }));
   }
 
   function replace(value: ChapterTypography): void {
-    typography.value = value;
-    persist(value);
+    commit(normalizeChapterTypography(value));
   }
 
   return {

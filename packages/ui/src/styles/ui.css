@@ -563,7 +563,7 @@
   accent-color: var(--lore-primary);
 }
 
-.lore-typography-row output {
+.lore-typography-value {
   color: var(--lore-on-surface-variant);
   font-variant-numeric: tabular-nums;
   text-align: right;

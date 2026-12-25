@@ -35,36 +35,46 @@ function onKeydown(event: KeyboardEvent): void {
   close(true);
 }
 
+function onFocusIn(event: FocusEvent): void {
+  const target = event.target;
+  if (!open.value || !(target instanceof Node) || anchor.value?.contains(target)) return;
+  close(false);
+}
+
+function removeListeners(): void {
+  document.removeEventListener("pointerdown", onOutsidePointer, true);
+  document.removeEventListener("keydown", onKeydown, true);
+  document.removeEventListener("focusin", onFocusIn, true);
+}
+
 watch(open, (isOpen) => {
   if (isOpen) {
     document.addEventListener("pointerdown", onOutsidePointer, true);
     document.addEventListener("keydown", onKeydown, true);
+    document.addEventListener("focusin", onFocusIn, true);
   } else {
-    document.removeEventListener("pointerdown", onOutsidePointer, true);
-    document.removeEventListener("keydown", onKeydown, true);
+    removeListeners();
   }
 });
 
-onBeforeUnmount(() => {
-  document.removeEventListener("pointerdown", onOutsidePointer, true);
-  document.removeEventListener("keydown", onKeydown, true);
-});
+// Switching tabs to an ordinary document (or another chapter) must not leave
+// the chapter-only popover behind; its trigger disappears with `kind`.
+watch(
+  () => [props.kind, props.path],
+  () => close(false),
+);
+
+onBeforeUnmount(removeListeners);
 </script>
 
 <template>
-  <div
-    ref="anchor"
-    class="lore-pathbar"
-    role="group"
-    :aria-label="`当前文件路径：${path}`"
-    :title="path"
-  >
+  <div ref="anchor" class="lore-pathbar" role="group" :aria-label="`当前文件路径：${path}`">
     <UiIcon
       class="lore-pathbar-icon"
       :name="kind === 'chapter' ? 'article' : 'file-text'"
       :size="15"
     />
-    <span class="lore-pathbar-path">
+    <span class="lore-pathbar-path" :title="path">
       <template v-for="(segment, index) in segments" :key="`${index}:${segment}`">
         <span v-if="index > 0" class="lore-pathbar-sep" aria-hidden="true">/</span>
         <span class="lore-pathbar-segment">{{ segment }}</span>
@@ -83,7 +93,12 @@ onBeforeUnmount(() => {
     >
       <span class="lore-pathbar-aa" aria-hidden="true">Aa</span>
     </UiIconButton>
-    <div v-if="open" class="lore-typography-popover" role="dialog" aria-label="排版设置">
+    <div
+      v-if="open && kind === 'chapter'"
+      class="lore-typography-popover"
+      role="dialog"
+      aria-label="排版设置"
+    >
       <ChapterTypographyPanel closable @close="close(true)" />
     </div>
   </div>

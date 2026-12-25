@@ -115,6 +115,14 @@ describe("workbench formatting and read model", () => {
     ]);
   });
 
+  it("only treats the first line as a chapter title in reading mode", () => {
+    expect(parseReadBlocks("# 章节\n# 不是标题\n正文\n")).toEqual([
+      { kind: "title", text: "章节" },
+      { kind: "p", text: "# 不是标题" },
+      { kind: "p", text: "正文" },
+    ]);
+  });
+
   it("derives tree labels and chapter counts", () => {
     expect(bookChapterCount(book)).toBe(2);
     expect(findBookForPath(tree, chapter.relPath)).toBe(book);

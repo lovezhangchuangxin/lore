@@ -834,7 +834,7 @@ export async function installTauriMock(
               const current = contentAt(String(args.vaultPath), relPath, file.content);
               vaultOverlay[relPath] = current.startsWith("# ")
                 ? current.replace(/^# [^\n]*/, `# ${title}`)
-                : `# ${title}\n\n${current}`;
+                : `# ${title}\n${current}`;
               collectObjects(tree, (item) => {
                 if (item.relPath === relPath && item.title !== undefined) item.title = title;
               });
