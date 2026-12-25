@@ -20,3 +20,6 @@ apps/app/src-tauri/bundled-mods/*
 
 # 本地生成的数据（例如测试书库）
 tmp/
+
+# Git worktrees
+.worktrees/
