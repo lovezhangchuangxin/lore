@@ -4,8 +4,11 @@ import { ref } from "vue";
 import type { ChapterSummary } from "@loreapp/host";
 import type { DocumentStatus } from "@loreapp/mod-api";
 
+import { useChapterTypography } from "../../workbench/useChapterTypography";
 import type { ReadBlock } from "../../workbench/read-blocks";
+import ChapterTypographyPanel from "../ChapterTypographyPanel.vue";
 import EditorMount from "../EditorMount.vue";
+import UiSheet from "../ui/UiSheet.vue";
 import MobileContentsSheet from "./MobileContentsSheet.vue";
 import MobileEditorBar from "./MobileEditorBar.vue";
 import MobileTopbar from "./MobileTopbar.vue";
@@ -38,6 +41,8 @@ const emit = defineEmits<{
 }>();
 
 const editorRef = ref<InstanceType<typeof EditorMount> | null>(null);
+const typographyOpen = ref(false);
+const { cssVars: typographyVars } = useChapterTypography();
 
 function focusEditor(): void {
   editorRef.value?.focus();
@@ -48,6 +53,9 @@ defineExpose({ focusEditor });
 
 <template>
   <MobileTopbar :title="tab.title" back-label="返回书页面" @back="emit('back')">
+    <UiIconButton label="排版设置" title="排版设置" @click="typographyOpen = true">
+      <span class="lore-mobile-topbar-aa" aria-hidden="true">Aa</span>
+    </UiIconButton>
     <UiIconButton v-if="hasPanels" label="辅助面板" title="辅助面板" @click="emit('togglePanel')">
       <UiIcon name="panel-right" :size="19" />
     </UiIconButton>
@@ -62,11 +70,17 @@ defineExpose({ focusEditor });
 
   <main class="lore-mobile-editor-area">
     <EditorMount v-show="!readMode" ref="editorRef" :active-id="tab.id" :autofocus="!readMode" />
-    <article v-show="readMode" class="lore-mobile-read" aria-label="阅读模式">
+    <article
+      v-show="readMode"
+      class="lore-mobile-read"
+      :style="typographyVars"
+      aria-label="阅读模式"
+    >
       <template v-for="(block, index) in blocks" :key="index">
         <h1 v-if="block.kind === 'title'">{{ block.text }}</h1>
         <h2 v-else-if="block.kind === 'h2'">{{ block.text }}</h2>
         <h3 v-else-if="block.kind === 'h3'">{{ block.text }}</h3>
+        <div v-else-if="block.kind === 'empty'" class="lore-mobile-read-empty" aria-hidden="true" />
         <p v-else>{{ block.text }}</p>
       </template>
     </article>
@@ -93,4 +107,8 @@ defineExpose({ focusEditor });
     @close-tab="emit('closeTab', $event)"
     @close="emit('toggleToc')"
   />
+
+  <UiSheet v-if="typographyOpen" label="排版设置" @close="typographyOpen = false">
+    <ChapterTypographyPanel closable @close="typographyOpen = false" />
+  </UiSheet>
 </template>

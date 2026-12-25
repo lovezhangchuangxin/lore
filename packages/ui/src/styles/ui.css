@@ -493,6 +493,157 @@
   background: var(--lore-primary);
 }
 
+/* ---------- Chapter typography controls ---------- */
+
+.lore-typography-panel {
+  color: var(--lore-on-surface);
+}
+
+.lore-typography-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 10px 6px 14px;
+  border-bottom: 1px solid var(--lore-border);
+}
+
+.lore-typography-header strong {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.lore-typography-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lore-typography-header .lore-link-button {
+  color: var(--lore-primary);
+  font-size: 12px;
+}
+
+.lore-typography-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 14px 14px;
+}
+
+.lore-typography-row {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  color: var(--lore-on-surface-variant);
+  font-size: 12.5px;
+}
+
+.lore-typography-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lore-typography-row input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--lore-primary);
+}
+
+.lore-typography-row input[type="checkbox"] {
+  justify-self: start;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--lore-primary);
+}
+
+.lore-typography-row output {
+  color: var(--lore-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.lore-typography-select {
+  grid-column: 2 / 4;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--lore-border);
+  border-radius: var(--lore-radius-sm);
+  background: var(--lore-surface-low);
+  color: var(--lore-on-surface);
+  font-size: 12.5px;
+}
+
+.lore-typography-row > .lore-typography-seg {
+  grid-column: 2 / 4;
+}
+
+.lore-typography-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--lore-radius-sm);
+  background: var(--lore-surface-container);
+}
+
+.lore-typography-seg button {
+  flex: 1;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--lore-radius-xs);
+  background: transparent;
+  color: var(--lore-on-surface-variant);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.lore-typography-seg button.active {
+  background: var(--lore-surface-lowest);
+  color: var(--lore-primary);
+  font-weight: 600;
+  box-shadow: var(--lore-card-shadow);
+}
+
+.lore-typography-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  grid-column: 2 / 4;
+}
+
+.lore-typography-color input[type="color"] {
+  width: 34px;
+  height: 28px;
+  padding: 1px;
+  border: 1px solid var(--lore-border);
+  border-radius: var(--lore-radius-sm);
+  background: var(--lore-surface-low);
+}
+
+.lore-typography-color .lore-link-button {
+  color: var(--lore-primary);
+  font-size: 12px;
+}
+
+.lore-typography-color .lore-link-button:disabled {
+  color: var(--lore-muted);
+  opacity: 0.7;
+}
+
+.lore-typography-divider {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--lore-border);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

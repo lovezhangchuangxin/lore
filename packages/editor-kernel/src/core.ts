@@ -34,6 +34,8 @@ interface SavedScroll {
   /** Viewport size when the offset was captured; a different layout uses the snapshot. */
   readonly height: number;
   readonly width: number;
+  /** Typography revision the pixel offset was captured under. */
+  readonly layoutVersion: number;
 }
 
 export interface EditorCoreOptions {
@@ -75,6 +77,12 @@ export interface EditorCore extends EditorBackend {
   whenCompositionSettled(): Promise<void>;
   /** Scroll the active selection into view, e.g. after the editor area was resized. */
   revealSelection(): void;
+  /**
+   * Apply chapter typography CSS variables and re-measure the view without
+   * touching document text, undo history or selection. Deferred while an IME
+   * composition is active, then applied once its text has settled.
+   */
+  applyTypography(vars: Readonly<Record<string, string>>): void;
 }
 
 interface DocEntry {
@@ -150,6 +158,10 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   let activeId: string | null = null;
   let composition: CompositionSnapshot | null = null;
   let restoreFrame: number | null = null;
+  let typographyVars: Record<string, string> = {};
+  let appliedTypographyKeys: string[] = [];
+  let pendingTypography = false;
+  let layoutVersion = 0;
   const pendingCompositionSyncs = new Set<Promise<void>>();
   const compositionWaiters = new Set<() => void>();
 
@@ -204,6 +216,9 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
               pendingCompositionSyncs.delete(pending);
               settleCompositionWaiters();
               finish();
+              if (activeId === documentId && view === targetView) {
+                flushTypography(targetView);
+              }
             }
           }, 0);
         });
@@ -280,6 +295,9 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       }
     }
     settleCompositionWaiters();
+    if (pendingTypography && !preedit) {
+      flushTypography(update.view);
+    }
   }
 
   function isComposingNow(): boolean {
@@ -358,7 +376,49 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       top: target.scrollDOM.scrollTop,
       height: target.scrollDOM.clientHeight,
       width: target.scrollDOM.clientWidth,
+      layoutVersion,
     };
+  }
+
+  function sameTypographyVars(next: Readonly<Record<string, string>>): boolean {
+    const currentKeys = Object.keys(typographyVars);
+    const nextKeys = Object.keys(next);
+    return (
+      currentKeys.length === nextKeys.length &&
+      nextKeys.every((key) => typographyVars[key] === next[key])
+    );
+  }
+
+  function writeTypography(target: EditorView): void {
+    for (const key of appliedTypographyKeys) {
+      if (!(key in typographyVars)) {
+        target.dom.style.removeProperty(key);
+      }
+    }
+    for (const [key, value] of Object.entries(typographyVars)) {
+      target.dom.style.setProperty(key, value);
+    }
+    appliedTypographyKeys = Object.keys(typographyVars);
+  }
+
+  /**
+   * Apply stored variables to the live view. The snapshotted line keeps its
+   * place on screen and CodeMirror re-measures every line block (paragraph
+   * padding and grid rhythm are CSS, so only geometry changed).
+   */
+  function flushTypography(target: EditorView): void {
+    if (!pendingTypography || isComposingNow()) {
+      return;
+    }
+    const entry = activeId === null ? undefined : docs.get(activeId);
+    const preserve = entry?.kind === "chapter";
+    const snapshot = preserve ? target.scrollSnapshot() : null;
+    pendingTypography = false;
+    writeTypography(target);
+    if (snapshot !== null) {
+      target.dispatch({ effects: snapshot });
+    }
+    target.requestMeasure();
   }
 
   function cancelPendingRestore(): void {
@@ -370,7 +430,9 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
 
   function sameViewport(target: EditorView, saved: SavedScroll): boolean {
     return (
-      target.scrollDOM.clientHeight === saved.height && target.scrollDOM.clientWidth === saved.width
+      target.scrollDOM.clientHeight === saved.height &&
+      target.scrollDOM.clientWidth === saved.width &&
+      saved.layoutVersion === layoutVersion
     );
   }
 
@@ -453,6 +515,8 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     }
     const entry = activeId === null ? undefined : docs.get(activeId);
     view = new EditorView({ state: entry?.state ?? createState("", "chapter"), parent });
+    writeTypography(view);
+    pendingTypography = false;
     if (entry?.scroll) {
       // Back after an unmount: the scroll position stashed then is still valid.
       restoreScroll(view, entry.scroll);
@@ -490,6 +554,11 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       oldView.destroy();
     }
     view = parent === null ? null : new EditorView({ state, parent });
+    if (view !== null) {
+      writeTypography(view);
+      pendingTypography = false;
+      flushTypography(view);
+    }
     afterViewChange();
   }
 
@@ -568,6 +637,9 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     view.setState(entry.state);
     restoreScroll(view, scroll);
     afterViewChange();
+    if (pendingTypography && view !== null && !isComposingNow()) {
+      flushTypography(view);
+    }
   }
 
   function closeDocument(id: string): void {
@@ -637,6 +709,18 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     }
   }
 
+  function applyTypography(vars: Readonly<Record<string, string>>): void {
+    if (sameTypographyVars(vars)) {
+      return;
+    }
+    typographyVars = { ...vars };
+    layoutVersion += 1;
+    pendingTypography = true;
+    if (view !== null) {
+      flushTypography(view);
+    }
+  }
+
   function onSelectionChange(listener: (info: EditorSelectionInfo | null) => void): () => void {
     selectionListeners.add(listener);
     return () => {
@@ -698,6 +782,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     flushPendingChanges,
     isComposing: isComposingNow,
     whenCompositionSettled,
+    applyTypography,
     openDocument,
     showDocument,
     closeDocument,

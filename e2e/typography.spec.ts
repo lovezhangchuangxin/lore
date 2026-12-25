@@ -1,0 +1,289 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { installTauriMock, type MockChapter, type MockVaultTree } from "./fixtures/tauri-mock";
+import { chooseMockVault, mockState } from "./helpers";
+
+const BOOK = "排版测试";
+const CHAPTER = "第1章 测试";
+const CHAPTER_PATH = `${BOOK}/正文/${CHAPTER}.md`;
+const TYPOGRAPHY_KEY = "lore.editor.typography.v1";
+
+const CHAPTER_FILE: MockChapter = {
+  content: [
+    `# ${CHAPTER}`,
+    "第一段。夜色压在山脊上，风从旧城墙的缺口里穿过来。",
+    "第二段。他把灯芯拨亮了一些。",
+    "",
+    "空段后的段落。",
+    "最后一段。",
+    "",
+  ].join("\n"),
+  encoding: "UTF-8",
+  newline: "lf",
+  bom: false,
+};
+
+const VAULT_TREE: MockVaultTree = {
+  books: [
+    {
+      name: BOOK,
+      relPath: BOOK,
+      chapters: [
+        {
+          title: CHAPTER,
+          relPath: CHAPTER_PATH,
+          fileName: `${CHAPTER}.md`,
+        },
+      ],
+      volumes: [],
+    },
+  ],
+};
+
+async function openChapter(page: Page, mobile = false): Promise<void> {
+  await installTauriMock(page, {
+    vaultTree: VAULT_TREE,
+    chapters: { [CHAPTER_PATH]: CHAPTER_FILE },
+  });
+  await chooseMockVault(page, BOOK);
+  if (mobile) {
+    await page.locator(".lore-mobile-book-card").click();
+    await page.getByRole("button", { name: "继续写作" }).click();
+  } else {
+    await page.getByRole("button", { name: CHAPTER, exact: true }).click();
+  }
+  await expect(page.locator(".cm-chapter-title")).toHaveText(CHAPTER);
+}
+
+function row(page: Page, label: string) {
+  return page
+    .locator(".lore-typography-row")
+    .filter({ has: page.locator("span", { hasText: new RegExp(`^${label}$`) }) });
+}
+
+async function setRange(page: Page, label: string, value: number): Promise<void> {
+  await row(page, label)
+    .locator('input[type="range"]')
+    .evaluate((el, next) => {
+      (el as HTMLInputElement).value = String(next);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }, value);
+}
+
+test("桌面端章节默认排版、设置即时生效且不修改正文", async ({ page }) => {
+  await openChapter(page);
+
+  const styles = await page.evaluate(() => {
+    const content = document.querySelector<HTMLElement>(".cm-content");
+    const scroller = document.querySelector<HTMLElement>(".cm-scroller");
+    const title = document.querySelector<HTMLElement>(".cm-chapter-title");
+    const empty = document.querySelector<HTMLElement>(".cm-chapter-empty");
+    const bodyLine = Array.from(document.querySelectorAll<HTMLElement>(".cm-line")).find(
+      (line) => line.textContent?.startsWith("第一段") === true,
+    );
+    if (!content || !scroller || !title || !empty || !bodyLine) {
+      throw new Error("chapter decorations are missing");
+    }
+    const lineStyle = getComputedStyle(bodyLine);
+    const gridStyle = getComputedStyle(bodyLine, "::before");
+    const emptyStyle = getComputedStyle(empty);
+    const titleStyle = getComputedStyle(title);
+    return {
+      contentMaxWidth: getComputedStyle(content).maxWidth,
+      fontSize: parseFloat(lineStyle.fontSize),
+      lineHeight: parseFloat(lineStyle.lineHeight),
+      textIndent: parseFloat(lineStyle.textIndent),
+      paragraphPadding: parseFloat(lineStyle.paddingBottom),
+      emptyPadding: parseFloat(emptyStyle.paddingBottom),
+      emptyIndent: parseFloat(emptyStyle.textIndent),
+      titleSize: parseFloat(titleStyle.fontSize),
+      titleAlign: titleStyle.textAlign,
+      gridBackground: gridStyle.backgroundImage,
+      gridMask: gridStyle.maskImage || gridStyle.webkitMaskImage,
+      gridOpacity: parseFloat(gridStyle.opacity),
+      emptyCount: document.querySelectorAll(".cm-chapter-empty").length,
+      trailingCount: document.querySelectorAll(".cm-chapter-trailing").length,
+    };
+  });
+
+  expect(styles.contentMaxWidth).toBe("904px");
+  expect(styles.fontSize).toBe(18);
+  expect(styles.lineHeight).toBeCloseTo(27.9, 1);
+  expect(styles.textIndent).toBe(36);
+  expect(styles.paragraphPadding).toBeCloseTo(19.8, 1);
+  expect(styles.emptyPadding).toBe(0);
+  expect(styles.emptyIndent).toBe(0);
+  expect(styles.emptyCount).toBe(1);
+  expect(styles.trailingCount).toBe(1);
+  expect(styles.titleSize).toBeCloseTo(24.3, 1);
+  expect(styles.titleAlign).toBe("left");
+  expect(styles.gridBackground).toContain("repeating-linear-gradient");
+  expect(styles.gridMask).not.toBe("none");
+  expect(styles.gridOpacity).toBeCloseTo(0.55, 2);
+
+  await page.getByRole("button", { name: "排版设置", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "排版设置" });
+  await expect(dialog).toBeVisible();
+
+  await setRange(page, "字号", 24);
+  await expect
+    .poll(() =>
+      page
+        .locator(".cm-editor")
+        .evaluate((el) => (el as HTMLElement).style.getPropertyValue("--lore-editor-font-size")),
+    )
+    .toBe("24px");
+  expect(
+    await page
+      .locator(".cm-line")
+      .filter({ hasText: "第一段" })
+      .evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+  ).toBe(24);
+
+  await dialog.getByRole("button", { name: "居中" }).click();
+  expect(
+    await page.locator(".cm-chapter-title").evaluate((el) => getComputedStyle(el).textAlign),
+  ).toBe("center");
+
+  await dialog.getByLabel("信纸网格线").uncheck();
+  await expect
+    .poll(() =>
+      page
+        .locator(".cm-editor")
+        .evaluate((el) => (el as HTMLElement).style.getPropertyValue("--lore-editor-grid-opacity")),
+    )
+    .toBe("0");
+
+  const stored = await page.evaluate(
+    (key) => JSON.parse(localStorage.getItem(key) ?? "null"),
+    TYPOGRAPHY_KEY,
+  );
+  expect(stored).toMatchObject({ fontSize: 24, titleAlign: "center", gridEnabled: false });
+
+  // Typography is display-only: the chapter is still clean and never saved.
+  await expect(page.locator(".lore-status-save")).toHaveText("已保存");
+  await expect(page.locator(".lore-dot")).toHaveCount(0);
+  await page.waitForTimeout(250);
+  expect((await mockState(page)).saved).toEqual([]);
+
+  // The device preference and chapter are restored after a full reload.
+  await page.reload();
+  await expect(page.locator(".cm-chapter-title")).toHaveText(CHAPTER);
+  await expect
+    .poll(() =>
+      page
+        .locator(".cm-editor")
+        .evaluate((el) => (el as HTMLElement).style.getPropertyValue("--lore-editor-font-size")),
+    )
+    .toBe("24px");
+  await page.getByRole("button", { name: "排版设置", exact: true }).click();
+  await expect(dialog).toBeVisible();
+
+  await dialog.getByRole("button", { name: "恢复默认" }).click();
+  expect(
+    await page
+      .locator(".cm-editor")
+      .evaluate((el) => (el as HTMLElement).style.getPropertyValue("--lore-editor-font-size")),
+  ).toBe("18px");
+
+  await dialog.getByRole("button", { name: "关闭排版设置" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "排版设置", exact: true })).toBeFocused();
+});
+
+test("修改排版后保持长章节的滚动锚点，不重建编辑器", async ({ page }) => {
+  await installTauriMock(page);
+  await chooseMockVault(page);
+  await page.getByRole("button", { name: "第5章 长夜", exact: true }).click();
+  await expect(page.locator(".cm-chapter-title")).toHaveText("第5章 长夜");
+  await page.locator(".cm-scroller").evaluate((el) => {
+    el.scrollTop = 1500;
+  });
+  await expect
+    .poll(async () => await page.locator(".cm-scroller").evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(1000);
+  const topLine = async () =>
+    page.evaluate(() => {
+      const scroller = document.querySelector(".cm-scroller")?.getBoundingClientRect();
+      if (!scroller) return "";
+      const lines = Array.from(document.querySelectorAll<HTMLElement>(".cm-line"));
+      const visible = lines.find((line) => line.getBoundingClientRect().bottom > scroller.top + 4);
+      return visible?.textContent?.slice(0, 14) ?? "";
+    });
+  await expect.poll(topLine).not.toBe("");
+  const before = await topLine();
+  const editorNode = await page.evaluate(() => {
+    const node = document.querySelector(".cm-editor");
+    (window as unknown as { __editorNode: Element | null }).__editorNode = node;
+    return node !== null;
+  });
+  expect(editorNode).toBe(true);
+
+  await page.getByRole("button", { name: "排版设置", exact: true }).click();
+  await setRange(page, "字号", 24);
+  await expect
+    .poll(() =>
+      page
+        .locator(".cm-editor")
+        .evaluate((el) => (el as HTMLElement).style.getPropertyValue("--lore-editor-font-size")),
+    )
+    .toBe("24px");
+
+  await expect.poll(topLine).toBe(before);
+  const sameNode = await page.evaluate(
+    () =>
+      document.querySelector(".cm-editor") ===
+      (window as unknown as { __editorNode: Element | null }).__editorNode,
+  );
+  expect(sameNode).toBe(true);
+});
+
+test("桌面端路径栏的排版设置支持 Escape 关闭并把焦点还给入口", async ({ page }) => {
+  await openChapter(page);
+  const trigger = page.getByRole("button", { name: "排版设置", exact: true });
+  await trigger.click();
+  await expect(page.getByRole("dialog", { name: "排版设置" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "排版设置" })).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test.describe("移动端排版", () => {
+  test.use({
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36",
+  });
+
+  test("阅读模式保留空段，排版设置通过底部 sheet 生效", async ({ page }) => {
+    await openChapter(page, true);
+    await page.getByRole("button", { name: "切换到阅读模式" }).click();
+    const reading = page.getByLabel("阅读模式");
+    await expect(reading).toContainText("第一段。");
+    await expect(reading).toContainText("空段后的段落。");
+    await expect(reading.locator(".lore-mobile-read-empty")).toHaveCount(1);
+    const readingStyle = await reading.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const paragraph = getComputedStyle(el.querySelector("p") as HTMLElement, "::before");
+      return {
+        fontSize: parseFloat(style.fontSize),
+        textIndent: parseFloat(getComputedStyle(el.querySelector("p") as HTMLElement).textIndent),
+        lineHeight: parseFloat(style.lineHeight),
+        gridBackground: paragraph.backgroundImage,
+      };
+    });
+    expect(readingStyle.fontSize).toBe(18);
+    expect(readingStyle.textIndent).toBe(36);
+    expect(readingStyle.lineHeight).toBeCloseTo(27.9, 1);
+    expect(readingStyle.gridBackground).toContain("repeating-linear-gradient");
+
+    await page.getByRole("button", { name: "排版设置", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: "排版设置" });
+    await expect(sheet).toBeVisible();
+    await setRange(page, "字号", 22);
+    expect(await reading.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBe(22);
+
+    await sheet.getByRole("button", { name: "关闭排版设置" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "排版设置", exact: true })).toBeFocused();
+  });
+});

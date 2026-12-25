@@ -402,4 +402,55 @@ describe("createEditorCore", () => {
     type(core, "！");
     expect(parent.querySelector(".cm-test-mark")?.textContent).toBe("重要");
   });
+
+  it("applies typography CSS variables without editing text or undo history", () => {
+    const { parent, core, changes } = setup();
+    core.openDocument(A, "第一段\n\n第二段");
+    core.mount(parent);
+    const view = viewOf(parent);
+
+    core.applyTypography({
+      "--lore-editor-font-size": "24px",
+      "--lore-editor-paragraph-spacing": "1.6em",
+    });
+
+    expect(view.dom.style.getPropertyValue("--lore-editor-font-size")).toBe("24px");
+    expect(view.dom.style.getPropertyValue("--lore-editor-paragraph-spacing")).toBe("1.6em");
+    expect(core.getText(A)).toBe("第一段\n\n第二段");
+    expect(undoDepth(view.state)).toBe(0);
+    expect(changes).toEqual([]);
+    expect(parent.querySelector(".cm-chapter-empty")).not.toBeNull();
+  });
+
+  it("defers typography changes until an IME composition settles", async () => {
+    const { parent, core } = setup();
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    const view = viewOf(parent);
+    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    view.dispatch({
+      changes: { from: 1, insert: "zhong" },
+      selection: { anchor: 6 },
+      userEvent: "input.type.compose",
+    });
+
+    core.applyTypography({ "--lore-editor-font-size": "28px" });
+    expect(view.dom.style.getPropertyValue("--lore-editor-font-size")).toBe("");
+
+    view.contentDOM.dispatchEvent(new Event("compositionend", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(view.dom.style.getPropertyValue("--lore-editor-font-size")).toBe("28px");
+  });
+
+  it("restores the stored typography variables on a recreated view", () => {
+    const { parent, core } = setup();
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    core.applyTypography({ "--lore-editor-font-size": "21px" });
+
+    core.openDocument(B, "乙");
+    core.showDocument(B);
+    const next = viewOf(parent);
+    expect(next.dom.style.getPropertyValue("--lore-editor-font-size")).toBe("21px");
+  });
 });

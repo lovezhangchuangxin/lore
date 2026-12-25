@@ -24,6 +24,7 @@ import {
 } from "../workbench/actions";
 import { sourceStem } from "../workbench/format";
 import { PANE_METRICS } from "../workbench/layout";
+import { useChapterTypography } from "../workbench/useChapterTypography";
 import { useEntryDialogs } from "../workbench/useEntryDialogs";
 import { usePaneLayout } from "../workbench/usePaneLayout";
 import { useWorkbench } from "../workbench/useWorkbench";
@@ -83,6 +84,8 @@ const {
 } = useWorkbench();
 
 const runtime = getWorkbenchRuntime();
+// Load and apply the device's chapter typography before the editor mounts.
+useChapterTypography();
 const panelEntries = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.panels");
 const hasPanels = computed(() => panelEntries.value.length > 0);
 

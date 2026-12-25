@@ -444,12 +444,13 @@
 }
 
 .lore-pathbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
   flex: none;
   height: var(--lore-pathbar-height);
-  padding: 0 14px;
+  padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--lore-border);
   background: var(--lore-surface-lowest);
   color: var(--lore-on-surface-variant);
@@ -473,6 +474,33 @@
 .lore-pathbar-sep {
   margin: 0 4px;
   opacity: 0.55;
+}
+
+.lore-pathbar-typography-trigger.ui-icon-button {
+  width: 30px;
+  height: 30px;
+}
+
+.lore-pathbar-aa {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.lore-typography-popover {
+  position: absolute;
+  top: calc(100% - 4px);
+  right: 10px;
+  z-index: 30;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(72vh, 640px);
+  overflow-y: auto;
+  border: 1px solid var(--lore-border);
+  border-radius: var(--lore-radius-lg);
+  background: var(--lore-surface-lowest);
+  box-shadow: var(--lore-shadow);
 }
 
 .lore-editor-area {

@@ -103,10 +103,13 @@ describe("workbench formatting and read model", () => {
     expect(saveStateLabel({ saveState: "error" })).toBe("保存失败");
   });
 
-  it("parses reading-mode blocks without heading markers", () => {
-    expect(parseReadBlocks("# 标题\n\n### 小节\n## 二级\n正文\n")).toEqual([
+  it("parses reading-mode blocks and keeps intentional empty paragraphs", () => {
+    expect(parseReadBlocks("# 标题\n\n### 小节\n\n\n## 二级\n正文\n")).toEqual([
       { kind: "title", text: "标题" },
+      { kind: "empty", text: "" },
       { kind: "h3", text: "小节" },
+      { kind: "empty", text: "" },
+      { kind: "empty", text: "" },
       { kind: "h2", text: "二级" },
       { kind: "p", text: "正文" },
     ]);

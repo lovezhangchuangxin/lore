@@ -47,7 +47,9 @@
 
 - 界面字体跟随系统（macOS 苹方 / SF，Windows 微软雅黑 / Segoe UI，Android Roboto / Noto Sans CJK）；正文用用户选的写作字体。
 - 不要全局设置 `-webkit-font-smoothing: antialiased`（会让字变细），除非各目标平台实测一致。
-- 缩进、网格、段距、字号、行高全部用 CSS 变量控制，保证重排后网格不漂移。
+- 缩进、网格、段距、字号、行高、字距、正文宽度和标题样式全部用 CSS 变量控制，保证重排后网格不漂移。
+- 修改排版由 `EditorCore.applyTypography` 写入 CSS 变量并请求 CM6 重新测量，不重建 `EditorView` / `EditorState`，不改变正文、选区与撤销记录；重排时按文本行锚点恢复滚动位置，保存的像素滚动位置只在排版版本未变时复用。中文输入法组字期间暂缓应用，提交并同步后再生效。
+- 章节排版偏好按设备保存在 `localStorage` 的 `lore.editor.typography.v1`，不写入章节文件或 `.lore/`；普通文档不消费章节排版变量。
 
 **移动端（Android 优先）**
 

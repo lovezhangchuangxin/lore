@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 
+import { isImeComposing } from "../../ime";
+import ChapterTypographyPanel from "../ChapterTypographyPanel.vue";
 import UiIcon from "../ui/UiIcon.vue";
+import UiIconButton from "../ui/UiIconButton.vue";
 
 const props = defineProps<{
   path: string;
@@ -9,10 +12,53 @@ const props = defineProps<{
 }>();
 
 const segments = computed(() => props.path.split(/[\\/]/).filter(Boolean));
+const open = ref(false);
+const anchor = ref<HTMLElement | null>(null);
+const trigger = ref<InstanceType<typeof UiIconButton> | null>(null);
+
+function close(restoreFocus: boolean): void {
+  if (!open.value) return;
+  open.value = false;
+  if (restoreFocus) trigger.value?.focus();
+}
+
+function onOutsidePointer(event: PointerEvent): void {
+  const target = event.target;
+  if (!(target instanceof Node) || anchor.value?.contains(target)) return;
+  close(false);
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (!open.value || event.key !== "Escape" || event.isComposing || isImeComposing(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  close(true);
+}
+
+watch(open, (isOpen) => {
+  if (isOpen) {
+    document.addEventListener("pointerdown", onOutsidePointer, true);
+    document.addEventListener("keydown", onKeydown, true);
+  } else {
+    document.removeEventListener("pointerdown", onOutsidePointer, true);
+    document.removeEventListener("keydown", onKeydown, true);
+  }
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onOutsidePointer, true);
+  document.removeEventListener("keydown", onKeydown, true);
+});
 </script>
 
 <template>
-  <div class="lore-pathbar" role="group" :aria-label="`当前文件路径：${path}`" :title="path">
+  <div
+    ref="anchor"
+    class="lore-pathbar"
+    role="group"
+    :aria-label="`当前文件路径：${path}`"
+    :title="path"
+  >
     <UiIcon
       class="lore-pathbar-icon"
       :name="kind === 'chapter' ? 'article' : 'file-text'"
@@ -24,5 +70,21 @@ const segments = computed(() => props.path.split(/[\\/]/).filter(Boolean));
         <span class="lore-pathbar-segment">{{ segment }}</span>
       </template>
     </span>
+    <UiIconButton
+      v-if="kind === 'chapter'"
+      ref="trigger"
+      class="lore-pathbar-typography-trigger"
+      label="排版设置"
+      title="排版设置"
+      :active="open"
+      aria-haspopup="dialog"
+      :aria-expanded="open"
+      @click="open = !open"
+    >
+      <span class="lore-pathbar-aa" aria-hidden="true">Aa</span>
+    </UiIconButton>
+    <div v-if="open" class="lore-typography-popover" role="dialog" aria-label="排版设置">
+      <ChapterTypographyPanel closable @close="close(true)" />
+    </div>
   </div>
 </template>

@@ -106,13 +106,25 @@
   --lore-font-size-lg: 14px;
   --lore-font-size-title: 17px;
 
-  /* Editor defaults mirror the reference writing view (18px / 1.45 / 900px,
-     LXGW WenKai, 2em first-line indent). Mods and future settings may override. */
+  /* Editor defaults mirror the writing view (18px / 1.55, net 800px text
+     measure, LXGW WenKai, 2em indent, paragraph spacing and dashed grid).
+     Preferences in lore.editor.typography.v1 override them per device. */
   --lore-editor-font: "LXGW WenKai", "Kaiti SC", "STKaiti", "BiauKaiTC", Kai, "Songti SC", serif;
   --lore-editor-font-size: 18px;
-  --lore-editor-line-height: 1.45;
+  --lore-editor-line-height: 1.55;
+  --lore-editor-line-height-px: 27.9px;
   --lore-editor-letter-spacing: 0.2px;
+  --lore-editor-paragraph-spacing: 1.1em;
+  --lore-editor-indent: 2em;
+  --lore-editor-content-width: 800px;
+  --lore-editor-padding-inline: 52px;
   --lore-editor-padding: 42px 52px 160px;
+  --lore-editor-title-scale: 1.35;
+  --lore-editor-title-align: left;
+  --lore-editor-title-spacing: 1.4em;
+  --lore-editor-grid-color: color-mix(in srgb, var(--lore-on-surface) 28%, transparent);
+  --lore-editor-grid-opacity: 0.55;
+  --lore-editor-grid-mask: repeating-linear-gradient(to right, #000 0 4px, transparent 4px 8px);
 }
 
 @media (prefers-color-scheme: dark) {

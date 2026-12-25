@@ -1,5 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
+const baseURL = process.env.LORE_E2E_BASE_URL ?? "http://localhost:1420";
+
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,
@@ -8,14 +10,16 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   use: {
-    baseURL: "http://localhost:1420",
+    baseURL,
     channel: "chrome",
     headless: true,
   },
-  webServer: {
-    command: "pnpm --filter @loreapp/app dev:web",
-    url: "http://localhost:1420",
-    reuseExistingServer: true,
-    timeout: 60_000,
-  },
+  webServer: process.env.LORE_E2E_BASE_URL
+    ? undefined
+    : {
+        command: "pnpm --filter @loreapp/app dev:web",
+        url: "http://localhost:1420",
+        reuseExistingServer: true,
+        timeout: 60_000,
+      },
 });
