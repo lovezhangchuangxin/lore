@@ -34,6 +34,7 @@ function setup(initialTabs: DocumentStatus[]) {
   let activeId: DocumentId | null = initialTabs.at(-1)?.id ?? null;
   const documents = {
     waitForPendingOpens: vi.fn(async () => undefined),
+    withClosedPaths: (_affected: unknown, rename: () => Promise<unknown>) => rename(),
     snapshot: vi.fn(() => ({ tabs: [...tabs], activeId, revision: 0 })),
     getActiveId: vi.fn(() => activeId),
     save: vi.fn(async () => true),
@@ -68,6 +69,7 @@ function setup(initialTabs: DocumentStatus[]) {
       flushPendingChanges: vi.fn(async () => undefined),
     } as unknown as VaultActionsDeps["editorCore"],
     vaultPath: ref<string | null>("/vault"),
+    vaultId: ref("local-vault"),
     busy: ref(false),
     loading: ref(false),
     tree: ref<VaultTree | null>(null),

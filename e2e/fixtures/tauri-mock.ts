@@ -467,33 +467,37 @@ export async function installTauriMock(
           }
         }
       };
-      const replacePrefix = (oldPath: string, newPath: string): void => {
+      const replacePrefix = (vault: string, oldPath: string, newPath: string): void => {
+        if (oldPath === newPath) return;
+        const affected = (path: string, from: string) =>
+          path === from || path.startsWith(`${from}/`);
+        const map = (path: string) => newPath + path.slice(oldPath.length);
+        const logs = Object.entries(state.recovery).filter(
+          ([key, log]) => key === recoveryKey(vault, log.relPath),
+        );
+        if (logs.some(([, log]) => affected(log.relPath, newPath))) {
+          throw { code: "already-exists", message: "目标已有恢复日志" };
+        }
+        for (const [key, log] of logs) {
+          if (!affected(log.relPath, oldPath)) continue;
+          const relPath = map(log.relPath);
+          state.recovery[recoveryKey(vault, relPath)] = { ...log, relPath };
+          delete state.recovery[key];
+        }
+        persistRecovery(state.recovery);
         collectObjects(tree, (item) => {
-          if (item.relPath === oldPath) item.relPath = newPath;
-          else if (item.relPath.startsWith(`${oldPath}/`)) {
-            item.relPath = `${newPath}${item.relPath.slice(oldPath.length)}`;
-          }
+          if (affected(item.relPath, oldPath)) item.relPath = map(item.relPath);
         });
-        for (const path of Object.keys(files)) {
-          if (path === oldPath) {
-            files[newPath] = files[path] as MockChapter;
-            delete files[path];
-          } else if (path.startsWith(`${oldPath}/`)) {
-            files[`${newPath}${path.slice(oldPath.length)}`] = files[path] as MockChapter;
-            delete files[path];
+        const move = <T>(entries: Record<string, T>) => {
+          for (const [path, value] of Object.entries(entries)) {
+            if (!affected(path, oldPath)) continue;
+            entries[map(path)] = value;
+            delete entries[path];
           }
-        }
-        for (const overlay of Object.values(overlays)) {
-          for (const path of Object.keys(overlay)) {
-            if (path === oldPath) {
-              overlay[newPath] = overlay[path] as string;
-              delete overlay[path];
-            } else if (path.startsWith(`${oldPath}/`)) {
-              overlay[`${newPath}${path.slice(oldPath.length)}`] = overlay[path] as string;
-              delete overlay[path];
-            }
-          }
-        }
+        };
+        move(files);
+        move(overlayFor(vault));
+        move(metas[vault] ?? {});
       };
       const removeFromTree = (rel: string): boolean => {
         const volumes = tree.books.flatMap((book: any) => book.volumes);
@@ -815,17 +819,17 @@ export async function installTauriMock(
               });
               if (!target) throw { code: "not-found", message: "entry not found" };
               const oldStem = oldPath.split("/").pop()!.replace(/\.md$/i, "");
-              target.relPath = newPath;
+              const vault = String(args.vaultPath);
+              if (args.vaultId !== vaultIdFor(vault)) throw new Error("wrong vault id");
+              replacePrefix(vault, oldPath, newPath);
               if (target.name !== undefined) target.name = fileName;
               if (target.fileName !== undefined) target.fileName = fileName;
-              if (target.title !== undefined && target.title === oldStem) {
-                target.title = fileName.replace(/\.md$/i, "");
-              }
-              replacePrefix(oldPath, newPath);
               if (
-                tree.books.some((book: any) => book.relPath === newPath && oldPath === book.name)
+                !isChapterPath(oldPath) &&
+                target.title !== undefined &&
+                target.title === oldStem
               ) {
-                // book matched above before prefix replacement; handled by relPath
+                target.title = fileName.replace(/\.md$/i, "");
               }
               return { tree: treeCopy(), relPath: newPath };
             }

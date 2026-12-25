@@ -58,7 +58,8 @@ export class DocumentsService extends Service implements DocumentsApi {
   private active: OpenDocument | null = null;
   private readonly pendingOpens = new Map<DocumentId, PendingOpen>();
   /** Includes writes already handed to the host, even after detaching and reattaching a vault. */
-  private readonly retiring = new Map<string, Promise<void>>();
+  private readonly retiring = new Map<string, { vault: string | undefined; done: Promise<void> }>();
+  private renaming: ((id: DocumentId) => boolean) | null = null;
   private openSeq = 0;
   private navigations = 0;
   private wanted: PendingOpen | null = null;
@@ -125,6 +126,7 @@ export class DocumentsService extends Service implements DocumentsApi {
   async open(id: DocumentId, options: OpenDocumentOptions = {}): Promise<void> {
     const vault = this.vault;
     if (!vault) throw new Error("documents: no vault is open");
+    if (this.renaming?.(id)) throw new Error("正在重命名此路径，请稍后再打开。");
     const activate = options.activate ?? true;
     const existing = this.find(id);
     if (existing) {
@@ -189,7 +191,7 @@ export class DocumentsService extends Service implements DocumentsApi {
   ): Promise<{ stored: StoredDocument; log: RecoverySource } | null> {
     const current = () => this.pendingOpens.get(id) === request;
     try {
-      const previous = this.retiring.get(retireKey(vault.path, id));
+      const previous = this.retiring.get(retireKey(vault.path, id))?.done;
       if (previous) await previous;
       if (!current()) return null;
       const stored = await vault.store.open(id);
@@ -219,6 +221,36 @@ export class DocumentsService extends Service implements DocumentsApi {
       const pending = [...this.pendingOpens].filter(([id]) => predicate(id));
       if (!pending.length) return;
       await Promise.allSettled(pending.map(([, request]) => request.done));
+    }
+  }
+
+  /** A tab can already be gone while its last log write or clear is still queued. */
+  async withClosedPaths<T>(
+    affected: (id: DocumentId) => boolean,
+    rename: () => Promise<T>,
+  ): Promise<T> {
+    const vault = this.vault;
+    if (
+      !vault ||
+      this.renaming ||
+      this.tabs.some((tab) => affected(tab.id)) ||
+      [...this.pendingOpens.keys()].some(affected)
+    ) {
+      throw new Error("重命名前文档状态已变化，请重试。");
+    }
+    this.renaming = affected;
+    try {
+      // The destination name is resolved by Rust. Also drain any previous
+      // occupant of that path, without waiting on another vault's writes.
+      await Promise.all(
+        [...this.retiring.values()]
+          .filter((task) => task.vault === vault.path)
+          .map((task) => task.done),
+      );
+      if (vault !== this.vault) throw new Error("书库已变更，已取消重命名。");
+      return await rename();
+    } finally {
+      this.renaming = null;
     }
   }
 
@@ -328,10 +360,11 @@ export class DocumentsService extends Service implements DocumentsApi {
   private retire(doc: OpenDocument, discard = false): void {
     const done = doc.dispose(discard);
     if (!done) return;
-    const key = retireKey(this.vault?.path, doc.id);
-    this.retiring.set(key, done);
+    const vault = this.vault?.path;
+    const key = retireKey(vault, doc.id);
+    this.retiring.set(key, { vault, done });
     void done.then(() => {
-      if (this.retiring.get(key) === done) this.retiring.delete(key);
+      if (this.retiring.get(key)?.done === done) this.retiring.delete(key);
     });
   }
 

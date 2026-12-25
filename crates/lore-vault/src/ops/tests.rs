@@ -35,9 +35,17 @@ fn create_book_chapter_directory_document_and_rename_delete() {
     assert_eq!(tree.books[0].directories[0].documents[0].title, "人物");
     assert_eq!(tree.documents[0].title, "随笔");
 
-    let renamed = rename_entry(&root, &doc.rel_path, "角色").unwrap();
+    let renamed = rename_entry(
+        &root.join(".test-data"),
+        &root,
+        "test",
+        &doc.rel_path,
+        "角色",
+    )
+    .unwrap();
     assert_eq!(renamed.rel_path, "长夜/设定/角色.md");
-    let renamed_book = rename_entry(&root, "长夜", "长夜行").unwrap();
+    let renamed_book =
+        rename_entry(&root.join(".test-data"), &root, "test", "长夜", "长夜行").unwrap();
     assert_eq!(renamed_book.rel_path, "长夜行");
     let meta: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(root.join("长夜行/.lore/book.json")).unwrap())
@@ -203,7 +211,7 @@ fn case_only_rename_and_book_metadata_fields_are_preserved() {
         r#"{"version":1,"title":"Draft","settings":{"theme":"dark"}}"#,
     )
     .unwrap();
-    let renamed = rename_entry(&root, "Draft", "draft").unwrap();
+    let renamed = rename_entry(&root.join(".test-data"), &root, "test", "Draft", "draft").unwrap();
     assert_eq!(renamed.rel_path, "draft");
     let meta: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(root.join("draft/.lore/book.json")).unwrap())
@@ -212,7 +220,14 @@ fn case_only_rename_and_book_metadata_fields_are_preserved() {
     assert_eq!(meta["settings"]["theme"], "dark");
 
     create_document(&root, Some("draft"), "Notes").unwrap();
-    let doc = rename_entry(&root, "draft/Notes.md", "notes").unwrap();
+    let doc = rename_entry(
+        &root.join(".test-data"),
+        &root,
+        "test",
+        "draft/Notes.md",
+        "notes",
+    )
+    .unwrap();
     assert_eq!(doc.rel_path, "draft/notes.md");
     fs::remove_dir_all(&root).unwrap();
 }
@@ -252,9 +267,16 @@ fn the_app_s_operations_raise_no_watcher_batch_but_an_outside_write_does() {
     )
     .unwrap();
     crate::import_book_from_txt(&root, &sources.join("小书.txt"), "导入的书").unwrap();
-    rename_entry(&root, "书/设定/人物.md", "角色").unwrap();
-    rename_entry(&root, "书/设定", "资料").unwrap();
-    rename_entry(&root, "书", "书二").unwrap();
+    rename_entry(
+        &root.join(".test-data"),
+        &root,
+        "test",
+        "书/设定/人物.md",
+        "角色",
+    )
+    .unwrap();
+    rename_entry(&root.join(".test-data"), &root, "test", "书/设定", "资料").unwrap();
+    rename_entry(&root.join(".test-data"), &root, "test", "书", "书二").unwrap();
     rename_chapter_title(&root, "书二/正文/第1章.md", "新标题").unwrap();
     delete_entry(&root, "书二/资料/角色.md").unwrap();
     delete_entry(&root, "书二/资料").unwrap();
@@ -303,11 +325,13 @@ fn a_book_rename_that_is_undone_leaves_no_record_behind() {
 
     let root = fs::canonicalize(temp_vault("ops-rename-undone")).unwrap();
     create_book(&root, "书").unwrap();
+    let data = root.join(".test-data");
+    crate::write_recovery(&data, &root, "test", "书/资料.md", "草稿").unwrap();
     // The metadata cannot be rewritten once the book is renamed, so the rename
     // is undone. Root is not held back by folder permissions.
     let lore = root.join("书/.lore");
     fs::set_permissions(&lore, fs::Permissions::from_mode(0o555)).unwrap();
-    let refused = rename_entry(&root, "书", "书二").is_err();
+    let refused = rename_entry(&data, &root, "test", "书", "书二").is_err();
     let _ = fs::set_permissions(&lore, fs::Permissions::from_mode(0o755));
     if !refused {
         assert!(
@@ -319,6 +343,8 @@ fn a_book_rename_that_is_undone_leaves_no_record_behind() {
         return;
     }
     assert!(root.join("书/.lore/book.json").is_file());
+    assert!(data.join("recovery/test/书/资料.md.json").is_file());
+    assert!(!data.join("recovery/test/书二").exists());
 
     // Nothing stays recorded as gone, under either name.
     assert_eq!(

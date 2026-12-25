@@ -83,7 +83,12 @@ export interface HostBridge {
     parentRelPath: string | null,
     title: string,
   ): Promise<CreateResult>;
-  renameEntry(vaultPath: string, relPath: string, newName: string): Promise<RenameResult>;
+  renameEntry(
+    vaultPath: string,
+    vaultId: string,
+    relPath: string,
+    newName: string,
+  ): Promise<RenameResult>;
   renameChapterTitle(vaultPath: string, relPath: string, title: string): Promise<TreeResult>;
   deleteEntry(vaultPath: string, relPath: string): Promise<TreeResult>;
   importBookFromTxt(vaultPath: string, sourcePath: string, name: string): Promise<ImportBookResult>;
@@ -353,8 +358,8 @@ export function createHostBridge(): HostBridge {
       return call<CreateResult>("create_document", { vaultPath, parentRelPath, title });
     },
 
-    renameEntry(vaultPath, relPath, newName) {
-      return call<RenameResult>("rename_entry", { vaultPath, relPath, newName });
+    renameEntry(vaultPath, vaultId, relPath, newName) {
+      return call<RenameResult>("rename_entry", { vaultPath, vaultId, relPath, newName });
     },
 
     renameChapterTitle(vaultPath, relPath, title) {

@@ -60,6 +60,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
   }
 
   const vaultPath = ref<string | null>(null);
+  const vaultId = ref<string | null>(null);
   const tree = ref<VaultTree | null>(null);
   const loading = ref(false);
   const busy = ref(false);
@@ -181,8 +182,10 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
         return;
       }
       try {
+        const before = tree.value;
         const result = await bridge.scanVault(path);
-        if (vaultPath.value === path && epoch === refreshEpoch) {
+        // A rename can return a newer tree while this scan is still in flight.
+        if (vaultPath.value === path && epoch === refreshEpoch && tree.value === before) {
           applyTree(result);
         }
       } catch (error) {
@@ -324,6 +327,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
       // stop, so edits typed during those awaits are never silently dropped.
       documents.detachVault();
       vaultPath.value = null;
+      vaultId.value = null;
       tree.value = null;
       lastCreatedPath.value = null;
       pathChange.value = null;
@@ -339,20 +343,19 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
       }
 
       if (disposed) return;
-      let vaultId: string;
       try {
         const registration = await bridge.registerVault(path);
-        vaultId = registration.vaultId;
+        vaultId.value = registration.vaultId;
       } catch (error) {
         console.warn("[lore:workbench] failed to register vault", error);
-        vaultId = fallbackVaultId(path);
+        vaultId.value = fallbackVaultId(path);
         warnings.push(
           `书库注册失败，已使用本地标识继续打开（普通文档恢复日志可能不可用）：${errorText(error)}`,
         );
       }
 
       if (disposed) return;
-      documents.attachVault(path, createDocumentStore(bridge, path, vaultId));
+      documents.attachVault(path, createDocumentStore(bridge, path, vaultId.value));
       vaultPath.value = path;
       applyTree(result);
       restoring = true;
@@ -463,6 +466,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
     documents,
     editorCore,
     vaultPath,
+    vaultId,
     busy,
     loading,
     tree,

@@ -127,11 +127,15 @@ pub async fn create_document(
 
 #[tauri::command]
 pub async fn rename_entry(
+    app: tauri::AppHandle,
     vault_path: String,
+    vault_id: String,
     rel_path: String,
     new_name: String,
 ) -> Result<RenameResult, CommandError> {
-    run(move || vault::rename_entry(&vault(&vault_path), &rel_path, &new_name)).await
+    let data = super::data::app_data_dir(&app)?;
+    run(move || vault::rename_entry(&data, &vault(&vault_path), &vault_id, &rel_path, &new_name))
+        .await
 }
 
 #[tauri::command]

@@ -293,6 +293,71 @@ describe("useWorkbench store", () => {
     vi.restoreAllMocks();
   });
 
+  it("drains a just-closed tab's recovery queue and fences late opens until rename completes", async () => {
+    const { runtime, kernel } = createRuntime();
+    kernels.push(kernel);
+    const host = createBridge({ registerError: new Error("read only") });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    host.setPicker("/vault");
+    const store = createTrackedWorkbench({ bridge: host.bridge, runtime, shellKind: "desktop" });
+    let clear!: () => void;
+    host.bridge.clearRecovery = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          clear = () => resolve(true);
+        }),
+    );
+    let finish!: () => void;
+    const rename = vi.fn(
+      () =>
+        new Promise<{ tree: VaultTree; relPath: string }>((resolve) => {
+          finish = () => resolve({ tree: TREE, relPath: "新书" });
+        }),
+    );
+    host.bridge.renameEntry = rename;
+    await store.chooseVault();
+    await kernel.documents.open(CHAPTER_A);
+    kernel.documents.updateContent(CHAPTER_A, "待保存");
+    await kernel.documents.close(CHAPTER_A);
+    expect(host.bridge.clearRecovery).toHaveBeenCalledOnce();
+    const changing = store.renameEntry("示例书", "新书");
+    await flushMicrotasks();
+    expect(rename).not.toHaveBeenCalled();
+    clear();
+    await flushMicrotasks();
+    expect(rename).toHaveBeenCalledWith("/vault", fallbackVaultId("/vault"), "示例书", "新书");
+    await expect(kernel.documents.open(CHAPTER_B)).rejects.toThrow("正在重命名");
+    await kernel.documents.open("示例书外/笔记.md");
+    finish();
+    await expect(changing).resolves.toBe(true);
+    expect(kernel.documents.session().tabs).toEqual(["示例书外/笔记.md"]);
+  });
+
+  it("keeps the returned path and tree when an older scan completes after a rename", async () => {
+    const { runtime, kernel } = createRuntime();
+    kernels.push(kernel);
+    const host = createBridge();
+    host.setPicker("/vault");
+    const store = createTrackedWorkbench({ bridge: host.bridge, runtime, shellKind: "desktop" });
+    await store.chooseVault();
+    await kernel.documents.open(CHAPTER_A);
+    let finishScan!: () => void;
+    host.bridge.scanVault = () =>
+      new Promise((resolve) => {
+        finishScan = () => resolve(TREE);
+      });
+    host.emitVaultChanged({ vaultPath: "/vault", changes: [] });
+    await flushMicrotasks();
+    const newPath = "示例书/正文/新_名.md";
+    const tree = JSON.parse(JSON.stringify(TREE).replaceAll(CHAPTER_A, newPath)) as VaultTree;
+    host.bridge.renameEntry = vi.fn(async () => ({ tree, relPath: newPath }));
+    await expect(store.renameEntry(CHAPTER_A, "新:名")).resolves.toBe(true);
+    finishScan();
+    await flushMicrotasks();
+    expect(store.tree.value).toEqual(tree);
+    expect(kernel.documents.session()).toEqual({ tabs: [newPath], activeId: newPath });
+  });
+
   it("releases subscriptions and ignores a vault scan completing after disposal", async () => {
     const { runtime, kernel } = createRuntime();
     kernels.push(kernel);

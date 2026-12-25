@@ -13,5 +13,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 ts-rs.workspace = true
 
+[target.'cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 encoding_rs.workspace = true

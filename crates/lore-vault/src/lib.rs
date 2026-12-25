@@ -1,6 +1,7 @@
 mod config;
 mod error;
 mod import;
+mod migration;
 mod model;
 mod ops;
 mod paths;

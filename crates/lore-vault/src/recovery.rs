@@ -1,16 +1,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lore_core::{chapter_location, md_stem, write_text_atomic};
+use lore_core::{TextFile, md_stem, read_text_file, write_text_atomic_checked};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::config::{device_identity, load_or_create_config, timestamp_ms};
 use crate::error::VaultError;
-use crate::paths::{LORE_DIR, canonical_root, is_real_dir, resolve_path, validate_rel};
-use crate::scan::has_book_marker;
+use crate::migration::{self, DataPaths, PathMove};
+use crate::ops::FileKind;
+use crate::paths::{canonical_root, check_no_symlink, validate_rel};
 
-pub const RECOVERY_VERSION: u32 = 1;
+pub const RECOVERY_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../../packages/host/src/generated/")]
@@ -40,56 +41,20 @@ pub struct RecoveryInfo {
 }
 
 struct RecoveryTarget {
-    anchor: PathBuf,
-    parent_rel: PathBuf,
-    file_name: String,
+    log_path: PathBuf,
     disk_path: PathBuf,
     recovery_root: PathBuf,
-    kind: &'static str,
+    kind: FileKind,
 }
 
-impl RecoveryTarget {
-    fn log_path(&self) -> PathBuf {
-        self.anchor.join(&self.parent_rel).join(&self.file_name)
+fn log_paths<'a>(app_data: &'a Path, root: &'a Path, vault_id: &'a str) -> DataPaths<'a> {
+    DataPaths {
+        app_data,
+        root,
+        vault_id,
+        folder: "recovery",
+        suffix: ".json",
     }
-}
-
-fn validate_vault_id(vault_id: &str) -> Result<(), VaultError> {
-    if vault_id.is_empty()
-        || vault_id.len() > 128
-        || vault_id
-            .chars()
-            .any(|ch| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'))
-    {
-        return Err(VaultError::InvalidPath(format!(
-            "invalid vault id: {vault_id}"
-        )));
-    }
-    Ok(())
-}
-
-fn check_no_symlink(root: &Path, parts: &[String]) -> Result<PathBuf, VaultError> {
-    let mut current = root.to_path_buf();
-    let last = parts.len().saturating_sub(1);
-    for (index, part) in parts.iter().enumerate() {
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(VaultError::InvalidPath(format!(
-                        "symbolic links are not supported: {}",
-                        parts.join("/")
-                    )));
-                }
-                if index < last && !meta.file_type().is_dir() {
-                    return Err(VaultError::InvalidPath(parts.join("/")));
-                }
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(VaultError::Io(err)),
-        }
-    }
-    Ok(current)
 }
 
 fn resolve_target(
@@ -100,102 +65,147 @@ fn resolve_target(
 ) -> Result<RecoveryTarget, VaultError> {
     let root = canonical_root(vault_root)?;
     let parts = validate_rel(rel_path)?;
-    let last = parts.last().cloned().unwrap_or_default();
-    if md_stem(&last).is_none() {
+    if md_stem(parts.last().expect("validated")).is_none() {
         return Err(VaultError::UnsupportedFormat(format!(
             "只有 .md 文件有恢复日志：{rel_path}"
         )));
     }
     let disk_path = check_no_symlink(&root, &parts)?;
-
-    let book_name = parts[0].clone();
-    let book_path = root.join(&book_name);
-    // Keep chapter logs in `.lore/recovery/` if the book marker is temporarily
-    // missing but its `.lore/` directory still exists, so the log location does
-    // not drift to the document directory when `book.json` disappears.
-    let chapter_like_book = is_real_dir(&book_path)
-        && (has_book_marker(&book_path) || is_real_dir(&book_path.join(LORE_DIR)));
-    let chapter_rel = if parts.len() >= 3 && chapter_like_book {
-        chapter_location(Path::new(&parts[1..].join("/")))
-    } else {
-        None
-    };
-
-    if chapter_rel.is_some() {
-        let (book_dir, _) = resolve_path(&root, &book_name)?;
-        let check_parts: Vec<String> = std::iter::once(".lore".to_string())
-            .chain(std::iter::once("recovery".to_string()))
-            .collect();
-        for part in &check_parts {
-            let candidate = book_dir.join(part);
-            if let Ok(meta) = fs::symlink_metadata(&candidate)
-                && (meta.file_type().is_symlink() || !meta.file_type().is_dir())
-            {
-                return Err(VaultError::InvalidPath(format!(
-                    "invalid recovery directory: {}",
-                    candidate.display()
-                )));
-            }
-        }
-        let mut parent_rel = PathBuf::from(LORE_DIR);
-        parent_rel.push("recovery");
-        for part in &parts[2..parts.len() - 1] {
-            parent_rel.push(part);
-        }
-        let file_name = format!("{last}.json");
-        let recovery_root = book_dir.join(LORE_DIR).join("recovery");
-        return Ok(RecoveryTarget {
-            anchor: book_dir,
-            parent_rel,
-            file_name,
-            disk_path,
-            recovery_root,
-            kind: "chapter",
-        });
-    }
-
-    validate_vault_id(vault_id)?;
-    let anchor = fs::canonicalize(app_data_dir).unwrap_or_else(|_| app_data_dir.to_path_buf());
-    let mut parent_rel = PathBuf::from("recovery");
-    parent_rel.push(vault_id);
-    for part in &parts[..parts.len() - 1] {
-        parent_rel.push(part);
-    }
-    let file_name = format!("{last}.json");
-    let recovery_root = anchor.join("recovery").join(vault_id);
+    let paths = log_paths(app_data_dir, &root, vault_id);
+    let kind = paths.file_kind(&parts);
+    let (recovery_root, log_path) = paths.location(&parts, kind, false)?;
     Ok(RecoveryTarget {
-        anchor,
-        parent_rel,
-        file_name,
+        log_path,
         disk_path,
         recovery_root,
-        kind: "document",
+        kind,
     })
 }
 
-fn ensure_dir_chain(anchor: &Path, relative: &Path) -> Result<(), VaultError> {
-    let mut current = anchor.to_path_buf();
-    for component in relative.components() {
-        let std::path::Component::Normal(name) = component else {
-            return Err(VaultError::InvalidPath(relative.display().to_string()));
-        };
-        current.push(name);
-        match fs::symlink_metadata(&current) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                    return Err(VaultError::InvalidPath(format!(
-                        "invalid recovery directory: {}",
-                        current.display()
-                    )));
-                }
+// Keep the IPC shape unchanged. Only v1 stored the redundant vault path.
+fn write_log(
+    path: &Path,
+    mut value: serde_json::Value,
+    previous: Option<&TextFile>,
+) -> Result<(), VaultError> {
+    let object = value.as_object_mut().expect("serialized recovery log");
+    object.remove("relPath");
+    object.insert("version".into(), RECOVERY_VERSION.into());
+    let json = serde_json::to_string_pretty(&value).map_err(std::io::Error::other)?;
+    write_text_atomic_checked(
+        path,
+        &format!("{json}\n"),
+        previous.map(|file| file.mtime_ms),
+        previous.map(|file| file.hash.as_str()),
+    )?;
+    Ok(())
+}
+
+fn decode_log(
+    raw: &str,
+    path: &Path,
+    rel: &str,
+    kind: FileKind,
+) -> Result<(RecoveryLog, serde_json::Value), VaultError> {
+    let corrupt = |_| {
+        VaultError::UnsupportedFormat(format!(
+            "恢复日志已损坏，无法解析，原始文件已保留：{}",
+            path.display()
+        ))
+    };
+    let mut value: serde_json::Value = serde_json::from_str(raw).map_err(corrupt)?;
+    let version = value["version"].as_u64().unwrap_or(0);
+    if version > u64::from(RECOVERY_VERSION) {
+        return Err(VaultError::UnsupportedFormat(format!(
+            "恢复日志由更高版本创建（版本 {version}），原始文件已保留：{}",
+            path.display()
+        )));
+    }
+    let matches = match version {
+        1 => value["relPath"].as_str().is_some_and(|old| {
+            old == rel
+                || (kind == FileKind::Chapter
+                    && validate_rel(old).is_ok()
+                    && old.split_once('/').map(|(_, rest)| rest)
+                        == rel.split_once('/').map(|(_, rest)| rest))
+        }),
+        2 => value.get("relPath").is_none(),
+        _ => false,
+    };
+    if !matches || value["kind"] != kind.as_str() {
+        return Err(VaultError::UnsupportedFormat(format!(
+            "恢复日志内容与当前文档不匹配或版本无法识别，原始文件已保留：{}",
+            path.display()
+        )));
+    }
+    value["relPath"] = rel.into();
+    let log = RecoveryLog::deserialize(&value).map_err(corrupt)?;
+    Ok((log, value))
+}
+
+// Upgrade in place before moving. An interrupted upgrade or a rolled-back
+// rename leaves a valid draft at the old location, including unknown fields.
+fn prepare_logs(path: &Path, rel: &str, kind: FileKind, directory: bool) -> Result<(), VaultError> {
+    let meta = fs::symlink_metadata(path)?;
+    if directory && meta.is_dir() {
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            let ty = entry.file_type()?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| VaultError::InvalidPath(rel.into()))?;
+            if ty.is_dir() {
+                prepare_logs(&entry.path(), &format!("{rel}/{name}"), kind, true)?;
+            } else if !ty.is_file() {
+                return Err(VaultError::InvalidPath(entry.path().display().to_string()));
+            } else if let Some(file) = name.strip_suffix(".json")
+                && md_stem(file).is_some()
+            {
+                prepare_logs(&entry.path(), &format!("{rel}/{file}"), kind, false)?;
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir(&current)?;
-            }
-            Err(err) => return Err(VaultError::Io(err)),
         }
+    } else if !directory && meta.is_file() {
+        let file = read_text_file(path)?;
+        if file.encoding != "UTF-8" || file.lossy || file.bom {
+            return Err(VaultError::UnsupportedFormat(format!(
+                "恢复日志编码异常，原始文件已保留：{}",
+                path.display()
+            )));
+        }
+        let (log, value) = decode_log(&file.text, path, rel, kind)?;
+        if log.version == 1 {
+            write_log(path, value, Some(&file))?;
+        }
+    } else {
+        return Err(VaultError::InvalidPath(path.display().to_string()));
     }
     Ok(())
+}
+
+pub(crate) fn plan_rename(
+    app_data_dir: &Path,
+    root: &Path,
+    vault_id: &str,
+    parts: &[String],
+    new_name: &str,
+    directory: bool,
+) -> Result<Vec<PathMove>, VaultError> {
+    let paths = log_paths(app_data_dir, root, vault_id);
+    let mut moves = Vec::new();
+    let planned = paths
+        .moves(parts, new_name, directory)
+        .map_err(|error| match error {
+            VaultError::AlreadyExists(path) => {
+                VaultError::AlreadyExists(format!("目标已有恢复日志，请先核对：{path}"))
+            }
+            other => other,
+        })?;
+    for (kind, item) in planned {
+        prepare_logs(&item.from, &parts.join("/"), kind, directory)?;
+        moves.push(item);
+    }
+    Ok(moves)
 }
 
 fn system_time_ms(time: std::time::SystemTime) -> i64 {
@@ -219,24 +229,21 @@ pub fn write_recovery(
     rel_path: &str,
     content: &str,
 ) -> Result<RecoveryLog, VaultError> {
+    let _guard = migration::lock();
     let target = resolve_target(app_data_dir, vault_root, vault_id, rel_path)?;
-    fs::create_dir_all(&target.anchor)?;
-    let anchor = fs::canonicalize(&target.anchor)?;
-    ensure_dir_chain(&anchor, &target.parent_rel)?;
-    let log_path = anchor.join(&target.parent_rel).join(&target.file_name);
+    fs::create_dir_all(target.log_path.parent().expect("log parent"))?;
     let (device_id, device_name) = device_identity(app_data_dir)?;
     let log = RecoveryLog {
         version: RECOVERY_VERSION,
         rel_path: rel_path.to_string(),
-        kind: target.kind.to_string(),
+        kind: target.kind.as_str().to_string(),
         content: content.to_string(),
         saved_at_ms: timestamp_ms(),
         device_id,
         device_name,
     };
-    let json = serde_json::to_string_pretty(&log)
-        .map_err(|err| VaultError::Io(std::io::Error::other(err)))?;
-    write_text_atomic(&log_path, &format!("{json}\n"), None)?;
+    let value = serde_json::to_value(&log).map_err(std::io::Error::other)?;
+    write_log(&target.log_path, value, None)?;
     Ok(log)
 }
 
@@ -246,9 +253,10 @@ pub fn read_recovery(
     vault_id: &str,
     rel_path: &str,
 ) -> Result<Option<RecoveryInfo>, VaultError> {
+    let _guard = migration::lock();
     let target = resolve_target(app_data_dir, vault_root, vault_id, rel_path)?;
-    let log_path = target.log_path();
-    let meta = match fs::symlink_metadata(&log_path) {
+    let log_path = &target.log_path;
+    let meta = match fs::symlink_metadata(log_path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(VaultError::Io(err)),
@@ -259,33 +267,12 @@ pub fn read_recovery(
             log_path.display()
         )));
     }
-    let raw = match fs::read_to_string(&log_path) {
+    let raw = match fs::read_to_string(log_path) {
         Ok(raw) => raw,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(VaultError::Io(err)),
     };
-    let log = match serde_json::from_str::<RecoveryLog>(&raw) {
-        Ok(log) if log.version == RECOVERY_VERSION && log.rel_path == rel_path => log,
-        Ok(log) if log.version > RECOVERY_VERSION => {
-            return Err(VaultError::UnsupportedFormat(format!(
-                "恢复日志由更高版本创建（版本 {}），原始文件已保留：{}",
-                log.version,
-                log_path.display()
-            )));
-        }
-        Ok(_) => {
-            return Err(VaultError::UnsupportedFormat(format!(
-                "恢复日志内容与当前文档不匹配或版本无法识别，原始文件已保留：{}",
-                log_path.display()
-            )));
-        }
-        Err(_) => {
-            return Err(VaultError::UnsupportedFormat(format!(
-                "恢复日志已损坏，无法解析，原始文件已保留：{}",
-                log_path.display()
-            )));
-        }
-    };
+    let (log, _) = decode_log(&raw, log_path, rel_path, target.kind)?;
     let config = load_or_create_config(app_data_dir)?;
     let from_other_device = log.device_id != config.device_id;
     // Any log older than the current disk file gets the stale warning, even
@@ -317,9 +304,10 @@ pub fn clear_recovery(
     vault_id: &str,
     rel_path: &str,
 ) -> Result<bool, VaultError> {
+    let _guard = migration::lock();
     let target = resolve_target(app_data_dir, vault_root, vault_id, rel_path)?;
-    let log_path = target.log_path();
-    let meta = match fs::symlink_metadata(&log_path) {
+    let log_path = &target.log_path;
+    let meta = match fs::symlink_metadata(log_path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(err) => return Err(VaultError::Io(err)),
@@ -330,7 +318,7 @@ pub fn clear_recovery(
             log_path.display()
         )));
     }
-    match fs::remove_file(&log_path) {
+    match fs::remove_file(log_path) {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(err) => return Err(VaultError::Io(err)),
@@ -389,6 +377,8 @@ mod tests {
         assert!(log_file.is_file());
         let parsed: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&log_file).unwrap()).unwrap();
+        assert_eq!(parsed["version"], 2);
+        assert!(parsed.get("relPath").is_none());
         assert_eq!(parsed["content"], "本地未保存内容");
         let leftovers: Vec<_> = fs::read_dir(log_file.parent().unwrap())
             .unwrap()
@@ -587,6 +577,7 @@ mod tests {
 
         // A log for another path is reported, not silently treated as none.
         let mut log = write_recovery(&data, &vault, &vault_id, rel, "草稿").unwrap();
+        log.version = 1;
         log.rel_path = "另一篇.md".to_string();
         fs::write(&log_file, serde_json::to_string_pretty(&log).unwrap()).unwrap();
         let err = read_recovery(&data, &vault, &vault_id, rel).unwrap_err();
@@ -610,6 +601,7 @@ mod tests {
         let rel = "笔记.md";
         fs::write(vault.join(rel), "当前磁盘").unwrap();
         let mut log = write_recovery(&data, &vault, &vault_id, rel, "另一设备").unwrap();
+        log.version = 1;
         log.device_id = "device-other".to_string();
         log.saved_at_ms = 1;
         let log_file = data.join("recovery").join(&vault_id).join("笔记.md.json");

@@ -49,7 +49,7 @@ impl WatchState {
     }
 }
 
-fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
+pub(super) fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
     app.path()
         .app_data_dir()
         .map_err(|err| CommandError::internal(format!("failed to resolve app data dir: {err}")))

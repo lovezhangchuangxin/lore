@@ -1,5 +1,7 @@
 import type { BookSummary, ChapterSummary, DirectorySummary, DocumentSummary } from "@loreapp/host";
 
+import { pathBasename } from "./tree";
+
 export type EntryKind = "book" | "volume" | "chapter" | "directory" | "document";
 
 export interface EntryTarget {
@@ -178,6 +180,15 @@ export function performEntryAction(
     case "rename":
       handlers.renameTarget(target);
       return;
+    case "rename-file":
+      if (target.kind === "chapter") {
+        const initial = pathBasename(target.relPath).replace(/\.md$/i, "");
+        handlers.prompt(
+          { title: "重命名章节文件", label: "文件名", initial, confirmLabel: "保存" },
+          (name) => handlers.renameEntry(target.relPath, name),
+        );
+      }
+      return;
     case "delete":
       handlers.deleteTarget(target);
       return;
@@ -205,6 +216,7 @@ export function actionsFor(target: EntryTarget): EntryAction[] {
     case "chapter":
       return [
         { id: "rename", label: "修改章节标题" },
+        { id: "rename-file", label: "重命名章节文件" },
         { id: "delete", label: "删除章节", danger: true },
       ];
     case "directory":

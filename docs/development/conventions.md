@@ -33,6 +33,8 @@ crates/lore-vault/src/
   import/               导入：headings/（标题的行级解析与扫描）、book/（成书、分卷与拆分情况）、document.rs（导入为普通文档）、write.rs（落盘）、report.rs（源文件信息）、tests/
   scan.rs               书库扫描
   ops.rs                新建 / 改名 / 删除
+  migration.rs          关联数据的路径映射、目标冲突检查与重命名回滚
+  recovery.rs           恢复日志读写、旧格式校验与升级
   test_support.rs       单测共用的临时书库
 crates/lore-mods/src/   官方 Mod 同步、读取与 tests.rs
 packages/kernel/src/

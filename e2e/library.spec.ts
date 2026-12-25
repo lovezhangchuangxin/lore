@@ -1,14 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { installTauriMock } from "./fixtures/tauri-mock";
+import { CHAPTER_PATHS, FIRST_VAULT, installTauriMock } from "./fixtures/tauri-mock";
 import {
+  DOCUMENT_END_KEY,
   calledCommands,
+  chooseMockVault,
   chooseRowAction,
   chooseSidebarMenu,
   failNextCommand,
   mockEmit,
   mockState,
   queueDialogPaths,
+  seedRecovery,
 } from "./helpers";
 
 async function openEmptyVault(page: Page): Promise<void> {
@@ -73,6 +76,72 @@ test("桌面端：空书库新建书、建章、编辑保存、改标题与删�
   expect((await mockState(page)).saved.some((entry) => entry.content.includes("正文第一段"))).toBe(
     true,
   );
+});
+
+test("稍后处理的草稿随书和章节文件改名，恢复后只保存到新路径", async ({ page }) => {
+  await installTauriMock(page);
+  await chooseMockVault(page);
+  const content = "# 第1章 初入\n\n之前的草稿。";
+  await seedRecovery(page, {
+    vaultPath: FIRST_VAULT,
+    relPath: CHAPTER_PATHS.first,
+    content,
+    deviceName: "旧电脑",
+  });
+  const chapter = page.getByRole("button", { name: "第1章 初入", exact: true });
+  await chapter.click();
+  const recovery = page.getByRole("dialog", { name: "发现未保存的恢复日志" });
+  await recovery.getByRole("button", { name: "稍后处理" }).click();
+  await chooseRowAction(page, page.locator(".lore-book-row"), "重命名书");
+  await fillPrompt(page, "重命名书", "名称", "新书名");
+  await expect(recovery).toContainText("旧电脑");
+  await recovery.getByRole("button", { name: "稍后处理" }).click();
+  await chooseRowAction(page, chapter.locator("xpath=.."), "重命名章节文件");
+  await fillPrompt(page, "重命名章节文件", "文件名", "01");
+  await expect(recovery).toContainText("旧电脑");
+  await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
+  const relPath = "新书名/正文/01.md";
+  const state = await mockState(page);
+  expect(Object.values(state.recovery)).toMatchObject([{ relPath, content }]);
+  expect(state.saved).toHaveLength(0);
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem("lore.sessions") ?? "{}")),
+  ).toEqual({
+    [FIRST_VAULT]: { tabs: [relPath], activeId: relPath },
+  });
+  await recovery.getByRole("button", { name: "恢复内容" }).click();
+  await expect(page.locator(".cm-content")).toContainText("之前的草稿。");
+  await expect
+    .poll(async () => (await mockState(page)).saved)
+    .toMatchObject([{ relPath, content }]);
+  await expect.poll(async () => (await mockState(page)).recovery).toEqual({});
+});
+
+test("目标已有草稿时保留原标签和目标日志，刚提交的中文按原路径保存", async ({ page }) => {
+  await installTauriMock(page);
+  await chooseMockVault(page);
+  const target = "示例书/正文/其他.md";
+  await seedRecovery(page, { vaultPath: FIRST_VAULT, relPath: target, content: "目标草稿" });
+  const chapter = page.getByRole("button", { name: "第1章 初入", exact: true });
+  await chapter.click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.press(DOCUMENT_END_KEY);
+  const ime = await page.context().newCDPSession(page);
+  await ime.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
+  await ime.send("Input.insertText", { text: "你好" });
+  await ime.detach();
+  await chooseRowAction(page, chapter.locator("xpath=.."), "重命名章节文件");
+  await fillPrompt(page, "重命名章节文件", "文件名", "其他");
+  await expect(page.locator(".lore-error-banner")).toContainText("目标已有恢复日志");
+  const dialog = page.getByRole("dialog", { name: "重命名章节文件" });
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(page.locator(".cm-content")).toContainText("正文第一行。你好");
+  const state = await mockState(page);
+  expect(state.saved).toMatchObject([
+    { relPath: CHAPTER_PATHS.first, content: expect.stringContaining("正文第一行。你好") },
+  ]);
+  expect(Object.values(state.recovery)).toMatchObject([{ relPath: target, content: "目标草稿" }]);
+  await expect(page.locator(".lore-tab")).toHaveCount(1);
 });
 
 test("桌面端：导入 TXT 拆书、导入普通文档并编辑", async ({ page }) => {

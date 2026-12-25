@@ -1,9 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lore_core::{chapter_location, read_text_file, write_text_atomic, write_text_new};
+use lore_core::{
+    chapter_location, read_text_file, write_text_atomic, write_text_atomic_checked, write_text_new,
+};
 
 use crate::error::VaultError;
+use crate::migration::{self, PathMove};
 use crate::model::{BookMeta, CreateResult, RenameResult, TreeResult, VaultTree};
 use crate::paths::{
     CONTENT_DIR, LORE_DIR, canonical_root, child_path, clean_title, exists, is_real_dir,
@@ -102,28 +105,25 @@ pub fn content_kind(root: &Path, rel: &str) -> Result<FileKind, VaultError> {
     resolve_content_path(root, rel).map(|(_, kind)| kind)
 }
 
-fn write_book_meta(book_dir: &Path, title: &str) -> Result<(), VaultError> {
-    let lore_dir = book_dir.join(LORE_DIR);
-    fs::create_dir_all(&lore_dir)?;
-    let path = lore_dir.join("book.json");
-    let existing = fs::read_to_string(&path)
+fn update_book_title(book_dir: &Path, title: &str) -> Result<(), VaultError> {
+    let path = book_dir.join(LORE_DIR).join("book.json");
+    let file = read_text_file(&path)?;
+    // A damaged or newer marker is not an empty book. Preserve it and roll back.
+    let mut meta = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&file.text)
         .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
-    let meta = match existing {
-        Some(serde_json::Value::Object(mut map)) => {
-            map.insert("version".to_string(), serde_json::Value::from(1u64));
-            map.insert(
-                "title".to_string(),
-                serde_json::Value::String(title.to_string()),
-            );
-            serde_json::Value::Object(map)
-        }
-        _ => serde_json::to_value(BookMeta::new(title))
-            .map_err(|err| VaultError::Io(std::io::Error::other(err)))?,
-    };
-    let json = serde_json::to_string_pretty(&meta)
-        .map_err(|err| VaultError::Io(std::io::Error::other(err)))?;
-    write_text_atomic(&path, &format!("{json}\n"), None)?;
+        .filter(|map| !file.lossy && map.get("version").is_none_or(|v| v == 1))
+        .ok_or_else(|| {
+            VaultError::UnsupportedFormat("书籍标记损坏或版本不支持，已保留原件".into())
+        })?;
+    meta.insert("version".into(), 1.into());
+    meta.insert("title".into(), title.into());
+    let json = serde_json::to_string_pretty(&meta).map_err(std::io::Error::other)?;
+    write_text_atomic_checked(
+        &path,
+        &format!("{json}\n"),
+        Some(file.mtime_ms),
+        Some(&file.hash),
+    )?;
     Ok(())
 }
 
@@ -139,7 +139,12 @@ pub fn create_book(root: &Path, name: &str) -> Result<CreateResult, VaultError> 
     let build = (|| -> Result<(), VaultError> {
         fs::create_dir(staging.join(LORE_DIR))?;
         fs::create_dir(staging.join(CONTENT_DIR))?;
-        write_book_meta(&staging, &name)?;
+        let meta =
+            serde_json::to_string_pretty(&BookMeta::new(&name)).map_err(std::io::Error::other)?;
+        write_text_new(
+            &staging.join(LORE_DIR).join("book.json"),
+            &format!("{meta}\n"),
+        )?;
         Ok(())
     })();
     if let Err(err) = build {
@@ -311,77 +316,86 @@ pub fn create_document(
 }
 
 pub fn rename_entry(
+    app_data_dir: &Path,
     root: &Path,
+    vault_id: &str,
     rel_path: &str,
     new_name: &str,
 ) -> Result<RenameResult, VaultError> {
+    let guard = migration::lock();
     let real_root = canonical_root(root)?;
-    let (source, parts) = resolve_path(&real_root, rel_path)?;
-    let meta = fs::symlink_metadata(&source)?;
-    let parent = source
-        .parent()
-        .ok_or_else(|| VaultError::InvalidPath(rel_path.to_string()))?;
-    let file_type = meta.file_type();
-    let (target, name) = if file_type.is_file() {
-        let raw = strip_md_extension(new_name);
-        if lore_core::md_stem(&parts.last().cloned().unwrap_or_default()).is_none() {
+    let (source, mut parts) = resolve_path(&real_root, rel_path)?;
+    let file_type = fs::symlink_metadata(&source)?.file_type();
+    let name = if file_type.is_file() {
+        if lore_core::md_stem(parts.last().expect("validated")).is_none() {
             return Err(VaultError::UnsupportedFormat(format!(
                 "只能重命名 Markdown 内容文件：{rel_path}"
             )));
         }
-        let stem = sanitize_stem(&raw, "未命名");
-        let name = format!("{stem}.md");
-        (parent.join(&name), name)
+        let stem = sanitize_stem(&strip_md_extension(new_name), "未命名");
+        format!("{stem}.md")
     } else if file_type.is_dir() {
-        if parts.len() == 2 && book_is_valid(&real_root, &parts[0]) && parts[1] == CONTENT_DIR {
-            return Err(VaultError::InvalidPath("不能重命名正文目录".to_string()));
-        }
         let name = validate_entry_name(new_name)?;
-        (parent.join(&name), name)
+        if parts.len() == 2
+            && (parts[1] == CONTENT_DIR || name == CONTENT_DIR)
+            && is_real_dir(&real_root.join(&parts[0]).join(LORE_DIR))
+        {
+            return Err(VaultError::InvalidPath(
+                "不能通过重命名更改正文目录".to_string(),
+            ));
+        }
+        name
     } else {
         return Err(VaultError::InvalidPath(format!(
             "不支持的条目类型：{rel_path}"
         )));
     };
-    if target == source {
+    if parts.last() == Some(&name) {
+        drop(guard);
         return Ok(RenameResult {
             tree: scan(&real_root)?,
             rel_path: rel_path.to_string(),
         });
     }
-    if exists(&target) {
-        let same_entry = match (fs::canonicalize(&source), fs::canonicalize(&target)) {
-            (Ok(left), Ok(right)) => left == right,
-            _ => false,
-        };
-        if !same_entry {
-            return Err(VaultError::AlreadyExists(name));
+    let entry = PathMove::sibling(source, &name)?;
+    let is_book = parts.len() == 1 && file_type.is_dir() && has_book_marker(&entry.from);
+    let mut moves = crate::recovery::plan_rename(
+        app_data_dir,
+        &real_root,
+        vault_id,
+        &parts,
+        &name,
+        file_type.is_dir(),
+    )?;
+    moves.push(entry);
+    let PathMove {
+        from: source,
+        to: target,
+    } = moves.last().expect("entry move");
+    migration::apply(&moves, || {
+        if is_book {
+            update_book_title(target, &name)?;
         }
-    }
-    fs::rename(&source, &target)?;
-    let mut new_parts = parts.clone();
-    *new_parts.last_mut().expect("checked") = name.clone();
-    let is_book = parts.len() == 1 && file_type.is_dir() && has_book_marker(&target);
-    if is_book && let Err(err) = write_book_meta(&target, &name) {
-        let _ = fs::rename(&target, &source);
-        return Err(err);
-    }
+        Ok(())
+    })?;
+    *parts.last_mut().expect("validated") = name;
     // Recorded only now: a book whose metadata could not be rewritten is put
     // back above, and nothing of it may stay recorded as gone.
-    if !exists(&source) {
-        note_entry(SelfWrite::Removed(&source));
+    if !exists(source) {
+        note_entry(SelfWrite::Removed(source));
     }
     if file_type.is_dir() {
-        note_entry(SelfWrite::Directory(&target));
-    } else if let Ok(file) = read_text_file(&target) {
+        note_entry(SelfWrite::Directory(target));
+    } else if let Ok(file) = read_text_file(target) {
         note_entry(SelfWrite::Content {
-            path: &target,
+            path: target,
             hash: &file.hash,
         });
     }
+    drop(guard);
     Ok(RenameResult {
         tree: scan(&real_root)?,
-        rel_path: new_parts.join("/"),
+        rel_path: parts.join("/"),
     })
 }
 

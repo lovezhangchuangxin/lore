@@ -34,7 +34,14 @@ export interface PathChange {
 
 type VaultDocuments = Pick<
   DocumentsService,
-  "waitForPendingOpens" | "snapshot" | "getActiveId" | "save" | "close" | "open" | "activate"
+  | "waitForPendingOpens"
+  | "withClosedPaths"
+  | "snapshot"
+  | "getActiveId"
+  | "save"
+  | "close"
+  | "open"
+  | "activate"
 >;
 
 export interface VaultActionsDeps {
@@ -42,6 +49,7 @@ export interface VaultActionsDeps {
   readonly documents: VaultDocuments;
   readonly editorCore: Pick<EditorCore, "flushPendingChanges">;
   readonly vaultPath: Ref<string | null>;
+  readonly vaultId: Ref<string | null>;
   readonly busy: Ref<boolean>;
   readonly loading: Ref<boolean>;
   readonly tree: Ref<VaultTree | null>;
@@ -69,6 +77,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
     documents,
     editorCore,
     vaultPath,
+    vaultId,
     busy,
     loading,
     tree,
@@ -170,15 +179,15 @@ export function createVaultActions(deps: VaultActionsDeps) {
     mapId: (id: string) => string,
     reopen = true,
   ): Promise<void> {
-    if (detached.suspended) {
-      detached.suspended = false;
-      resumeSession();
-    }
     try {
       if (reopen) {
         await reopenDetached(detached, mapId);
       }
     } finally {
+      if (detached.suspended) {
+        detached.suspended = false;
+        resumeSession();
+      }
       persistSession();
     }
   }
@@ -268,18 +277,23 @@ export function createVaultActions(deps: VaultActionsDeps) {
 
   function renameEntry(relPath: string, newName: string): Promise<boolean> {
     return runMutation("重命名", async () => {
-      if (vaultPath.value === null) return false;
+      const path = vaultPath.value;
+      const id = vaultId.value;
+      if (path === null || id === null) return false;
       const detached = await detachAffected(relPath);
       if (detached === null) return false;
+      let destination = relPath;
       try {
-        const result = await bridge.renameEntry(vaultPath.value, relPath, newName);
+        const result = await documents.withClosedPaths(
+          (tabId) => pathAffected(tabId, relPath),
+          () => bridge.renameEntry(path, id, relPath, newName),
+        );
+        destination = result.relPath;
         applyTree(result.tree);
-        pathChange.value = { from: relPath, to: result.relPath };
-        await finishDetached(detached, (id) => mapPath(id, relPath, result.relPath));
+        pathChange.value = { from: relPath, to: destination };
         return true;
-      } catch (error) {
-        await finishDetached(detached, (id) => id);
-        throw error;
+      } finally {
+        await finishDetached(detached, (tabId) => mapPath(tabId, relPath, destination));
       }
     });
   }

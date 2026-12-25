@@ -87,6 +87,31 @@ pub fn resolve_path(root: &Path, rel: &str) -> Result<(PathBuf, Vec<String>), Va
     Ok((current, parts))
 }
 
+/// Resolve a possibly absent data path, checking each existing ancestor.
+pub(crate) fn check_no_symlink(root: &Path, parts: &[String]) -> Result<PathBuf, VaultError> {
+    let mut current = root.to_path_buf();
+    let last = parts.len().saturating_sub(1);
+    for (index, part) in parts.iter().enumerate() {
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(VaultError::InvalidPath(format!(
+                        "symbolic links are not supported: {}",
+                        parts.join("/")
+                    )));
+                }
+                if index < last && !meta.file_type().is_dir() {
+                    return Err(VaultError::InvalidPath(parts.join("/")));
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(VaultError::Io(err)),
+        }
+    }
+    Ok(current)
+}
+
 /// Resolve a vault-relative path whose final component may be absent. Parent
 /// components must exist as real directories and no component may be a
 /// symlink; used by explicit overwrite saves to recreate a deleted file.
