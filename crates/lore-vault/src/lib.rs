@@ -1,5 +1,6 @@
 mod config;
 mod error;
+mod headings;
 mod import;
 mod model;
 mod ops;
