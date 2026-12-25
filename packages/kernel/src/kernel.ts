@@ -547,8 +547,17 @@ export class Kernel {
       settled = await fiber.settle();
     } catch (cause) {
       this.fiberToMod.delete(fiber.id);
+      if (this.disposed) {
+        throw new ModLoadError("disposed", id, `kernel was disposed while loading: ${id}`, {
+          cause,
+        });
+      }
       const error = new ModLoadError("load-failed", id, `Mod failed to load: ${id}`, { cause });
       throw error;
+    }
+    if (this.disposed) {
+      await this.disposeFiberQuietly(fiber);
+      throw new ModLoadError("disposed", id, `kernel was disposed while loading: ${id}`);
     }
     const state = String(settled.state);
 
@@ -579,9 +588,11 @@ export class Kernel {
     // Vanilla mode may have been enabled while the mount was in flight.
     if (this.canSuspend(meta.official)) {
       await this.disposeFiberQuietly(fiber);
+      this.assertLoadNotDisposed(id);
       return this.suspendMod(id, meta.manifest, meta.official, meta.source);
     }
 
+    this.assertLoadNotDisposed(id);
     const record: InternalRecord = {
       id,
       manifest: meta.manifest,

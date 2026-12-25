@@ -50,6 +50,8 @@ export interface DocRecord {
   statusTimer: Timer | null;
   saveTimer: Timer | null;
   saving: Promise<void> | null;
+  /** Text currently being written; a reversion to the prior baseline is still dirty until it settles. */
+  savingContent: string | null;
   saveState: DocumentSaveState;
   saveError: string | null;
   conflict: boolean;
@@ -62,8 +64,6 @@ export interface DocRecord {
   recoveryError: string | null;
   /** Debounce timer for writing the recovery log. */
   recoveryTimer: Timer | null;
-  /** Serializes recovery log writes and clears for this document. */
-  recoveryOps: Promise<void>;
   /** Disk file disappeared; local text must not be treated as saved. */
   externalMissing: boolean;
   /** Remove the tab once the pending decision is accepted. */
@@ -79,6 +79,8 @@ export interface PendingOpen {
   readonly seq: number;
   /** The caller, or a later one for the same path, wants the tab in front once it is open. */
   activate: boolean;
+  /** Invalidated by close / vault detach while the host read is in flight. */
+  cancelled: boolean;
   /** Settles when the tab is open, or rejects when the file could not be read. */
   done: Promise<void>;
 }
@@ -129,9 +131,13 @@ export function needsNormalization(encoding: DocumentEncoding): boolean {
 
 /** Local content exists that is not safely on disk yet. */
 export function isDirty(
-  doc: Pick<DocRecord, "content" | "savedContent" | "externalMissing">,
+  doc: Pick<DocRecord, "content" | "savedContent" | "externalMissing" | "savingContent">,
 ): boolean {
-  return doc.content !== doc.savedContent || doc.externalMissing;
+  return (
+    doc.content !== doc.savedContent ||
+    (doc.savingContent !== null && doc.content !== doc.savingContent) ||
+    doc.externalMissing
+  );
 }
 
 export function createDocRecord(
@@ -153,6 +159,7 @@ export function createDocRecord(
     statusTimer: null,
     saveTimer: null,
     saving: null,
+    savingContent: null,
     saveState: "saved",
     saveError: null,
     conflict: false,
@@ -161,7 +168,6 @@ export function createDocRecord(
     recoveryDismissed: false,
     recoveryError: null,
     recoveryTimer: null,
-    recoveryOps: Promise.resolve(),
     externalMissing: false,
     closing: false,
     openSeq: seq,

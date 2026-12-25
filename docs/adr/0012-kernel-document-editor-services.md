@@ -19,6 +19,14 @@
 - 需要用户决定的事（编码转换确认、放弃未保存修改）是文档状态上的 `pending`，由两个外壳渲染并回调 `acceptNormalization` / `discardAndClose` / `cancelPending`；界面不再自己保存这些状态。两种确认里都有“不保存并关闭”：此时磁盘上的文件没有被写过，关闭只丢掉内存里的修改，所以按钮放在一边并写明后果。
 - `flushAll(purpose)` 在离开书库、关闭窗口或退出应用前保存所有未保存修改：多轮检查以覆盖保存期间其他标签的新编辑；遇到 `pending` 时不替用户决定，保存失败时不丢修改，都返回含标签标题的原因由外壳留在应用内展示。外壳在 flush 前先让编辑器后端等待刚提交的组字文本同步到内核（`flushPendingChanges`）。桌面关闭窗口、桌面退出和 Android 根页返回共用同一个退出闸门：只有 flush 成功才 `destroy()` 窗口或退出应用，进行中的重复触发共享一次 flush 和首个触发的最终动作（关闭窗口或退出应用）。桌面关闭请求经 `@loreapp/host` 拦截并 `preventDefault`；macOS / Windows 默认菜单的退出项改为事件进入同一流程，避免原生 `terminate:` / `PostQuitMessage` 绕过保存。
 
+### 2. 生命周期与异步结果归属
+
+- `WorkbenchStore` 是 Runtime 惰性创建、跨 Vue 外壳组件重挂载保留的书库会话对象；其 detached effect scope、文档订阅、宿主监听和前台监听由异步、幂等的 `dispose()` 对称释放。文件监听 start / stop 串行化；Runtime 替换时新 Workbench 等待旧 Workbench、编辑器视图和 Kernel 完成释放，避免旧 watcher 的延迟 stop 关闭新 Runtime 的监听。组件级监听仍由 Vue 组件 scope 管理；设备排版偏好归 Runtime 并在提交时直接调用 EditorCore，不挂在章节组件的 watcher 上。
+- 文档读取登记一个可取消请求；close / detach 后旧结果不能插入标签。会话恢复以 session epoch 判断是否仍属于当前书库。激活意图在已激活标签上重复选择时也会推进，阻止较早的异步打开抢占焦点。
+- 保存显式保留正在写入的文本快照。保存中继续编辑（包括撤回至旧磁盘正文）仍视为待写入；完成后以实际写入快照更新磁盘基线，再处理较新的正文。外部读取只可应用于它读取时的磁盘基线未被本地成功保存推进的文档。
+- 恢复日志按 DocumentStore 与相对路径串行执行，不同书库之间互不阻塞。旧文档的 clear 在执行前检查同路径新文档；新文档已脏时跳过旧 clear。clear 已进入宿主后才产生的新编辑，在 clear 完成后补写恢复日志；成功保存当前正文仍会排队清理。
+- Kernel 销毁与 Mod Fiber settle 并发时，迟到的 Fiber 会在登记为 active 前释放；加载 Promise 以 disposed 错误结束，不会把资源挂到已销毁的 Runtime。
+
 ### 2. `editor` 是薄服务，CodeMirror 留在 `editor-kernel`
 
 - `@loreapp/mod-api` 定义 `EditorApi`（给 Mod）和 `EditorBackend`（给宿主），只用 `import type` 引用 `@codemirror/state` / `view`。
@@ -50,6 +58,7 @@ Rust `save_file` 的 `expected_mtime_ms` 改为可选：`None` 表示跳过磁�
 ## 理由
 
 - 文档生命周期是后面所有功能的地基：先抽成服务再叠功能，比叠完再抽便宜，也让 Mod 能读到文档。
+- 异步文件读写按具体 store、文档实例与磁盘基线校验；比全局取消令牌或多套状态机更直接，也覆盖书库切换和同路径关闭重开。
 - kernel 不碰 CodeMirror、`editor-kernel` 不碰 Cordis，两个包各自可单测，边界由 dependency-cruiser 强制。
 - 每文档一个 `EditorState` 是性能预算里写明的设计（“只保留已打开标签的 EditorState”），单视图切换比每个标签一个隐藏视图更省 DOM，也避开多个 contenteditable 带来的焦点和输入法问题。
 - 装饰聚合复用已验证的组字冻结逻辑，Mod 装饰自动获得同样的保护（IME-12）。

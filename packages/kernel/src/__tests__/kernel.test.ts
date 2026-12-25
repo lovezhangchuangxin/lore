@@ -44,7 +44,7 @@ describe("Kernel", () => {
     expect(entries[0]?.value).toBe("payload");
 
     await kernel.unloadMod("mod-a");
-    expect(kernel.ctx.slots.snapshot("test.list")).toHaveLength(0);
+    expect(kernel.slots.snapshot("test.list")).toHaveLength(0);
     expect(kernel.listMods()).toHaveLength(0);
     await expect(kernel.unloadMod("mod-a")).rejects.toMatchObject({ code: "unknown-mod" });
     await kernel.dispose();
@@ -114,6 +114,42 @@ describe("Kernel", () => {
     ]);
     expect(kernel.listMods()[0]?.missing).toEqual(["missingService"]);
     await kernel.dispose();
+  });
+
+  it("disposes a Mod fiber that settles after the kernel starts disposing", async () => {
+    const { kernel } = setupKernel();
+    let releaseApply!: () => void;
+    let startedApply!: () => void;
+    let disposed = false;
+    const applyStarted = new Promise<void>((settle) => {
+      startedApply = settle;
+    });
+    const applyGate = new Promise<void>((settle) => {
+      releaseApply = settle;
+    });
+    const component: Component = {
+      name: "settling-mod",
+      inject: ["slots"],
+      async apply(ctx) {
+        startedApply();
+        await applyGate;
+        ctx.slots.register({ name: "test.list", id: "late", value: "late" });
+        ctx.effect(() => () => {
+          disposed = true;
+        });
+      },
+    };
+
+    const loading = kernel.loadMod(component);
+    await applyStarted;
+    const disposing = kernel.dispose();
+    releaseApply();
+
+    await expect(loading).rejects.toMatchObject({ code: "disposed" });
+    await disposing;
+    expect(disposed).toBe(true);
+    expect(kernel.listMods()).toHaveLength(0);
+    expect(kernel.slots.snapshot("test.list")).toHaveLength(0);
   });
 
   it("hot reloads URL Mods with a fresh revision and no stale entries", async () => {

@@ -411,6 +411,30 @@ test.describe("移动端排版", () => {
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36",
   });
 
+  test("返回书页面再进入章节，字号仍同步到实际正文", async ({ page }) => {
+    await openChapter(page, true);
+    const line = page.locator(".cm-line").filter({ hasText: "第一段" });
+    await expect(line).toHaveCSS("font-size", "18px");
+    for (const size of [20, 24]) {
+      await page.getByRole("button", { name: "排版设置", exact: true }).click();
+      await setRange(page, "字号", size);
+      await expect(row(page, "字号").locator("input")).toHaveValue(String(size));
+      expect(
+        await page.evaluate(
+          (key) => JSON.parse(localStorage.getItem(key) ?? "null"),
+          TYPOGRAPHY_KEY,
+        ),
+      ).toMatchObject({ fontSize: size });
+      await expect(line).toHaveCSS("font-size", `${size}px`);
+      await page.getByRole("button", { name: "关闭排版设置" }).click();
+      await mockEmit(page, "backButton");
+      await expect(page.locator(".cm-editor")).toHaveCount(0);
+      await page.getByRole("button", { name: "继续写作" }).click();
+      await expect(line).toHaveCSS("font-size", `${size}px`);
+    }
+    expect((await mockState(page)).saved).toEqual([]);
+  });
+
   test("阅读模式保留空段，排版设置通过底部 sheet 生效", async ({ page }) => {
     await openChapter(page, true);
     await page.getByRole("button", { name: "切换到阅读模式" }).click();

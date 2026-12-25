@@ -6,7 +6,7 @@ import { Kernel, type DocumentStore, type StoredRecovery } from "@loreapp/kernel
 
 import type { WorkbenchRuntime } from "../../runtime";
 import { fallbackVaultId } from "../document-store";
-import { createWorkbenchStore } from "../useWorkbench";
+import { createWorkbenchStore } from "../workbench-store";
 
 const CHAPTER_A = "示例书/正文/第1章 初入.md";
 const CHAPTER_B = "示例书/正文/第2章 雨夜.md";
@@ -99,8 +99,10 @@ function createBridge(options: BridgeOptions = {}) {
     registrations: [] as string[],
     started: [] as string[],
     stopped: 0,
+    stopStarted: 0,
     opened: 0,
     listenerCount: 0,
+    activeListeners: 0,
     recoveryWrites: [] as Array<{ vaultPath: string; vaultId: string; relPath: string }>,
   };
   const bridge = {
@@ -126,16 +128,19 @@ function createBridge(options: BridgeOptions = {}) {
     },
     async stopWatching() {
       calls.stopped += 1;
+      calls.stopStarted += 1;
       if (options.stopWatchingError) {
         throw options.stopWatchingError;
       }
     },
     onVaultChanged(next: (event: VaultChangedEvent) => void) {
       calls.listenerCount += 1;
+      calls.activeListeners += 1;
       handler = next;
       return () => {
         if (handler === next) {
           handler = null;
+          calls.activeListeners -= 1;
         }
       };
     },
@@ -267,6 +272,13 @@ function treeWithNewChapter(base: VaultTree, volume: string, title: string): Vau
 }
 
 const kernels: Kernel[] = [];
+const workbenches: Array<{ dispose(): void }> = [];
+
+function createTrackedWorkbench(options: Parameters<typeof createWorkbenchStore>[0]) {
+  const workbench = createWorkbenchStore(options);
+  workbenches.push(workbench);
+  return workbench;
+}
 
 describe("useWorkbench store", () => {
   beforeEach(() => {
@@ -274,17 +286,121 @@ describe("useWorkbench store", () => {
   });
 
   afterEach(() => {
+    for (const workbench of workbenches.splice(0)) workbench.dispose();
     for (const kernel of kernels.splice(0)) {
       void kernel.dispose();
     }
     vi.restoreAllMocks();
   });
 
+  it("releases subscriptions and ignores a vault scan completing after disposal", async () => {
+    const { runtime, kernel } = createRuntime();
+    kernels.push(kernel);
+    let release!: () => void;
+    const scan = new Promise<VaultTree>((resolve) => {
+      release = () => resolve(TREE);
+    });
+    const host = createBridge({ scan: () => scan });
+    host.setPicker("/old");
+    const store = createTrackedWorkbench({ bridge: host.bridge, runtime, shellKind: "desktop" });
+    const choosing = store.chooseVault();
+    await flushMicrotasks();
+    expect(host.calls.scans).toEqual(["/old"]);
+    store.dispose();
+    store.dispose();
+    release();
+    await choosing;
+    expect(kernel.documents.getVaultPath()).toBeNull();
+    expect(host.calls.registrations).toEqual([]);
+    expect(host.calls.started).toEqual([]);
+    expect(host.calls.activeListeners).toBe(0);
+    expect(localStorage.getItem("lore.vaultPath")).toBeNull();
+    kernel.documents.closeAll();
+    expect(store.contentRevision.value).toBe(0);
+  });
+
+  it("waits for the active file watcher to stop during async disposal", async () => {
+    let releaseStop!: () => void;
+    let stopStarted!: () => void;
+    const stopReady = new Promise<void>((resolve) => {
+      stopStarted = resolve;
+    });
+    const stopGate = new Promise<void>((resolve) => {
+      releaseStop = resolve;
+    });
+    const context = createBridge();
+    context.bridge.stopWatching = async () => {
+      context.calls.stopped += 1;
+      stopStarted();
+      await stopGate;
+    };
+    localStorage.setItem("lore.vaultPath", "/vault");
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createTrackedWorkbench({
+      bridge: context.bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    store.initialize();
+    await vi.waitFor(() => expect(context.calls.started).toEqual(["/vault"]));
+
+    const disposing = store.dispose();
+    await stopReady;
+    let finished = false;
+    void disposing.then(() => {
+      finished = true;
+    });
+    await flushMicrotasks();
+    expect(finished).toBe(false);
+    releaseStop();
+    await disposing;
+    expect(context.calls.stopped).toBe(1);
+  });
+
+  it("stops a watcher after an in-flight start completes during disposal", async () => {
+    let releaseStart!: () => void;
+    let startStarted!: () => void;
+    const startReady = new Promise<void>((resolve) => {
+      startStarted = resolve;
+    });
+    const startGate = new Promise<void>((resolve) => {
+      releaseStart = resolve;
+    });
+    const order: string[] = [];
+    const context = createBridge();
+    context.bridge.startWatching = async () => {
+      order.push("start");
+      startStarted();
+      await startGate;
+      order.push("started");
+    };
+    context.bridge.stopWatching = async () => {
+      order.push("stop");
+    };
+    localStorage.setItem("lore.vaultPath", "/vault");
+    const runtime = createRuntime();
+    kernels.push(runtime.kernel);
+    const store = createTrackedWorkbench({
+      bridge: context.bridge,
+      runtime: runtime.runtime,
+      shellKind: "desktop",
+    });
+    store.initialize();
+    await vi.waitFor(() => expect(order).toContain("start"));
+    await startReady;
+
+    const disposing = store.dispose();
+    releaseStart();
+    await disposing;
+    expect(order).toEqual(["start", "started", "stop"]);
+  });
+
   it("only shows a recovery prompt for the active tab", async () => {
     const { bridge } = createBridge();
     const runtime = createRuntime();
     kernels.push(runtime.kernel);
-    const store = createWorkbenchStore({
+    const store = createTrackedWorkbench({
       bridge,
       runtime: runtime.runtime,
       shellKind: "desktop",
@@ -365,7 +481,7 @@ describe("useWorkbench store", () => {
     });
     const runtime = createRuntime();
     kernels.push(runtime.kernel);
-    const store = createWorkbenchStore({
+    const store = createTrackedWorkbench({
       bridge,
       runtime: runtime.runtime,
       shellKind: "desktop",
@@ -399,7 +515,7 @@ describe("useWorkbench store", () => {
     const context = createBridge();
     const runtime = createRuntime();
     kernels.push(runtime.kernel);
-    const store = createWorkbenchStore({
+    const store = createTrackedWorkbench({
       bridge: context.bridge,
       runtime: runtime.runtime,
       shellKind: "desktop",
@@ -426,7 +542,7 @@ describe("useWorkbench store", () => {
     const context = createBridge({ stopWatchingError: new Error("stop denied") });
     const runtime = createRuntime();
     kernels.push(runtime.kernel);
-    const store = createWorkbenchStore({
+    const store = createTrackedWorkbench({
       bridge: context.bridge,
       runtime: runtime.runtime,
       shellKind: "desktop",
@@ -465,7 +581,7 @@ describe("useWorkbench store", () => {
     };
     const runtime = createRuntime();
     kernels.push(runtime.kernel);
-    const store = createWorkbenchStore({
+    const store = createTrackedWorkbench({
       bridge: context.bridge,
       runtime: runtime.runtime,
       shellKind: "desktop",
@@ -514,7 +630,7 @@ describe("useWorkbench store", () => {
     context.files.set(CHAPTER_A, "初始内容");
     const runtime = createRuntime();
     kernels.push(runtime.kernel);
-    const store = createWorkbenchStore({
+    const store = createTrackedWorkbench({
       bridge: context.bridge,
       runtime: runtime.runtime,
       shellKind: "mobile",
@@ -557,7 +673,7 @@ describe("useWorkbench store", () => {
     context.files.set(CHAPTER_A, "初始内容");
     const runtime = createRuntime();
     kernels.push(runtime.kernel);
-    const store = createWorkbenchStore({
+    const store = createTrackedWorkbench({
       bridge: context.bridge,
       runtime: runtime.runtime,
       shellKind: "desktop",
@@ -596,7 +712,7 @@ describe("useWorkbench store", () => {
     localStorage.setItem("lore.vaultPath", "/vault");
     const runtime = createRuntime();
     kernels.push(runtime.kernel);
-    const store = createWorkbenchStore({
+    const store = createTrackedWorkbench({
       bridge: context.bridge,
       runtime: runtime.runtime,
       shellKind: "desktop",
@@ -680,7 +796,7 @@ describe("useWorkbench store", () => {
     localStorage.setItem("lore.vaultPath", "/vault");
     const runtime = createRuntime();
     kernels.push(runtime.kernel);
-    const store = createWorkbenchStore({
+    const store = createTrackedWorkbench({
       bridge: context.bridge,
       runtime: runtime.runtime,
       shellKind: "desktop",
@@ -737,7 +853,7 @@ describe("useWorkbench store", () => {
     localStorage.setItem("lore.vaultPath", "/vault");
     const runtime = createRuntime();
     kernels.push(runtime.kernel);
-    const store = createWorkbenchStore({
+    const store = createTrackedWorkbench({
       bridge: context.bridge,
       runtime: runtime.runtime,
       shellKind: "desktop",

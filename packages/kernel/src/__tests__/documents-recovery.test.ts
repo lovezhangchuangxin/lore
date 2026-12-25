@@ -180,6 +180,158 @@ describe("DocumentsService recovery logs and external changes", () => {
     vi.useRealTimers();
   });
 
+  it("orders log I/O across close and immediate reopen of the same path", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const write = store.writeRecovery!.bind(store);
+    store.writeRecovery = async (id, text) => {
+      if (text === "上一次") await held;
+      await write(id, text);
+    };
+    documents.updateContent(CHAPTER_A, "上一次");
+    await vi.advanceTimersByTimeAsync(400);
+    const closing = documents.close(CHAPTER_A);
+    await flushMicrotasks();
+    const reopening = documents.open(CHAPTER_A);
+    await flushMicrotasks();
+    documents.updateContent(CHAPTER_A, "新草稿");
+    await vi.advanceTimersByTimeAsync(400);
+    release();
+    await Promise.all([closing, reopening]);
+    documents.updateContent(CHAPTER_A, "新草稿");
+    await vi.advanceTimersByTimeAsync(400);
+    expect(store.logs[CHAPTER_A]?.content).toBe("新草稿");
+    await kernel.dispose();
+  });
+
+  it("does not let a queued stale clear erase a draft, but a later save still clears it", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+
+    let releaseClear!: () => void;
+    let clearStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      clearStarted = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      releaseClear = resolve;
+    });
+    const clear = store.clearRecovery!.bind(store);
+    let holdNext = true;
+    store.clearRecovery = async (id) => {
+      if (holdNext) {
+        holdNext = false;
+        clearStarted();
+        await held;
+      }
+      await clear(id);
+    };
+
+    documents.updateContent(CHAPTER_A, "旧版本");
+    expect(await documents.save(CHAPTER_A)).toBe(true);
+    await started;
+    documents.updateContent(CHAPTER_A, "新草稿");
+    releaseClear();
+    await vi.advanceTimersByTimeAsync(400);
+    await flushMicrotasks();
+    expect(store.logs[CHAPTER_A]?.content).toBe("新草稿");
+
+    expect(await documents.save(CHAPTER_A)).toBe(true);
+    await flushMicrotasks();
+    expect(store.logs[CHAPTER_A]).toBeUndefined();
+    await kernel.dispose();
+  });
+
+  it("serializes same-path recovery cleanup across close and reopen", async () => {
+    vi.useFakeTimers();
+    const initialLog = recoveryOf({ content: "原文" });
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } }, { [CHAPTER_A]: initialLog });
+    documents.attachVault("/vault", store);
+
+    let releaseClear!: () => void;
+    let clearStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      clearStarted = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      releaseClear = resolve;
+    });
+    const clear = store.clearRecovery!.bind(store);
+    let firstClear = true;
+    store.clearRecovery = async (id) => {
+      if (firstClear) {
+        firstClear = false;
+        clearStarted();
+        await held;
+      }
+      await clear(id);
+    };
+
+    await documents.open(CHAPTER_A);
+    await started;
+    await documents.close(CHAPTER_A);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "重新打开后的草稿");
+    releaseClear();
+    await vi.advanceTimersByTimeAsync(400);
+    await flushMicrotasks();
+
+    expect(store.logs[CHAPTER_A]?.content).toBe("重新打开后的草稿");
+    expect(documents.getText(CHAPTER_A)).toBe("重新打开后的草稿");
+    await kernel.dispose();
+  });
+
+  it("does not let a recovery operation from the old vault block the new vault", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const oldStore = createStore({ [CHAPTER_A]: { content: "旧书库正文" } });
+    let releaseOldWrite!: () => void;
+    let oldWriteStarted!: () => void;
+    const oldWriteGate = new Promise<void>((resolve) => {
+      releaseOldWrite = resolve;
+    });
+    const oldWriteReady = new Promise<void>((resolve) => {
+      oldWriteStarted = resolve;
+    });
+    const writeOld = oldStore.writeRecovery!.bind(oldStore);
+    oldStore.writeRecovery = async (id, content) => {
+      oldWriteStarted();
+      await oldWriteGate;
+      await writeOld(id, content);
+    };
+
+    documents.attachVault("/old", oldStore);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "旧书库草稿");
+    await vi.advanceTimersByTimeAsync(400);
+    await oldWriteReady;
+
+    documents.detachVault();
+
+    const newStore = createStore({ [CHAPTER_A]: { content: "新书库正文" } });
+    documents.attachVault("/new", newStore);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "新书库草稿");
+    await vi.advanceTimersByTimeAsync(400);
+    await flushMicrotasks();
+
+    expect(newStore.written).toEqual([{ relPath: CHAPTER_A, content: "新书库草稿" }]);
+    releaseOldWrite();
+    await flushMicrotasks();
+    await kernel.dispose();
+  });
+
   it("prompts for a differing recovery log and restores through the normal save flow", async () => {
     vi.useFakeTimers();
     const { kernel, documents } = setup();

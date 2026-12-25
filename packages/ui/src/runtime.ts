@@ -1,3 +1,5 @@
+import { createWorkbenchStore } from "./workbench/workbench-store";
+import { createTypographyStore } from "./workbench/typography-store";
 import { createEditorCore, type EditorCore } from "@loreapp/editor-kernel";
 import {
   Kernel,
@@ -32,6 +34,9 @@ export interface WorkbenchRuntimeOptions extends SlotRendererOptions {
 }
 
 export interface WorkbenchRuntime {
+  readonly workbench: ReturnType<typeof createWorkbenchStore>;
+  readonly typography: ReturnType<typeof createTypographyStore>;
+  dispose(): Promise<void>;
   readonly kernel: Kernel;
   /** The single CodeMirror view; the shell mounts it inside the editor area. */
   readonly editorCore: EditorCore;
@@ -48,6 +53,7 @@ type SlotDeclarable = {
 
 /** Mirrors the kernel's own bound so a misbehaving Mod cannot grow this list forever. */
 const MAX_ERRORS = 200;
+let runtimeDisposalBarrier: Promise<void> | null = null;
 
 function declarePublicSlots(kernel: Kernel): void {
   const declarable = kernel.ctx.slots as unknown as SlotDeclarable;
@@ -105,6 +111,7 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
   const slots = createSlotRenderer(kernel.slots.getRegistry(), {
     onError: (report) => {
       slotErrors.push(report);
+      if (slotErrors.length > MAX_ERRORS) slotErrors.shift();
       const target = report.entry
         ? `${report.entry.name}#${report.entry.id}, owner=${report.entry.owner ?? "unknown"}`
         : "host content";
@@ -115,7 +122,36 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
 
   const ready = loadConfiguredMods(kernel, options.mods);
 
-  return { kernel, editorCore, slots, errors, slotErrors, ready };
+  const typography = createTypographyStore(editorCore);
+  let workbench: WorkbenchRuntime["workbench"] | undefined;
+  let disposed = false;
+  let disposePromise: Promise<void> | null = null;
+  return {
+    kernel,
+    editorCore,
+    slots,
+    errors,
+    slotErrors,
+    ready,
+    typography,
+    get workbench() {
+      if (disposed) throw new Error("workbench runtime has been disposed");
+      return (workbench ??= createWorkbenchStore({
+        runtime: { kernel, editorCore },
+        ...(runtimeDisposalBarrier === null ? {} : { beforeInitialize: runtimeDisposalBarrier }),
+      }));
+    },
+    dispose(): Promise<void> {
+      if (disposePromise !== null) return disposePromise;
+      disposed = true;
+      disposePromise = (async () => {
+        await workbench?.dispose();
+        editorCore.unmount();
+        await kernel.dispose();
+      })();
+      return disposePromise;
+    },
+  };
 }
 
 let runtimeOptions: WorkbenchRuntimeOptions = {};
@@ -127,9 +163,14 @@ export function configureWorkbenchRuntime(options: WorkbenchRuntimeOptions): voi
   const previous = runtime;
   runtime = null;
   if (previous !== null) {
-    previous.editorCore.unmount();
-    void previous.kernel.dispose().catch((error: unknown) => {
-      console.error("[lore:ui] failed to dispose previous runtime", error);
+    const barrier = (runtimeDisposalBarrier ?? Promise.resolve())
+      .then(() => previous.dispose())
+      .catch((error: unknown) => {
+        console.error("[lore:ui] failed to dispose previous runtime", error);
+      });
+    runtimeDisposalBarrier = barrier;
+    void barrier.finally(() => {
+      if (runtimeDisposalBarrier === barrier) runtimeDisposalBarrier = null;
     });
   }
 }

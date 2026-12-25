@@ -92,6 +92,8 @@ export class DocumentsService extends Service implements DocumentsApi {
   private readonly order: DocumentId[] = [];
   private readonly listeners = new Set<(snapshot: DocumentsSnapshot) => void>();
   private readonly pendingOpens = new Map<DocumentId, PendingOpen>();
+  /** Recovery operations are isolated by store, so switching vaults cannot block a new vault. */
+  private readonly recoveryQueues = new WeakMap<DocumentStore, Map<DocumentId, Promise<void>>>();
   private published: DocumentsSnapshot = Object.freeze({
     tabs: Object.freeze([]),
     activeId: null,
@@ -103,6 +105,7 @@ export class DocumentsService extends Service implements DocumentsApi {
   private wanted: DocumentId | null = null;
   /** Counts tabs the user asked to see, so a session restore can tell whether they did. */
   private navigations = 0;
+  private sessionEpoch = 0;
   private store: DocumentStore | null = null;
   private vaultPath: string | null = null;
   private active: DocumentId | null = null;
@@ -159,7 +162,12 @@ export class DocumentsService extends Service implements DocumentsApi {
       }
       return pending.done;
     }
-    const request: PendingOpen = { seq: ++this.openSeq, activate, done: Promise.resolve() };
+    const request: PendingOpen = {
+      seq: ++this.openSeq,
+      activate,
+      cancelled: false,
+      done: Promise.resolve(),
+    };
     // Registered before the read starts, so the cleanup inside it always finds it.
     this.pendingOpens.set(relPath, request);
     request.done = this.readDocument(relPath, request, store, options.title);
@@ -187,14 +195,24 @@ export class DocumentsService extends Service implements DocumentsApi {
   }
 
   async activate(id: DocumentId): Promise<void> {
-    if (this.active === id || !this.docs.has(id)) {
+    if (!this.docs.has(id)) {
       return;
     }
     this.chooseTab(id);
+    if (this.active === id) {
+      return;
+    }
     this.setActive(id);
   }
 
   async close(id: DocumentId): Promise<void> {
+    const pendingOpen = this.pendingOpens.get(id);
+    if (pendingOpen) {
+      pendingOpen.cancelled = true;
+      this.pendingOpens.delete(id);
+      if (this.wanted === id) this.recomputeWanted();
+      return;
+    }
     const doc = this.docs.get(id);
     if (!doc || doc.pending === "discard") {
       return;
@@ -627,6 +645,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     // Tabs open in the background; the stored position only applies when the
     // user did not pick a tab while the session was loading.
     const navigations = this.navigations;
+    const epoch = this.sessionEpoch;
     await Promise.all(
       session.tabs.slice(0, MAX_RESTORED_TABS).map(async (id) => {
         if (this.docs.has(id) || this.pendingOpens.has(id)) {
@@ -643,6 +662,7 @@ export class DocumentsService extends Service implements DocumentsApi {
         }
       }),
     );
+    if (epoch !== this.sessionEpoch) return;
     if (this.navigations === navigations) {
       if (session.activeId !== null && this.docs.has(session.activeId)) {
         await this.activate(session.activeId);
@@ -733,6 +753,7 @@ export class DocumentsService extends Service implements DocumentsApi {
 
   /** Forget every document without saving; returns the closed tabs in order. */
   private dropAll(): DocumentId[] {
+    this.sessionEpoch += 1;
     for (const doc of this.docs.values()) {
       this.clearTimer(doc, "statusTimer");
       this.clearTimer(doc, "saveTimer");
@@ -741,6 +762,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     const closed = [...this.order];
     this.docs.clear();
     this.order.length = 0;
+    for (const request of this.pendingOpens.values()) request.cancelled = true;
     this.pendingOpens.clear();
     this.wanted = null;
     this.active = null;
@@ -790,12 +812,13 @@ export class DocumentsService extends Service implements DocumentsApi {
   ): Promise<void> {
     try {
       const stored = await store.open(relPath);
-      // Never open a file for a vault that was switched away meanwhile.
-      if (store !== this.store) {
+      // A close or vault detach invalidates the request, even if a new open of
+      // the same path has since started.
+      if (request.cancelled || store !== this.store) {
         return;
       }
       const { recovery, error: recoveryError } = await this.loadRecovery(store, relPath);
-      if (store !== this.store) {
+      if (request.cancelled || store !== this.store) {
         return;
       }
       const prompt = recovery !== null && recovery.content !== stored.content ? recovery : null;
@@ -820,17 +843,9 @@ export class DocumentsService extends Service implements DocumentsApi {
         // This tab will not open: the request still loading that was asked for
         // last takes its place.
         this.wanted = null;
-        let latest: { id: DocumentId; seq: number } | null = null;
-        for (const [id, pending] of this.pendingOpens) {
-          if (pending.activate && (latest === null || pending.seq > latest.seq)) {
-            latest = { id, seq: pending.seq };
-          }
-        }
-        if (latest !== null) {
-          this.wanted = latest.id;
-        }
+        this.recomputeWanted();
       }
-      throw error;
+      if (!request.cancelled) throw error;
     } finally {
       this.forgetPending(relPath, request);
     }
@@ -846,6 +861,17 @@ export class DocumentsService extends Service implements DocumentsApi {
   private chooseTab(id: DocumentId): void {
     this.wanted = id;
     this.navigations += 1;
+  }
+
+  /** Restore the latest activation intent after a pending request disappears. */
+  private recomputeWanted(): void {
+    let latest: { id: DocumentId; seq: number } | null = null;
+    for (const [id, pending] of this.pendingOpens) {
+      if (!pending.cancelled && pending.activate && (latest === null || pending.seq > latest.seq)) {
+        latest = { id, seq: pending.seq };
+      }
+    }
+    this.wanted = latest?.id ?? null;
   }
 
   private async waitForReload(guard: ExternalChangeGuard | undefined): Promise<void> {
@@ -918,6 +944,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     }
 
     const snapshot = doc.content;
+    doc.savingContent = snapshot;
     doc.saveState = "saving";
     doc.saveError = null;
     this.publish();
@@ -936,6 +963,7 @@ export class DocumentsService extends Service implements DocumentsApi {
         doc.mtimeMs = result.mtimeMs;
         doc.hash = result.hash;
         doc.savedContent = snapshot;
+        doc.savingContent = null;
         doc.encoding = SAVED_ENCODING;
         doc.conflict = false;
         doc.externalMissing = false;
@@ -943,7 +971,7 @@ export class DocumentsService extends Service implements DocumentsApi {
         doc.recoveryDismissed = false;
         doc.recoveryError = null;
         doc.saveError = null;
-        const stillDirty = doc.content !== snapshot;
+        const stillDirty = isDirty(doc);
         doc.hasUnsaved = stillDirty;
         doc.saveState = stillDirty ? "dirty" : "saved";
         if (!stillDirty) {
@@ -954,13 +982,11 @@ export class DocumentsService extends Service implements DocumentsApi {
         this.publish();
         this.events.emit("save", id, "saved");
         this.events.emit("change", id, statusOf(doc));
-        if (stillDirty) {
-          void this.saveRecord(id, { overwrite: false, bypassNormalization: true });
-        }
       } catch (error) {
         if (store !== this.store || this.docs.get(id) !== doc) {
           return;
         }
+        doc.savingContent = null;
         doc.saveState = "error";
         doc.hasUnsaved = true;
         doc.conflict = isConflict(error);
@@ -982,7 +1008,11 @@ export class DocumentsService extends Service implements DocumentsApi {
         doc.saving = null;
       }
     }
-    return this.isSettled(this.docs.get(id));
+    const current = this.docs.get(id);
+    if (current === doc && current.saveState !== "error" && isDirty(current)) {
+      return this.saveRecord(id, { overwrite: false, bypassNormalization: true });
+    }
+    return this.isSettled(current);
   }
 
   private isSettled(doc: DocRecord | undefined): boolean {
@@ -1025,7 +1055,12 @@ export class DocumentsService extends Service implements DocumentsApi {
     }
   }
 
-  private enqueueRecovery(doc: DocRecord, what: string, action: () => Promise<void>): void {
+  private enqueueRecovery(
+    doc: DocRecord,
+    store: DocumentStore,
+    what: string,
+    action: () => Promise<void>,
+  ): void {
     const run = async (): Promise<void> => {
       try {
         await action();
@@ -1043,7 +1078,20 @@ export class DocumentsService extends Service implements DocumentsApi {
         }
       }
     };
-    doc.recoveryOps = doc.recoveryOps.then(run, run);
+    let queues = this.recoveryQueues.get(store);
+    if (queues === undefined) {
+      queues = new Map();
+      this.recoveryQueues.set(store, queues);
+    }
+    const previous = queues.get(doc.id) ?? Promise.resolve();
+    const queued = previous.then(run, run);
+    queues.set(doc.id, queued);
+    void queued.finally(() => {
+      if (queues?.get(doc.id) === queued) {
+        queues.delete(doc.id);
+        if (queues.size === 0) this.recoveryQueues.delete(store);
+      }
+    });
   }
 
   private enqueueRecoveryWrite(doc: DocRecord, store: DocumentStore, content: string): void {
@@ -1051,7 +1099,7 @@ export class DocumentsService extends Service implements DocumentsApi {
       return;
     }
     const id = doc.id;
-    this.enqueueRecovery(doc, "写入恢复日志", async () => {
+    this.enqueueRecovery(doc, store, "写入恢复日志", async () => {
       if (this.store !== store || this.docs.get(id) !== doc) {
         return;
       }
@@ -1065,8 +1113,23 @@ export class DocumentsService extends Service implements DocumentsApi {
       return;
     }
     const id = doc.id;
-    this.enqueueRecovery(doc, "清理恢复日志", async () => {
+    this.enqueueRecovery(doc, store, "清理恢复日志", async () => {
+      if (this.store !== store) return;
+      const current = this.docs.get(id);
+      if (
+        current !== undefined &&
+        current !== doc &&
+        (isDirty(current) || current.recovery !== null)
+      ) {
+        // A same-path tab was reopened with a newer draft while this old
+        // document's clear was queued. Never erase that draft's recovery log.
+        return;
+      }
       await store.clearRecovery?.(id);
+      const latest = this.docs.get(id);
+      if (latest !== undefined && isDirty(latest)) {
+        this.enqueueRecoveryWrite(latest, store, latest.content);
+      }
     });
   }
 
@@ -1143,6 +1206,8 @@ export class DocumentsService extends Service implements DocumentsApi {
     if (this.store !== store || this.docs.get(id) !== doc) {
       return;
     }
+    const readMtimeMs = doc.mtimeMs;
+    const readHash = doc.hash;
     let stored: StoredDocument;
     try {
       stored = await store.open(id);
@@ -1165,6 +1230,12 @@ export class DocumentsService extends Service implements DocumentsApi {
     // against the fresh local state instead of overwriting that edit.
     await this.waitForReload(guard);
     if (this.store !== store || this.docs.get(id) !== doc) {
+      return;
+    }
+    // Ignore a read that began against an older disk baseline and returned
+    // after a local save completed. That save is newer than this filesystem
+    // notification's read, so applying it would roll the editor backwards.
+    if (doc.mtimeMs !== readMtimeMs || doc.hash !== readHash) {
       return;
     }
     const contentChanged = stored.content !== doc.savedContent;

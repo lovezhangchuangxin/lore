@@ -15,6 +15,7 @@
 - 计划中的其余服务按职责划分（尚未实现，落地时名称以代码中的 `declare module 'cordis'` 为准）：`vault`（书库与文件操作）、`notifications`、`settings`、`locale`、`storage`。
 - **内核功能也是 Mod**：书库、章节写作视图、普通文档视图、阅读、搜索、快照、设置等内置功能默认启用、不可卸载，但与第三方使用同一套注册 API；内核只保留外壳框架和必需服务。
 - **`documents`**（ADR-0012）：打开文档的状态全部在内核的 `DocumentsService` 里——内容、已保存内容、mtime、内容哈希、编码、自动保存与状态同步定时器、保存状态、待用户决定的事项及恢复提示。文件读写走注入的 `DocumentStore`（界面层用 `@loreapp/host` 适配），`save` 同时核对 `expectedMtimeMs` 与 `expectedHash`，两者为 `null` 表示覆盖写入（可重建被外部删除的文件）；对外部修改 / 删除按同一状态机自动重载或进入冲突（自动重载可带编辑器组字 guard，读取磁盘前后都等待组字结束），并提供恢复日志的读取、写 / 清与恢复 / 丢弃 / 稍后处理接口；恢复日志读写清失败记录为文档状态上的错误并显示给用户。服务只发布不可变快照；界面把快照绑定到 Vue，自己不保存文档状态。停止输入约 2 秒自动保存，状态按 150 ms 节流同步。编码转换确认和放弃未保存修改是文档状态上的 `pending`，两个外壳照着渲染，两者都有“不保存并关闭”（此时磁盘上的文件没有被写过，只丢内存里的修改）。`open()` 对不同路径各开一个标签、按请求顺序排列，只有当前标签取最后一次要求激活的请求；`activate: false` 在后台打开，会话恢复用它，恢复期间用户选了别的标签就不抢。保存被磁盘变更拒绝时文档带 `conflict`，出口是覆盖磁盘或加载磁盘版本，“合并”待冲突处理完整实现时补。离开书库时（`detachVault`）服务先忘掉书库，再对每个文档发 `close`、最后发 `activate(null)`，编辑器后端和 Mod 据此释放每文档状态；这期间发布的空快照不属于任何书库，界面不把它记进会话。
+- 异步读写完成后按 store 和文档对象核对归属；关闭 / detach 使未完成 open 失效。保存中再次编辑按已写入的文本快照继续保存，不以“回到旧基线”误判为干净。外部文件读取开始时记录磁盘基线，若期间本地保存已推进基线则丢弃旧读取。恢复日志按路径串行；旧标签排队的清理不会删除同路径新草稿，若编辑发生于清理已进入宿主之后则清理完成后补写当前稿。
 
 ## 3. 生命周期、错误与隔离
 
@@ -64,7 +65,7 @@
 - Mod 位于应用数据 `mods/<包名>/<版本>/`，整合包记录在 `modpacks/`；安装 / 卸载是文件操作。官方身份记录在 `mods/.official.json`，同一 id 只保留最高 semver，同步时清理旧官方版本。
 - `ModScriptSource.read(revision)` 返回入口脚本文本，Kernel 用 Blob URL + 经典 `<script>` 执行并物化同步 factory，再走 `ctx.use()` / `fiber.settle()` 流程。开发 / e2e 用 Vite 插件提供 `/mods/index.json` 与 `/mods/<id>/<version>/<path>`；Tauri 用 `list_mods` / `read_mod_file` 读取同一目录布局，官方与第三方只差 `official` 标记、来源与更新策略。Android 等无文件系统资源目录的壳使用 `build.rs` 内嵌的官方 Mod 表。
 - **热重载**：卸载旧 fiber 后按新 revision 重新读取、注册并挂载，旧注册无残留。开发时 tsdown watch 重建 `dist/`，Vite 插件去抖并原子同步 `bundled-mods/` 后发送 `lore:mod-updated`；`src-tauri/.taurignore` 与 debug 优先源码树副本保证不触发 Tauri dev 重启。
-- **原版模式**：只保留内核功能与官方 Mod；非官方 Mod 挂起并在退出后按原 source 恢复。脚本读取、执行、挂载期间切换原版模式也不会留下激活状态。
+- **原版模式**：只保留内核功能与官方 Mod；非官方 Mod 挂起并在退出后按原 source 恢复。脚本读取、执行、挂载期间切换原版模式也不会留下激活状态。Kernel dispose 与 `fiber.settle()` 并发时，迟到的 Fiber 会先释放，不会登记到已销毁 Kernel。
 - 内核记录 `active` / `suspended` / `failed` 状态与错误，供后续 Mod 管理界面使用。验证见 [2026-12-23-mod-loader.md](../development/spikes/2026-12-23-mod-loader.md)。
 
 ## 9. 信任与错误提示

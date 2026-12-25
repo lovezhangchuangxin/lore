@@ -115,6 +115,144 @@ describe("DocumentsService", () => {
     vi.useRealTimers();
   });
 
+  it("cancels a pending open on close, even if the same path is requested again", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "旧" } });
+    documents.attachVault("/vault", store);
+    const read = store.open.bind(store);
+    const release = holdOpens(store);
+    const old = documents.open(CHAPTER_A);
+    await documents.close(CHAPTER_A);
+    store.open = read;
+    release(CHAPTER_A);
+    await old;
+    expect(documents.session().tabs).toEqual([]);
+    await documents.open(CHAPTER_A);
+    expect(documents.getActiveId()).toBe(CHAPTER_A);
+    await kernel.dispose();
+  });
+
+  it("lets reselecting the current tab supersede a slow open", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "甲" }, [CHAPTER_B]: { content: "乙" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    const release = holdOpens(store);
+    const slow = documents.open(CHAPTER_B);
+    await documents.activate(CHAPTER_A);
+    release(CHAPTER_B);
+    await slow;
+    expect(documents.getActiveId()).toBe(CHAPTER_A);
+    await kernel.dispose();
+  });
+
+  it("ignores a canceled read failure when the same path has already been reopened", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "新正文" } });
+    const read = store.open.bind(store);
+    let failOld!: (error: unknown) => void;
+    let finishNew!: () => void;
+    let calls = 0;
+    store.open = async (id) => {
+      calls += 1;
+      if (calls === 1) {
+        await new Promise<void>((_resolve, reject) => {
+          failOld = reject;
+        });
+      }
+      if (calls === 2)
+        await new Promise<void>((resolve) => {
+          finishNew = resolve;
+        });
+      return read(id);
+    };
+    documents.attachVault("/vault", store);
+
+    const oldOpen = documents.open(CHAPTER_A);
+    await documents.close(CHAPTER_A);
+    const newOpen = documents.open(CHAPTER_A);
+    failOld(new Error("old read failed"));
+    await oldOpen;
+    finishNew();
+    await newOpen;
+
+    expect(documents.getText(CHAPTER_A)).toBe("新正文");
+    expect(documents.session().tabs).toEqual([CHAPTER_A]);
+    await kernel.dispose();
+  });
+
+  it("does not activate a restored tab after its vault session was detached", async () => {
+    const { kernel, documents } = setup();
+    const oldStore = createStore({ [CHAPTER_A]: { content: "旧书库" } });
+    const release = holdOpens(oldStore);
+    documents.attachVault("/old", oldStore);
+    const restoring = documents.restoreSession(
+      { tabs: [CHAPTER_A], activeId: CHAPTER_A },
+      () => "旧章节",
+    );
+    documents.detachVault();
+    documents.attachVault("/new", createStore({ [CHAPTER_A]: { content: "新书库" } }));
+    await documents.open(CHAPTER_A);
+    release(CHAPTER_A);
+    await restoring;
+    expect(documents.getText(CHAPTER_A)).toBe("新书库");
+    expect(documents.getActiveId()).toBe(CHAPTER_A);
+    await kernel.dispose();
+  });
+
+  it.each(["close", "exit"])(
+    "%s waits for undo back to the old baseline during a save",
+    async (action) => {
+      const { kernel, documents } = setup();
+      const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+      documents.attachVault("/vault", store);
+      await documents.open(CHAPTER_A);
+      const save = store.save.bind(store);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      store.save = async (input) => {
+        await held;
+        return save(input);
+      };
+      documents.updateContent(CHAPTER_A, "修改");
+      const writing = documents.save(CHAPTER_A);
+      documents.updateContent(CHAPTER_A, "原文");
+      const leaving = action === "close" ? documents.close(CHAPTER_A) : documents.flushAll("exit");
+      release();
+      await Promise.all([writing, leaving]);
+      expect(store.saved.map((item) => item.content)).toEqual(["修改", "原文"]);
+      expect(documents.getActiveId()).toBe(action === "close" ? null : CHAPTER_A);
+      await kernel.dispose();
+    },
+  );
+
+  it("never applies a slow external read over a newer successful save", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    const read = store.open.bind(store);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    store.open = async (id) => {
+      const old = await read(id);
+      await held;
+      return old;
+    };
+    const reload = documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+    await Promise.resolve();
+    documents.updateContent(CHAPTER_A, "新正文");
+    expect(await documents.save(CHAPTER_A)).toBe(true);
+    release();
+    await reload;
+    expect(documents.getText(CHAPTER_A)).toBe("新正文");
+    await kernel.dispose();
+  });
+
   it("waits for matching in-flight opens before a path mutation proceeds", async () => {
     const { kernel, documents } = setup();
     const store = createStore({
@@ -275,6 +413,25 @@ describe("DocumentsService", () => {
 
     expect(documents.snapshot().tabs.map((tab) => tab.id)).toEqual([CHAPTER_A]);
     expect(documents.getActiveId()).toBe(CHAPTER_A);
+    await kernel.dispose();
+  });
+
+  it("restores the earlier activation intent when the later pending open is closed", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "A" }, [CHAPTER_B]: { content: "B" } });
+    const release = holdOpens(store);
+    documents.attachVault("/vault", store);
+
+    const earlier = documents.open(CHAPTER_B);
+    const later = documents.open(CHAPTER_A);
+    await documents.close(CHAPTER_A);
+
+    release(CHAPTER_B);
+    await earlier;
+    expect(documents.getActiveId()).toBe(CHAPTER_B);
+
+    release(CHAPTER_A);
+    await later;
     await kernel.dispose();
   });
 

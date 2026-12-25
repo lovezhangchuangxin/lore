@@ -58,7 +58,7 @@ describe("workbench runtime", () => {
       "@test/mod-fixture",
     );
     expect(runtime.kernel.ctx.slots.snapshot("app.panels")[0]?.meta).toMatchObject({ icon: "T" });
-    await runtime.kernel.dispose();
+    await runtime.dispose();
   });
 
   it("treats a Mod source without official flag as non-official in vanilla mode", async () => {
@@ -77,6 +77,6 @@ describe("workbench runtime", () => {
     expect(runtime.kernel.listMods().map((mod) => [mod.id, mod.official, mod.status])).toEqual([
       ["@test/community", false, "suspended"],
     ]);
-    await runtime.kernel.dispose();
+    await runtime.dispose();
   });
 });

@@ -1,19 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const applyTypography = vi.hoisted(() => vi.fn());
-
-vi.mock("../../runtime", () => ({
-  getWorkbenchRuntime: () => ({ editorCore: { applyTypography } }),
-}));
-
 import { CHAPTER_TYPOGRAPHY_DEFAULTS, TYPOGRAPHY_STORAGE_KEY } from "../typography";
-import { resetChapterTypographyStore, useChapterTypography } from "../useChapterTypography";
+import { createTypographyStore } from "../typography-store";
 
 describe("chapter typography store", () => {
   beforeEach(() => {
     localStorage.clear();
-    resetChapterTypographyStore();
-    applyTypography.mockClear();
   });
 
   it("applies the stored preference, persists changes and ignores no-op updates", () => {
@@ -22,7 +14,8 @@ describe("chapter typography store", () => {
       JSON.stringify({ ...CHAPTER_TYPOGRAPHY_DEFAULTS, fontSize: 22 }),
     );
 
-    const store = useChapterTypography();
+    const applyTypography = vi.fn();
+    const store = createTypographyStore({ applyTypography });
     expect(store.typography.value.fontSize).toBe(22);
     expect(applyTypography).toHaveBeenCalledWith(
       expect.objectContaining({ "--lore-editor-font-size": "22px" }),

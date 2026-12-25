@@ -142,6 +142,13 @@ export function useMobileNavigation() {
     }
   }
 
+  watch(workbench.vaultPath, () => {
+    routeStack.value = [{ name: "library" }];
+    bookRelPath.value = null;
+    readMode.value = false;
+    tocOpen.value = openTabsOpen.value = typographyOpen.value = false;
+  });
+
   watch(pathChange, (change) => {
     if (change) reconcilePathChange();
   });
@@ -182,8 +189,8 @@ export function useMobileNavigation() {
   async function openChapter(chapter: ChapterSummary): Promise<void> {
     const book = findBookForPath(tree.value, chapter.relPath);
     if (book) bookRelPath.value = book.relPath;
-    await workbench.selectChapter(chapter);
-    if (activeId.value === chapter.relPath) {
+    const ok = await workbench.selectChapter(chapter);
+    if (ok && activeId.value === chapter.relPath) {
       tocOpen.value = false;
       openTabsOpen.value = false;
       typographyOpen.value = false;
