@@ -106,7 +106,7 @@ fn txt_import_files_misplaced_chapters_without_switching_the_current_volume() {
     );
     let kept =
         fs::read_to_string(root.join("长夜/正文/第十四卷 回归大夏/第四章 赤明九天图.md")).unwrap();
-    assert_eq!(kept, "# 第四章 赤明九天图\n\n接得上的正文。\n");
+    assert_eq!(kept, "# 第四章 赤明九天图\n接得上的正文。\n");
     assert!(result.report.warnings.is_empty());
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&src).unwrap();
@@ -319,7 +319,7 @@ fn txt_import_reads_a_mistyped_volume_designator_from_the_chapter_numbers() {
     {
         assert_eq!(
             fs::read_to_string(root.join(format!("长夜/正文/第十七卷 天神/{title}.md"))).unwrap(),
-            format!("# {title}\n\n{body}\n")
+            format!("# {title}\n{body}\n")
         );
     }
     fs::remove_dir_all(&root).unwrap();
@@ -459,7 +459,7 @@ fn txt_import_leaves_the_text_after_a_misplaced_volume_header_in_its_chapter() {
     );
     assert_eq!(
         fs::read_to_string(root.join("长夜/正文/第十四卷 回归大夏/第一章 归家.md")).unwrap(),
-        "# 第一章 归家\n\n正文一。\n这一段仍是第一章的正文。\n"
+        "# 第一章 归家\n正文一。\n这一段仍是第一章的正文。\n"
     );
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&src).unwrap();

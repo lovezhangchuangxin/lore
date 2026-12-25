@@ -37,21 +37,21 @@ fn txt_import_finds_headings_by_their_chapter_number() {
     assert_eq!(
         shown,
         vec![
-            ("天黑", "# 天黑\n\n书头广告\n"),
+            ("天黑", "# 天黑\n书头广告\n"),
             (
                 "第1章 你是谁？",
-                "# 第1章 你是谁？\n\n灯油灌口。\n罗彬绞尽脑汁的思\n"
+                "# 第1章 你是谁？\n灯油灌口。\n罗彬绞尽脑汁的思\n"
             ),
-            ("第2章 再悟", "# 第2章 再悟\n\n这里是浮龟山。\n他救了\n"),
+            ("第2章 再悟", "# 第2章 再悟\n这里是浮龟山。\n他救了\n"),
             (
                 "第三章 到来！",
-                "# 第三章 到来！\n\n第三章的正文。\n第二章到。！\n"
+                "# 第三章 到来！\n第三章的正文。\n第二章到。！\n"
             ),
             (
                 "第四章 荒庐",
-                "# 第四章 荒庐\n\n第四章的正文。\n第251章三更，求月票冲起\n"
+                "# 第四章 荒庐\n第四章的正文。\n第251章三更，求月票冲起\n"
             ),
-            ("第252章 美丽的对手", "# 第252章 美丽的对手\n\n正文。\n"),
+            ("第252章 美丽的对手", "# 第252章 美丽的对手\n正文。\n"),
         ]
     );
     assert_eq!(result.report.chapters, 6);
@@ -73,11 +73,11 @@ fn txt_import_finds_headings_by_their_chapter_number() {
         vec![
             (
                 "第一章 开始".to_string(),
-                "# 第一章 开始\n\n正文一。\n第二章求票，今天没了\n".to_string()
+                "# 第一章 开始\n正文一。\n第二章求票，今天没了\n".to_string()
             ),
             (
                 "第二章 真的来了".to_string(),
-                "# 第二章 真的来了\n\n正文二。\n".to_string()
+                "# 第二章 真的来了\n正文二。\n".to_string()
             ),
         ]
     );
@@ -95,11 +95,11 @@ fn txt_import_finds_headings_by_their_chapter_number() {
         vec![
             (
                 "第三章 开始".to_string(),
-                "# 第三章 开始\n\n正文一。\n他走了\n".to_string()
+                "# 第三章 开始\n正文一。\n他走了\n".to_string()
             ),
             (
                 "第四章 归来！".to_string(),
-                "# 第四章 归来！\n\n正文二。\n".to_string()
+                "# 第四章 归来！\n正文二。\n".to_string()
             ),
         ]
     );
@@ -122,11 +122,11 @@ fn txt_import_finds_headings_by_their_chapter_number() {
         vec![
             (
                 "第10章 甲".to_string(),
-                "# 第10章 甲\n\n正文。\n一句话\n".to_string()
+                "# 第10章 甲\n正文。\n一句话\n".to_string()
             ),
             (
                 "第13章 丙".to_string(),
-                "# 第13章 丙\n\n正文十三。\n一句话第18章戊\n正文。\n".to_string()
+                "# 第13章 丙\n正文十三。\n一句话第18章戊\n正文。\n".to_string()
             ),
         ]
     );
@@ -210,7 +210,7 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
     );
     assert_eq!(
         fs::read_to_string(root.join("双粘/正文/第127章 玄黄.md")).unwrap(),
-        "# 第127章 玄黄\n\n正文七。\n"
+        "# 第127章 玄黄\n正文七。\n"
     );
 
     // A note in front of the real heading names a chapter of its own.
@@ -294,19 +294,19 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         vec![
             (
                 "第36章 甲".to_string(),
-                "# 第36章 甲\n\n正文六。\n“我是邪祟，别信我的话\n".to_string()
+                "# 第36章 甲\n正文六。\n“我是邪祟，别信我的话\n".to_string()
             ),
             (
                 "第37章 开始，中途，最后，信息！".to_string(),
-                "# 第37章 开始，中途，最后，信息！\n\n正文七。\n罗彬却搓了搓胳膊\n".to_string()
+                "# 第37章 开始，中途，最后，信息！\n正文七。\n罗彬却搓了搓胳膊\n".to_string()
             ),
             (
                 "第38章 “能影响山的人，会被猎取。”".to_string(),
-                "# 第38章 “能影响山的人，会被猎取。”\n\n正文八。\n".to_string()
+                "# 第38章 “能影响山的人，会被猎取。”\n正文八。\n".to_string()
             ),
             (
                 "第一千二百零六章 域外落幕".to_string(),
-                "# 第一千二百零六章 域外落幕\n\n第一千二百零六章域外落幕，到第一千二百零七章大敌遍地\n晚霞洒落。\n"
+                "# 第一千二百零六章 域外落幕\n第一千二百零六章域外落幕，到第一千二百零七章大敌遍地\n晚霞洒落。\n"
                     .to_string()
             ),
         ]
@@ -348,11 +348,11 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
     };
     assert_eq!(
         body("第442章 扑朔迷离"),
-        "# 第442章 扑朔迷离\n\n正文九。\n第二章到了，第三章会很晚，大家明天早上看\n"
+        "# 第442章 扑朔迷离\n正文九。\n第二章到了，第三章会很晚，大家明天早上看\n"
     );
     assert_eq!(
         body("第四百四十三章 狠人传承者"),
-        "# 第四百四十三章 狠人传承者\n\n正文十。\n"
+        "# 第四百四十三章 狠人传承者\n正文十。\n"
     );
 
     // A chapter listed out of order, and notes to readers at a paragraph's end.
@@ -382,21 +382,21 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
             // Display order: 第二百… sorts before 第236….
             (
                 "第二百三十五章 法力大进。".to_string(),
-                "# 第二百三十五章 法力大进。\n\n真空大手印。\n番茄傍晚六点会更新第238章。\n\
+                "# 第二百三十五章 法力大进。\n真空大手印。\n番茄傍晚六点会更新第238章。\n\
                  第二章到，第三章很快就好。二十分钟内。r1152\ns\n"
                     .to_string()
             ),
             (
                 "第236章 炼化雷劫高手".to_string(),
-                "# 第236章 炼化雷劫高手\n\n正文。\n".to_string()
+                "# 第236章 炼化雷劫高手\n正文。\n".to_string()
             ),
             (
                 "第237章 炼化雷劫高手！下".to_string(),
-                "# 第237章 炼化雷劫高手！下\n\n?阳神\n".to_string()
+                "# 第237章 炼化雷劫高手！下\n?阳神\n".to_string()
             ),
             (
                 "第238章 大结局".to_string(),
-                "# 第238章 大结局\n\n正文。\n".to_string()
+                "# 第238章 大结局\n正文。\n".to_string()
             ),
         ]
     );
@@ -437,25 +437,25 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         vec![
             (
                 "第296章 真是一群剑种啊！".to_string(),
-                "# 第296章 真是一群剑种啊！\n\n正文零。\n".to_string()
+                "# 第296章 真是一群剑种啊！\n正文零。\n".to_string()
             ),
             (
                 "第297章 赶海李氏（第四更补！）".to_string(),
-                "# 第297章 赶海李氏（第四更补！）\n\n第299章长曜宝光洞天\n正文一。\n".to_string()
+                "# 第297章 赶海李氏（第四更补！）\n第299章长曜宝光洞天\n正文一。\n".to_string()
             ),
             (
                 "第298章 越级偷袭，所向披靡！".to_string(),
-                "# 第298章 越级偷袭，所向披靡！\n\n第300章惊悚一幕，再遇昂霄！\n\
+                "# 第298章 越级偷袭，所向披靡！\n第300章惊悚一幕，再遇昂霄！\n\
                  【长曜宝光洞天】\n正文二。\n"
                     .to_string()
             ),
             (
                 "第299章 长曜宝光洞天".to_string(),
-                "# 第299章 长曜宝光洞天\n\n第301章人在剑阁心初圣\n正文三。\n".to_string()
+                "# 第299章 长曜宝光洞天\n第301章人在剑阁心初圣\n正文三。\n".to_string()
             ),
             (
                 "第300章 惊悚一幕，再遇昂霄！".to_string(),
-                "# 第300章 惊悚一幕，再遇昂霄！\n\n正文四。\n".to_string()
+                "# 第300章 惊悚一幕，再遇昂霄！\n正文四。\n".to_string()
             ),
         ]
     );
@@ -487,7 +487,7 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         vec![
             (
                 "第18章 铺垫".to_string(),
-                "# 第18章 铺垫\n\n正文零。\n".to_string()
+                "# 第18章 铺垫\n正文零。\n".to_string()
             ),
             (
                 "第19章 只有标题".to_string(),
@@ -495,11 +495,11 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
             ),
             (
                 "第21章 跳了一章".to_string(),
-                "# 第21章 跳了一章\n\n正文甲。\n".to_string()
+                "# 第21章 跳了一章\n正文甲。\n".to_string()
             ),
             (
                 "第22章 继续".to_string(),
-                "# 第22章 继续\n\n正文乙。\n".to_string()
+                "# 第22章 继续\n正文乙。\n".to_string()
             ),
         ]
     );
@@ -570,19 +570,19 @@ fn txt_import_keeps_a_title_printed_once_more_behind_its_heading_as_text() {
         vec![
             (
                 "第4章 玉亲王".to_string(),
-                "# 第4章 玉亲王\n\n正文一。\n".to_string()
+                "# 第4章 玉亲王\n正文一。\n".to_string()
             ),
             (
                 "第5章 十大境界".to_string(),
-                "# 第5章 十大境界\n\n?第五章十大境界(本章免费)\n“妖……”\n".to_string()
+                "# 第5章 十大境界\n?第五章十大境界(本章免费)\n“妖……”\n".to_string()
             ),
             (
                 "第119章 大威天龙菩萨观".to_string(),
-                "# 第119章 大威天龙菩萨观\n\n?阳神第一百一十八章龙象法印！\n_看书就来＼泡＼书＼吧＼_无弹窗度快_。／／netbsp;“不错，我爷爷就是柔然大国师。”\n".to_string()
+                "# 第119章 大威天龙菩萨观\n?阳神第一百一十八章龙象法印！\n_看书就来＼泡＼书＼吧＼_无弹窗度快_。／／netbsp;“不错，我爷爷就是柔然大国师。”\n".to_string()
             ),
             (
                 "第120章 开天辟地".to_string(),
-                "# 第120章 开天辟地\n\n正文三。\n".to_string()
+                "# 第120章 开天辟地\n正文三。\n".to_string()
             ),
         ]
     );
@@ -623,7 +623,7 @@ fn txt_import_leaves_titles_that_error_lines_carry_in_the_text() {
         loose(&root, "苟在初圣"),
         vec![(
             "第394章 憋屈的仙灵".to_string(),
-            "# 第394章 憋屈的仙灵\n\n‘还好我早就跑路了！’\n“.畜生啊！”\n第395章全都带走！\n内容还在处理中,请稍后重第396章炼界之初（第四更！）\n内容还在处理中,请稍后重第397章七曜天急了\n内容还在处理中,请稍后重第398章劫数频至\n内容还在处理中,请稍后重第399章事在人为！\n内容还在处理中,请稍后重第400章一剑开天，筑基圆满！\n内容还在处理中,请稍后重更新放到晚上八点，五更！\n欸，我可真是个大善人！\n『还在连载中...』\n".to_string()
+            "# 第394章 憋屈的仙灵\n‘还好我早就跑路了！’\n“.畜生啊！”\n第395章全都带走！\n内容还在处理中,请稍后重第396章炼界之初（第四更！）\n内容还在处理中,请稍后重第397章七曜天急了\n内容还在处理中,请稍后重第398章劫数频至\n内容还在处理中,请稍后重第399章事在人为！\n内容还在处理中,请稍后重第400章一剑开天，筑基圆满！\n内容还在处理中,请稍后重更新放到晚上八点，五更！\n欸，我可真是个大善人！\n『还在连载中...』\n".to_string()
         )]
     );
     assert_eq!(
@@ -658,12 +658,12 @@ fn txt_import_takes_a_number_no_book_has_as_text() {
         vec![
             (
                 "第一章 甲".to_string(),
-                "# 第一章 甲\n\n正文一。\n第18446744073709551615章 独行者\n正文二。\n他走了\n"
+                "# 第一章 甲\n正文一。\n第18446744073709551615章 独行者\n正文二。\n他走了\n"
                     .to_string()
             ),
             (
                 "第三章 乙".to_string(),
-                "# 第三章 乙\n\n正文三。\n第18446744073709551615卷 起风\n".to_string()
+                "# 第三章 乙\n正文三。\n第18446744073709551615卷 起风\n".to_string()
             ),
         ]
     );

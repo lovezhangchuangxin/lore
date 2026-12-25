@@ -105,7 +105,7 @@ fn build(staging: &Path, parsed: &ParsedBook, name: &str) -> io::Result<Built> {
         let content = if chapter.body.is_empty() {
             format!("# {title}\n")
         } else {
-            format!("# {title}\n\n{}\n", chapter.body)
+            format!("# {title}\n{}\n", chapter.body)
         };
         write_new(&target, content)?;
         files.push(target);

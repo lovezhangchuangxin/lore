@@ -42,43 +42,43 @@ fn txt_import_corrects_a_mistyped_chapter_number_only_where_one_number_fits() {
         vec![
             (
                 "第五章 甲".to_string(),
-                "# 第五章 甲\n\n正文一。\n".to_string()
+                "# 第五章 甲\n正文一。\n".to_string()
             ),
             (
                 "第六章 定是动了情".to_string(),
-                "# 第六章 定是动了情\n\n正文二。\n".to_string()
+                "# 第六章 定是动了情\n正文二。\n".to_string()
             ),
             (
                 "第七章 定是动了情".to_string(),
-                "# 第七章 定是动了情\n\n正文三。\n".to_string()
+                "# 第七章 定是动了情\n正文三。\n".to_string()
             ),
             (
                 "第八章 乙".to_string(),
-                "# 第八章 乙\n\n正文四。\n".to_string()
+                "# 第八章 乙\n正文四。\n".to_string()
             ),
             (
                 "第九章 丙".to_string(),
-                "# 第九章 丙\n\n正文五。\n".to_string()
+                "# 第九章 丙\n正文五。\n".to_string()
             ),
             (
                 "第九章 丙（续）".to_string(),
-                "# 第九章 丙（续）\n\n正文六。\n".to_string()
+                "# 第九章 丙（续）\n正文六。\n".to_string()
             ),
             (
                 "第十一章 丁".to_string(),
-                "# 第十一章 丁\n\n正文七。\n".to_string()
+                "# 第十一章 丁\n正文七。\n".to_string()
             ),
             (
                 "第二十章 戊".to_string(),
-                "# 第二十章 戊\n\n正文八。\n".to_string()
+                "# 第二十章 戊\n正文八。\n".to_string()
             ),
             (
                 "第二十一章 己".to_string(),
-                "# 第二十一章 己\n\n正文十。\n".to_string()
+                "# 第二十一章 己\n正文十。\n".to_string()
             ),
             (
                 "第一百二十九章 伤亡".to_string(),
-                "# 第一百二十九章 伤亡\n\n正文九。\n".to_string()
+                "# 第一百二十九章 伤亡\n正文九。\n".to_string()
             ),
         ]
     );
@@ -174,19 +174,19 @@ fn txt_import_leaves_signs_after_the_chapter_number_out_of_titles() {
         vec![
             (
                 "第一章 开始".to_string(),
-                "# 第一章 开始\n\n正文一。\n".to_string()
+                "# 第一章 开始\n正文一。\n".to_string()
             ),
             (
                 "第二章 风云".to_string(),
-                "# 第二章 风云\n\n正文二。\n".to_string()
+                "# 第二章 风云\n正文二。\n".to_string()
             ),
             (
                 "第三章 再会".to_string(),
-                "# 第三章 再会\n\n正文三。\n他走了\n".to_string()
+                "# 第三章 再会\n正文三。\n他走了\n".to_string()
             ),
             (
                 "第四章 归来".to_string(),
-                "# 第四章 归来\n\n正文四。\n".to_string()
+                "# 第四章 归来\n正文四。\n".to_string()
             ),
         ]
     );
@@ -212,11 +212,11 @@ fn txt_import_leaves_signs_after_the_chapter_number_out_of_titles() {
         vec![
             (
                 "第一章 甲".to_string(),
-                "# 第一章 甲\n\n正文一。\n——\n第二章！\n".to_string()
+                "# 第一章 甲\n正文一。\n——\n第二章！\n".to_string()
             ),
             (
                 "第三章 乙".to_string(),
-                "# 第三章 乙\n\n正文二。\n".to_string()
+                "# 第三章 乙\n正文二。\n".to_string()
             ),
         ]
     );

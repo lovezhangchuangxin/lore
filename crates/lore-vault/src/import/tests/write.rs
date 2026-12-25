@@ -29,16 +29,16 @@ fn import_writes_the_book_and_leaves_no_staging_folder() {
     assert_eq!(meta["title"], "长夜");
     assert_eq!(
         fs::read_to_string(book.join("正文/第一卷 起/第1章 开始.md")).unwrap(),
-        "# 第1章 开始\n\n正文一。\n"
+        "# 第1章 开始\n正文一。\n"
     );
     assert_eq!(
         fs::read_to_string(book.join("正文/第一卷 起/第2章 转折.md")).unwrap(),
-        "# 第2章 转折\n\n正文二。\n"
+        "# 第2章 转折\n正文二。\n"
     );
     // A repeated title gets the next free name instead of overwriting.
     assert_eq!(
         fs::read_to_string(book.join("正文/第一卷 起/第1章 开始 (2).md")).unwrap(),
-        "# 第1章 开始\n\n重名。\n"
+        "# 第1章 开始\n重名。\n"
     );
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&src).unwrap();

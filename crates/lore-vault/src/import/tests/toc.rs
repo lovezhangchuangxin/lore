@@ -200,11 +200,11 @@ fn txt_import_joins_a_title_written_on_the_line_after_its_chapter_number() {
         vec![
             (
                 "第514章 别无选择的前进".to_string(),
-                "# 第514章 别无选择的前进\n\n夜雨绵绵。\n冷漠凝视二第515章回家的路\n".to_string()
+                "# 第514章 别无选择的前进\n夜雨绵绵。\n冷漠凝视二第515章回家的路\n".to_string()
             ),
             (
                 "第515章 回家的路".to_string(),
-                "# 第515章 回家的路\n\n正文。\n".to_string()
+                "# 第515章 回家的路\n正文。\n".to_string()
             ),
         ]
     );
@@ -291,11 +291,11 @@ fn txt_import_does_not_let_a_table_of_volumes_decide_the_volumes() {
         vec![
             (
                 "第一章 初入".to_string(),
-                "# 第一章 初入\n\n正文一。\n".to_string()
+                "# 第一章 初入\n正文一。\n".to_string()
             ),
             (
                 "第二章 成长".to_string(),
-                "# 第二章 成长\n\n正文二。\n".to_string()
+                "# 第二章 成长\n正文二。\n".to_string()
             ),
         ]
     );

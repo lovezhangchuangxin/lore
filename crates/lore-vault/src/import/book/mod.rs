@@ -15,17 +15,24 @@ use splitter::Splitter;
 use toc::{drop_empty_duplicates, toc_volume_headers};
 use volumes::{infer_volumes, misplaced_headings};
 
-/// Chapter text as stored: one paragraph on each line, without the
-/// indentation paragraphs carry in downloaded files and without blank lines.
+/// Chapter text as stored: each source line is one paragraph, without the
+/// indentation paragraphs carry in downloaded files. Blank lines inside the
+/// body are intentional empty paragraphs and stay; blank lines hugging the
+/// chapter boundaries are only layout around headings and are trimmed.
 fn normalize_body(lines: &[&str]) -> String {
-    let mut kept = Vec::with_capacity(lines.len());
-    for line in lines {
-        let line = line.trim_matches(is_invisible);
-        if !line.is_empty() {
-            kept.push(line);
-        }
-    }
-    kept.join("\n")
+    let normalized: Vec<&str> = lines
+        .iter()
+        .map(|line| line.trim_matches(is_invisible))
+        .collect();
+    let start = normalized.iter().position(|line| !line.is_empty());
+    let Some(start) = start else {
+        return String::new();
+    };
+    let end = normalized
+        .iter()
+        .rposition(|line| !line.is_empty())
+        .map_or(start + 1, |index| index + 1);
+    normalized[start..end].join("\n")
 }
 
 /// Where an imported chapter sits under `正文/`.

@@ -49,7 +49,7 @@ fn imports_txt_as_book_with_volumes_and_fallback() {
     assert_eq!(fallback_book.chapters[0].title, "无标题");
     assert_eq!(
         fs::read_to_string(root.join("无标题/正文/无标题.md")).unwrap(),
-        "# 无标题\n\n只是普通正文，没有章节标题。\n"
+        "# 无标题\n只是普通正文，没有章节标题。\n"
     );
 
     // Source file is untouched.
@@ -74,7 +74,7 @@ fn reads_utf16_txt_as_book_and_keeps_original_file() {
     assert_eq!(fs::read(&file).unwrap(), bytes);
     assert_eq!(
         fs::read_to_string(root.join("旧书/正文/第1章 开始.md")).unwrap(),
-        "# 第1章 开始\n\n正文\n"
+        "# 第1章 开始\n正文\n"
     );
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&src).unwrap();
@@ -122,7 +122,7 @@ fn txt_import_keeps_volume_preface_and_deduplicates_toc_headers() {
     assert_eq!(book.chapters.len(), 0);
     assert_eq!(
         fs::read_to_string(root.join("长夜/正文/第一卷 起势/第1章 初入.md")).unwrap(),
-        "# 第1章 初入\n\n正文一。\n"
+        "# 第1章 初入\n正文一。\n"
     );
     assert!(
         root.join("长夜/正文/第一卷 起势/第1章 初入 (2).md")
@@ -206,7 +206,7 @@ fn txt_import_treats_volume_prefixed_chapter_lines_as_chapters() {
     );
     assert_eq!(
         fs::read_to_string(root.join("莽荒/正文/第六卷 破茧成蝶/第一章 水府四殿.md")).unwrap(),
-        "# 第一章 水府四殿\n\n正文一。\n"
+        "# 第一章 水府四殿\n正文一。\n"
     );
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&src).unwrap();
@@ -269,9 +269,9 @@ fn txt_import_reads_more_heading_forms() {
     let body = |title: &str| &chapters.iter().find(|(name, _)| name == title).unwrap().1;
     assert_eq!(
         body("第九章：冒号"),
-        "# 第九章：冒号\n\n正文九。\n第一回合他赢了\n第一节课下了\n"
+        "# 第九章：冒号\n正文九。\n第一回合他赢了\n第一节课下了\n"
     );
-    assert_eq!(body("Prologue"), "# Prologue\n\nPrologue text.\n");
+    assert_eq!(body("Prologue"), "# Prologue\nPrologue text.\n");
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&src).unwrap();
 }
@@ -317,16 +317,16 @@ fn txt_import_reads_more_volume_forms() {
     assert_eq!(titles(&book.volumes[3].chapters), vec!["第一章 希望之地"]);
     assert_eq!(
         loose(&root, "诡秘"),
-        vec![("诡秘".to_string(), "# 诡秘\n\n内容简介\n".to_string())]
+        vec![("诡秘".to_string(), "# 诡秘\n内容简介\n".to_string())]
     );
     assert_eq!(
         fs::read_to_string(root.join("诡秘/正文/第一部 小丑/第一章 绯红.md")).unwrap(),
-        "# 第一章 绯红\n\n正文一。\n第一部总结\n正文。\n"
+        "# 第一章 绯红\n正文一。\n第一部总结\n正文。\n"
     );
     let last = fs::read_to_string(root.join("诡秘/正文/上卷/第二章 上卷.md")).unwrap();
     assert_eq!(
         last,
-        "# 第二章 上卷\n\n正文四。\n第二卷 (完)\n留在正文里。\n第一部分讲完了\n第二部手机\n"
+        "# 第二章 上卷\n正文四。\n第二卷 (完)\n留在正文里。\n第一部分讲完了\n第二部手机\n"
     );
     assert!(result.report.warnings.is_empty());
     fs::remove_dir_all(&root).unwrap();
@@ -334,7 +334,7 @@ fn txt_import_reads_more_volume_forms() {
 }
 
 #[test]
-fn txt_import_stores_each_paragraph_on_its_own_line_without_indentation() {
+fn txt_import_keeps_one_line_per_paragraph_and_intentional_blank_lines() {
     let root = temp_vault("import-body");
     let src = temp_vault("source-body");
     let file = src.join("缩进.txt");
@@ -349,11 +349,39 @@ fn txt_import_stores_each_paragraph_on_its_own_line_without_indentation() {
         vec![
             (
                 "第一章　开始".to_string(),
-                "# 第一章　开始\n\n第一段。\n第二段。\n第三段。\n零宽开头的段。\n".to_string()
+                "# 第一章　开始\n第一段。\n第二段。\n\n第三段。\n零宽开头的段。\n".to_string()
             ),
             (
                 "第二章 结束".to_string(),
-                "# 第二章 结束\n\n正文二。\n".to_string()
+                "# 第二章 结束\n正文二。\n".to_string()
+            ),
+        ]
+    );
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&src).unwrap();
+}
+
+#[test]
+fn txt_import_keeps_multiple_internal_blank_paragraphs_but_trims_chapter_edges() {
+    let root = temp_vault("import-blank-paragraphs");
+    let src = temp_vault("source-blank-paragraphs");
+    let file = src.join("空段.txt");
+    fs::write(
+        &file,
+        "\n\n第一章 开始\n\n\n第一段。\n \n\n第二段。\n\n\n第二章 结束\n\n正文二。\n\n\n",
+    )
+    .unwrap();
+    import_book_from_txt(&root, &file, "空段").unwrap();
+    assert_eq!(
+        loose(&root, "空段"),
+        vec![
+            (
+                "第一章 开始".to_string(),
+                "# 第一章 开始\n第一段。\n\n\n第二段。\n".to_string()
+            ),
+            (
+                "第二章 结束".to_string(),
+                "# 第二章 结束\n正文二。\n".to_string()
             ),
         ]
     );
@@ -386,11 +414,11 @@ fn txt_import_copes_with_brackets_left_open_in_the_text() {
         vec![
             (
                 "第一章 开始".to_string(),
-                "# 第一章 开始\n\n他说（然后停住了。\n“《长夜》（（（……\n".to_string()
+                "# 第一章 开始\n他说（然后停住了。\n“《长夜》（（（……\n".to_string()
             ),
             (
                 "第二章（续） 归来".to_string(),
-                "# 第二章（续） 归来\n\n正文二。\n".to_string()
+                "# 第二章（续） 归来\n正文二。\n".to_string()
             ),
         ]
     );
@@ -431,7 +459,7 @@ fn txt_import_reads_the_rarer_heading_forms() {
     assert_eq!(titles(&volume("下册").chapters), vec!["第十二章 丙"]);
     assert_eq!(
         fs::read_to_string(root.join("册/正文/中卷/第十一章 乙.md")).unwrap(),
-        "# 第十一章 乙\n\n正文十一。\n第三卷（完结）\n留在正文里。\n"
+        "# 第十一章 乙\n正文十一。\n第三卷（完结）\n留在正文里。\n"
     );
     assert_eq!(result.report.warnings, Vec::<String>::new());
 
@@ -461,11 +489,11 @@ fn txt_import_reads_the_rarer_heading_forms() {
         vec![
             (
                 "第10章 甲".to_string(),
-                "# 第10章 甲\n\n正文十。\n".to_string()
+                "# 第10章 甲\n正文十。\n".to_string()
             ),
             (
                 "英文".to_string(),
-                "# 英文\n\n前言不搭后叙，这话不假。\n".to_string()
+                "# 英文\n前言不搭后叙，这话不假。\n".to_string()
             ),
         ]
     );

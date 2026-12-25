@@ -26,11 +26,11 @@ fn txt_import_keeps_a_sentence_after_a_special_word_as_text_unless_a_chapter_fol
         vec![
             (
                 "第一章 初入".to_string(),
-                "# 第一章 初入\n\n正文一。\n".to_string()
+                "# 第一章 初入\n正文一。\n".to_string()
             ),
             (
                 "简介".to_string(),
-                "# 简介\n\n《长夜》\n作者：某人\n简介：这是一个很长的故事。\n楔子：风起。\n"
+                "# 简介\n《长夜》\n作者：某人\n简介：这是一个很长的故事。\n\n楔子：风起。\n"
                     .to_string()
             ),
         ]
@@ -56,11 +56,11 @@ fn txt_import_keeps_a_sentence_after_a_special_word_as_text_unless_a_chapter_fol
         vec![
             (
                 "序章，神秘的女婴。".to_string(),
-                "# 序章，神秘的女婴。\n\n序章正文。\n".to_string()
+                "# 序章，神秘的女婴。\n序章正文。\n".to_string()
             ),
             (
                 "简介：这是一个很长的故事。".to_string(),
-                "# 简介：这是一个很长的故事。\n\n讲的是一个很长的故事。\n".to_string()
+                "# 简介：这是一个很长的故事。\n讲的是一个很长的故事。\n".to_string()
             ),
         ]
     );
@@ -131,19 +131,19 @@ fn txt_import_reports_glued_headings_left_in_the_text_but_not_repeated_titles() 
         vec![
             (
                 "第一章 开始".to_string(),
-                "# 第一章 开始\n\n正文一。第二章 标题\n".to_string()
+                "# 第一章 开始\n正文一。第二章 标题\n".to_string()
             ),
             (
                 "第二章 标题".to_string(),
-                "# 第二章 标题\n\n正文二。\n".to_string()
+                "# 第二章 标题\n正文二。\n".to_string()
             ),
             (
                 "第三章 继续".to_string(),
-                "# 第三章 继续\n\n正文三。第四章 再来\n".to_string()
+                "# 第三章 继续\n正文三。第四章 再来\n".to_string()
             ),
             (
                 "第四章 再来".to_string(),
-                "# 第四章 再来\n\n正文四。\n".to_string()
+                "# 第四章 再来\n正文四。\n".to_string()
             ),
         ]
     );
@@ -202,12 +202,12 @@ fn txt_import_leaves_a_long_line_after_a_special_word_in_the_text() {
         vec![
             (
                 "书".to_string(),
-                "# 书\n\n作者：某人\n简介：本书讲述了一个少年从微末之境一步步崛起，历尽三千年苦修，最终登临绝顶，俯瞰众生！\n这是简介的第一段。\n"
+                "# 书\n作者：某人\n简介：本书讲述了一个少年从微末之境一步步崛起，历尽三千年苦修，最终登临绝顶，俯瞰众生！\n这是简介的第一段。\n"
                     .to_string()
             ),
             (
                 "第一章 开始".to_string(),
-                "# 第一章 开始\n\n正文一。\n".to_string()
+                "# 第一章 开始\n正文一。\n".to_string()
             ),
         ]
     );
@@ -226,11 +226,11 @@ fn txt_import_leaves_a_long_line_after_a_special_word_in_the_text() {
         vec![
             (
                 "第一章 开始".to_string(),
-                "# 第一章 开始\n\n正文一。\n".to_string()
+                "# 第一章 开始\n正文一。\n".to_string()
             ),
             (
                 "简介：少年崛起的故事。".to_string(),
-                "# 简介：少年崛起的故事。\n\n第一段。\n".to_string()
+                "# 简介：少年崛起的故事。\n第一段。\n".to_string()
             ),
         ]
     );
