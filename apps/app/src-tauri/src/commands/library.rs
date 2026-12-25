@@ -173,6 +173,14 @@ pub async fn import_book_from_txt(
     name: String,
 ) -> Result<ImportBookResult, CommandError> {
     let (source, temp) = materialize_import_source(&app, &source_path, "book")?;
+    // The book arrives as a folder renamed into the vault. Its path is recorded
+    // first, so the watcher does not report that as an outside change and make
+    // the tree scan the whole vault a second time.
+    {
+        use tauri::Manager;
+        app.state::<super::data::WatchState>()
+            .note_self_write(&vault(&vault_path).join(name.trim()), "");
+    }
     let result =
         run(move || vault::import_book_from_txt(&vault(&vault_path), &source, &name)).await;
     if let Some(temp) = temp {

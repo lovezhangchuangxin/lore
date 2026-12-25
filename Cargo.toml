@@ -45,3 +45,9 @@ lore-vault = { path = "crates/lore-vault" }
 
 [profile.dev]
 incremental = true
+
+# Dependencies are optimized in dev builds too: encoding detection, hashing
+# and the like then run at release speed, which is what an import or a scan
+# waits on. The workspace's own crates stay unoptimized for debugging.
+[profile.dev.package."*"]
+opt-level = 2

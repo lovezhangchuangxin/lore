@@ -85,6 +85,8 @@ pnpm format:rust    # cargo fmt --all
 pnpm lint:rust      # cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+debug 构建（`pnpm dev`、`pnpm test:rust`）把第三方依赖以 opt-level 2 编译，见工作区 `Cargo.toml` 的 `[profile.dev.package."*"]`；本仓库的 crate 仍不优化。所以更新依赖或更换目标后的第一次构建要重编全部依赖，会慢几分钟。
+
 ## 5. 当前脚手架包含什么
 
 - `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_file`（二进制帧，含 `kind`）、`save_file`（原子写 + 可选 mtime 校验，不核对即覆盖写）、`create_book` / `create_volume` / `create_chapter` / `create_directory` / `create_document`、`rename_entry` / `rename_chapter_title` / `delete_entry`、`import_book_from_txt` / `import_document`，以及 `list_mods` / `read_mod_file`（Mod 同步、路径校验，Android 用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。

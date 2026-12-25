@@ -10,6 +10,6 @@ pub use path::{
     parse_numeral, title_from_content,
 };
 pub use text::{
-    NewlineKind, Normalization, SaveResult, TextFile, mtime_ms, read_text_file, write_text_atomic,
-    write_text_atomic_checked, write_text_new,
+    NewlineKind, Normalization, SaveResult, TextFile, mtime_ms, read_text_file, read_title,
+    write_text_atomic, write_text_atomic_checked, write_text_new,
 };

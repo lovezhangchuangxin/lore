@@ -14,7 +14,7 @@
 - **fixture**：放在使用它的 `__tests__/fixtures/` 下。
 - **跨模块集成测试**：需要时放包级 `tests/`。
 - **端到端测试**：根目录 `e2e/`，按领域拆成 `*.spec.ts`；共享的 Tauri mock 放 `fixtures/`，通用操作放 `helpers.ts`。
-- **Rust**：单元测试用模块内 `#[cfg(test)] mod tests`（默认内联；测试多时用 `mod tests;` 拆到同模块目录 `tests.rs`，如 `crates/lore-mods/src/tests.rs`）；集成测试放 crate 根 `tests/`，只测公开 API（如 `crates/lore-core/tests/*.rs`）。
+- **Rust**：单元测试用模块内 `#[cfg(test)] mod tests`（默认内联；测试多时用 `mod tests;` 拆到同模块目录的 `tests.rs`，如 `crates/lore-mods/src/tests.rs`，再多就按主题拆成 `tests/` 子目录，如 `crates/lore-vault/src/import/tests/`）；集成测试放 crate 根 `tests/`，只测公开 API。
 - `vitest.config.ts` 的 `include` 覆盖 `packages/*/src`、`apps/*/src`、`apps/*/scripts`、`mods/*/src`；新增测试目录时同步更新。
 
 ## 当前布局
@@ -26,6 +26,14 @@ apps/app/
   scripts/              开发 / 构建脚本与测试
   src-tauri/src/
     commands/           Tauri 命令：vault、library、data、mods（仅平台装配）
+crates/lore-core/src/
+  text/                 文本读写：mod.rs（读取与类型）、decode.rs（探测编码、解码）、write.rs（原子写）、head.rs（只读文件头取标题）
+  path.rs               章节路径、中文数字与自然排序
+crates/lore-vault/src/
+  import/               导入：headings/（标题的行级解析与扫描）、book/（成书、分卷与拆分情况）、document.rs（导入为普通文档）、write.rs（落盘）、report.rs（源文件信息）、tests/
+  scan.rs               书库扫描
+  ops.rs                新建 / 改名 / 删除
+  test_support.rs       单测共用的临时书库
 crates/lore-mods/src/   官方 Mod 同步、读取与 tests.rs
 packages/kernel/src/
   loader/               Mod 加载（URL import、注册脚本执行 / 串行队列、导出规范化）与 Blob 执行器

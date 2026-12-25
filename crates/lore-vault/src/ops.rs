@@ -415,3 +415,6 @@ pub(crate) fn unique_document_target(parent: &Path, title: &str) -> PathBuf {
     let stem = sanitize_stem(title, "未命名文档");
     unique_child(parent, &stem, ".md")
 }
+
+#[cfg(test)]
+mod tests;

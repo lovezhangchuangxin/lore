@@ -230,8 +230,15 @@ impl VaultWatcher {
     pub fn note_self_write(&self, path: &Path, hash: &str) {
         let normalized = if path.starts_with(&self.root) {
             path.to_path_buf()
+        } else if let Ok(path) = fs::canonicalize(path) {
+            path
         } else {
-            fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+            // A path that does not exist yet, as a book about to be imported,
+            // is where its parent will hold it.
+            path.parent()
+                .and_then(|parent| fs::canonicalize(parent).ok())
+                .and_then(|parent| path.file_name().map(|name| parent.join(name)))
+                .unwrap_or_else(|| path.to_path_buf())
         };
         if !normalized.starts_with(&self.root) {
             return;
@@ -447,6 +454,36 @@ mod tests {
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].rel_path, "笔记.md");
         assert!(rx.recv_timeout(Duration::from_millis(250)).is_err());
+        drop(watcher);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_recorded_before_it_is_renamed_in_is_not_reported() {
+        let root = temp_dir("renamed-in");
+        let staging = root.join(".lore-staging-1");
+        fs::create_dir_all(staging.join("正文")).unwrap();
+        fs::write(staging.join("正文/第1章.md"), "# 第一章\n\n正文").unwrap();
+        let target = root.join("新书");
+        let (tx, rx) = mpsc::channel::<Vec<VaultChange>>();
+        let watcher = VaultWatcher::start(&root, Duration::from_millis(60), move |changes| {
+            let _ = tx.send(changes);
+        })
+        .unwrap();
+        // The importer records the book's path before the folder is renamed in.
+        watcher.note_self_write(&target, "");
+        fs::rename(&staging, &target).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(
+            rx.try_recv().is_err(),
+            "a book imported by the app is not an external change"
+        );
+
+        // A later change inside the new book is still one.
+        fs::write(target.join("正文/第2章.md"), "# 第二章").unwrap();
+        let changes = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].rel_path, "新书/正文/第2章.md");
         drop(watcher);
         fs::remove_dir_all(root).unwrap();
     }

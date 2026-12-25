@@ -1,12 +1,13 @@
 mod config;
 mod error;
-mod headings;
 mod import;
 mod model;
 mod ops;
 mod paths;
 mod recovery;
 mod scan;
+#[cfg(test)]
+mod test_support;
 mod watch;
 
 pub use config::{CONFIG_FILE, VaultRegistration, register_vault};
@@ -26,6 +27,3 @@ pub use paths::{CONTENT_DIR, LORE_DIR};
 pub use recovery::{RecoveryInfo, RecoveryLog, clear_recovery, read_recovery, write_recovery};
 pub use scan::{has_book_marker, scan_vault};
 pub use watch::{DEFAULT_DEBOUNCE, VaultChange, VaultChangeKind, VaultChangedEvent, VaultWatcher};
-
-#[cfg(test)]
-mod tests;

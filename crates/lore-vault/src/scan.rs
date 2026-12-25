@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use lore_core::{md_stem, natural_cmp, read_text_file, title_from_content};
+use lore_core::{md_stem, natural_cmp, read_title};
 
 use crate::error::VaultError;
 use crate::model::{
@@ -32,12 +32,15 @@ fn book_name(book_dir: &Path, fallback: &str) -> String {
     }
 }
 
+/// The title a chapter or document shows in the tree: the first line of its
+/// file when it is `# 标题`, otherwise its stem.
+fn title_of(path: &Path, stem: &str) -> String {
+    read_title(path, stem).unwrap_or_else(|_| stem.to_string())
+}
+
 fn document_summary(vault_root: &Path, rel_path: String, file_name: String) -> DocumentSummary {
     let stem = md_stem(&file_name).unwrap_or_else(|| file_name.clone());
-    let title = match read_text_file(&vault_root.join(&rel_path)) {
-        Ok(file) => title_from_content(&file.text, &stem),
-        Err(_) => stem,
-    };
+    let title = title_of(&vault_root.join(&rel_path), &stem);
     DocumentSummary {
         title,
         rel_path,
@@ -187,10 +190,7 @@ fn scan_book(
                                 continue;
                             };
                             let rel = format!("{volume_rel}/{child_name}");
-                            let title = match read_text_file(&child_path) {
-                                Ok(file) => title_from_content(&file.text, &stem),
-                                Err(_) => stem,
-                            };
+                            let title = title_of(&child_path, &stem);
                             chapters.push((
                                 child_name.clone(),
                                 ChapterSummary {
@@ -224,10 +224,7 @@ fn scan_book(
                     continue;
                 };
                 let rel = format!("{book_rel}/{CONTENT_DIR}/{name}");
-                let title = match read_text_file(&path) {
-                    Ok(file) => title_from_content(&file.text, &stem),
-                    Err(_) => stem,
-                };
+                let title = title_of(&path, &stem);
                 unvolumed.push((
                     name.clone(),
                     ChapterSummary {
@@ -353,3 +350,6 @@ pub fn scan_vault(vault_root: &Path) -> Result<VaultTree, VaultError> {
         notices,
     })
 }
+
+#[cfg(test)]
+mod tests;
