@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import type { SafActions } from "@loreapp/host";
 import type { DocumentStatus } from "@loreapp/mod-api";
 
-import { documentTarget, type EntryTarget } from "../../workbench/actions";
+import { hasActions, documentTarget, type EntryTarget } from "../../workbench/actions";
 import { pathBasename } from "../../workbench/tree";
 import EditorMount from "../EditorMount.vue";
 import MobileEditorBar from "./MobileEditorBar.vue";
@@ -11,6 +12,7 @@ import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
 const props = defineProps<{
+  allowed?: SafActions;
   tab: DocumentStatus;
   tabs: readonly DocumentStatus[];
   openTabsOpen: boolean;
@@ -42,6 +44,7 @@ function tabActionTarget(): EntryTarget {
       <UiIcon name="layers" :size="19" />
     </UiIconButton>
     <UiIconButton
+      v-if="hasActions(allowed, tab.id)"
       label="更多操作"
       :title="`更多操作：${tab.title}`"
       @click="emit('action', tabActionTarget())"

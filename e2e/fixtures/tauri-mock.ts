@@ -100,6 +100,7 @@ export interface MockBookSummary {
 }
 
 export interface MockVaultTree {
+  readonly safActions?: Record<string, string[]>;
   readonly books: ReadonlyArray<MockBookSummary>;
 }
 
@@ -629,8 +630,15 @@ export async function installTauriMock(
                   relPath: log.relPath,
                   savedAtMs: log.savedAtMs,
                   source: "draft",
+                  deviceName: log.deviceName,
+                  byteCount: new TextEncoder().encode(log.content).length,
                 })),
                 unreadable: 0,
+                totalBytes: Object.values(state.recovery).reduce(
+                  (size, log) => size + new TextEncoder().encode(log.content).length,
+                  0,
+                ),
+                archiveBytes: 0,
               };
             case "inspect_local_recovery": {
               const log = state.recovery[String(args.id)];

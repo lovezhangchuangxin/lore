@@ -1,4 +1,10 @@
-import type { BookSummary, ChapterSummary, DirectorySummary, DocumentSummary } from "@loreapp/host";
+import type {
+  SafActions,
+  BookSummary,
+  ChapterSummary,
+  DirectorySummary,
+  DocumentSummary,
+} from "@loreapp/host";
 
 import { pathBasename } from "./tree";
 
@@ -195,7 +201,18 @@ export function performEntryAction(
   }
 }
 
-export function actionsFor(target: EntryTarget): EntryAction[] {
+export function actionsFor(target: EntryTarget, allowed?: SafActions): EntryAction[] {
+  const actions = entryActions(target);
+  if (!allowed) return actions;
+  const ids = Object.hasOwn(allowed, target.relPath) ? allowed[target.relPath] : undefined;
+  return actions.filter((action) => ids?.includes(action.id));
+}
+
+export function hasActions(allowed: SafActions | undefined, path: string): boolean {
+  return !allowed || (Object.hasOwn(allowed, path) && !!allowed[path]?.length);
+}
+
+function entryActions(target: EntryTarget): EntryAction[] {
   switch (target.kind) {
     case "book":
       return [

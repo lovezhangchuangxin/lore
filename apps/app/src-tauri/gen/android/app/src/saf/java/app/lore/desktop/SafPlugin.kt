@@ -62,7 +62,9 @@ class SafPlugin(private val activity: Activity) : Plugin(activity) {
       // Never persist the destination or change the vault's grant when exporting.
       val target = SafTree(resolver, requireNotNull(data.data), requirePersisted = false)
       val args = invoke.getArgs()
-      target.exportCopy(args.getString("stem"), Base64.decode(args.getString("data"), Base64.DEFAULT))
+      val ext = args.getString("extension")
+      val name = target.exportCopy(args.getString("stem"), ext, Base64.decode(args.getString("data"), Base64.DEFAULT))
+      if (ext == "json") mapOf("tree" to target.tree.toString(), "name" to name) else name
     }
   }
 
@@ -70,6 +72,8 @@ class SafPlugin(private val activity: Activity) : Plugin(activity) {
     io.execute {
       try {
         invoke.resolveObject(block())
+      } catch (e: UncertainChange) {
+        invoke.reject(e.message, "operation-uncertain")
       } catch (e: SecurityException) {
         invoke.reject("书库授权不可用，请重新选择同一目录。", "permission")
       } catch (e: ConcurrentModificationException) {
@@ -85,8 +89,14 @@ class SafPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun access(invoke: Invoke) = run(invoke) {
     val args = invoke.getArgs()
-    val tree = SafTree(resolver, Uri.parse(args.getString("tree")))
     val rel = args.optString("rel")
+    val uri = Uri.parse(args.getString("tree"))
+    if (args.getString("op") == "verifyBackup") {
+      require(rel.startsWith("恢复-完整归档-") && rel.endsWith(".json") && '/' !in rel)
+      val target = SafTree(resolver, uri, requirePersisted = false)
+      return@run Base64.encodeToString(target.bytes(target.find(rel)), Base64.NO_WRAP)
+    }
+    val tree = SafTree(resolver, uri)
     when (val op = args.getString("op")) {
       "scan" -> tree.scan()
       "read" -> mapOf("data" to tree.bytes(tree.find(rel)),
@@ -96,12 +106,39 @@ class SafPlugin(private val activity: Activity) : Plugin(activity) {
         tree.replace(rel, args.getString("expected"), args.getString("text").toByteArray(), fault)
         true
       }
-      "short", "pause" -> {
+      "space" -> {
+        val available = if (faults[tree.tree to rel] == "lowSpace") {
+          faults.remove(tree.tree to rel)
+          0L
+        } else android.os.StatFs(activity.applicationInfo.dataDir).availableBytes
+        check(available >= args.getLong("minimum")) { "本机空间不足，无法保护原稿和草稿。请先释放空间。" }
+        true
+      }
+      "short", "pause", "lowSpace" -> {
         require(rel in listOf("试验书/正文/第1章.md", "资料/笔记.md"))
         faults[tree.tree to rel] = op
         true
       }
-      "document", "directory", "rename", "delete" -> tree.change(op, rel, args.getString("name"))
+      "pauseRename", "failQuery" -> {
+        require(rel in listOf("资料", "资料/笔记.md", "随笔.md"))
+        faults[tree.tree to rel] = op
+        true
+      }
+      "snapshot" -> tree.snapshot(tree.find(rel))
+      "observe" -> {
+        if (faults[tree.tree to rel] == "observe") {
+          faults.remove(tree.tree to rel)
+          throw java.io.IOException("模拟改名后查询失败")
+        }
+        tree.observe(rel, args.getString("name"))
+      }
+      "document", "directory", "rename", "delete" -> {
+        val snapshot = args.optJSONObject("snapshot")
+        val expected = snapshot?.keys()?.asSequence()?.associateWith { snapshot.getString(it) } ?: emptyMap()
+        val fault = if (op == "rename") faults.remove(tree.tree to rel) else null
+        if (fault == "failQuery") faults[tree.tree to rel] = "observe"
+        tree.change(op, rel, args.getString("name"), expected, fault)
+      }
       "revoke" -> { resolver.releasePersistableUriPermission(tree.tree, flags); true }
       else -> tree.probe(op, rel, args.optString("text"))
     }

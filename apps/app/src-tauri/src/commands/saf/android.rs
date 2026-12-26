@@ -9,14 +9,14 @@ use tauri::{
 
 use super::{journal, tree};
 use base64::prelude::*;
-use journal::{Journal, center};
+use journal::{Journal, center, rename};
 use lore_core::{
     SaveResult,
     text::{decode_text, sha256_hex},
 };
 use lore_vault::{
-    CreateResult, FileKind, RecoveryInfo, RecoveryLog, RenameResult, TreeResult, VaultRegistration,
-    VaultTree, register_tree_uri, validate_entry_name, validate_rel,
+    FileKind, RecoveryInfo, RecoveryLog, VaultRegistration, VaultTree, register_tree_uri,
+    validate_entry_name, validate_rel,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,6 +27,8 @@ struct Saf {
     handle: PluginHandle<Wry>,
     kinds: Mutex<HashMap<(String, String), FileKind>>,
     saves: Mutex<()>,
+    // Serializes structural changes with opens and draft writes. Saves may still overlap edits.
+    paths: std::sync::RwLock<()>,
 }
 
 pub fn plugin() -> TauriPlugin<Wry> {
@@ -37,6 +39,7 @@ pub fn plugin() -> TauriPlugin<Wry> {
                 handle: api.register_android_plugin("app.lore.desktop", "SafPlugin")?,
                 kinds: Mutex::default(),
                 saves: Mutex::default(),
+                paths: Default::default(),
             });
             Ok(())
         })
@@ -80,7 +83,18 @@ pub async fn saf_probe(
 ) -> Result<Value, CommandError> {
     if !matches!(
         op.as_str(),
-        "seed" | "inspect" | "external" | "crud" | "revoke" | "short" | "pause"
+        "seed"
+            | "inspect"
+            | "external"
+            | "crud"
+            | "revoke"
+            | "short"
+            | "pause"
+            | "lowSpace"
+            | "pauseRename"
+            | "failQuery"
+            | "bulk"
+            | "inspectExport"
     ) {
         return Err(CommandError::new("invalid-path", "未知验证操作"));
     }
@@ -126,8 +140,15 @@ pub async fn export_local_recovery(
     let root = data(&app)?;
     // Freeze the selected bytes before opening the picker. Do not hold the save lock across it.
     let args = tauri::async_runtime::spawn_blocking(move || {
+        let extension = if matches!(version, center::Version::Raw) {
+            "bin"
+        } else {
+            "md"
+        };
         let (stem, bytes) = center::export(&root, &id, version)?;
-        Ok::<_, CommandError>(json!({"stem":stem, "data":BASE64_STANDARD.encode(bytes)}))
+        Ok::<_, CommandError>(
+            json!({"stem":stem, "extension":extension, "data":BASE64_STANDARD.encode(bytes)}),
+        )
     })
     .await
     .map_err(commands::join_error)??;
@@ -136,6 +157,57 @@ pub async fn export_local_recovery(
         .run_mobile_plugin_async("exportCopy", args)
         .await
         .map_err(plugin_error)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Backup {
+    tree: String,
+    name: String,
+}
+
+#[tauri::command]
+pub async fn backup_local_archive(
+    app: AppHandle,
+    id: String,
+) -> Result<Option<Backup>, CommandError> {
+    let root = data(&app)?;
+    let args = tauri::async_runtime::spawn_blocking(move || {
+        let bytes = center::backup(&root, &id)?;
+        let stem = format!("恢复-完整归档-{}", &sha256_hex(&bytes)[..12]);
+        Ok::<_, CommandError>(
+            json!({"stem":stem, "extension":"json", "data":BASE64_STANDARD.encode(bytes)}),
+        )
+    })
+    .await
+    .map_err(commands::join_error)??;
+    app.state::<Saf>()
+        .handle
+        .run_mobile_plugin_async("exportCopy", args)
+        .await
+        .map_err(plugin_error)
+}
+
+#[tauri::command]
+pub async fn remove_local_archive(
+    app: AppHandle,
+    id: String,
+    backup: Backup,
+) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Saf>();
+        let _guard = state.saves.lock().unwrap();
+        center::remove_archive(&data(&app)?, &id, || {
+            let encoded: String = access(
+                &app,
+                json!({"op":"verifyBackup", "tree":backup.tree, "rel":backup.name}),
+            )?;
+            BASE64_STANDARD
+                .decode(encoded)
+                .map_err(|e| CommandError::internal(e.to_string()))
+        })
+    })
+    .await
+    .map_err(commands::join_error)?
 }
 
 #[tauri::command]
@@ -148,10 +220,77 @@ pub async fn register_vault(
         .map_err(commands::join_error)?
 }
 
+#[derive(serde::Deserialize)]
+struct Listing {
+    entries: Vec<tree::Listing>,
+    actions: HashMap<String, Vec<String>>,
+}
+
+#[derive(serde::Serialize)]
+pub struct Library {
+    #[serde(flatten)]
+    tree: VaultTree,
+    #[serde(rename = "safActions")]
+    actions: HashMap<String, Vec<String>>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changed {
+    tree: Library,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rel_path: Option<String>,
+}
+
+fn scan(app: &AppHandle, uri: &str) -> Result<Library, CommandError> {
+    let listing: Listing = access(app, json!({"tree":uri,"op":"scan"}))?;
+    Ok(Library {
+        tree: tree::scan(listing.entries)?,
+        actions: listing.actions,
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct Observed {
+    old: Option<rename::Snapshot>,
+    new: Option<rename::Snapshot>,
+}
+
+fn reconcile(app: &AppHandle, plan: rename::Plan, uri: &str) -> Result<bool, CommandError> {
+    let observed: Observed = access(
+        app,
+        json!({"tree":uri,"op":"observe","rel":plan.from,"name":plan.to.rsplit('/').next()}),
+    )
+    .map_err(|_| rename::uncertain())?;
+    let from = plan.from.clone();
+    let moved = plan
+        .reconcile(&data(app)?, observed.old.as_ref(), observed.new.as_ref())
+        .map_err(|_| rename::uncertain())?;
+    if moved {
+        forget_path(app, uri, &from);
+    }
+    Ok(moved)
+}
+
+fn forget_path(app: &AppHandle, uri: &str, rel: &str) {
+    let prefix = format!("{rel}/");
+    app.state::<Saf>()
+        .kinds
+        .lock()
+        .unwrap()
+        .retain(|(tree, path), _| tree != uri || (path != rel && !path.starts_with(&prefix)));
+}
+
 #[tauri::command]
-pub async fn scan_vault(app: AppHandle, vault_path: String) -> Result<VaultTree, CommandError> {
+pub async fn scan_vault(app: AppHandle, vault_path: String) -> Result<Library, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        tree::scan(access(&app, json!({"tree":vault_path,"op":"scan"}))?)
+        let state = app.state::<Saf>();
+        let _guard = state.saves.lock().unwrap();
+        if let Some(plan) = rename::load(&data(&app)?, &vault_path)? {
+            let _paths = state.paths.write().unwrap();
+            reconcile(&app, plan, &vault_path)?;
+        }
+        scan(&app, &vault_path)
     })
     .await
     .map_err(commands::join_error)?
@@ -178,6 +317,9 @@ pub async fn open_file(
     rel_path: String,
 ) -> Result<Response, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Saf>();
+        let _paths = state.paths.read().unwrap();
+        rename::guard(&data(&app)?, &vault_path, &rel_path)?;
         let (raw, kind) = read(&app, &vault_path, &rel_path)?;
         // mtime may be missing, delayed or unchanged. Use a non-null sentinel for guarded saves.
         let mut file = decode_text(&raw, 0);
@@ -196,6 +338,7 @@ pub async fn open_file(
 }
 
 fn journal(app: &AppHandle, uri: &str, rel: &str) -> Result<Journal, CommandError> {
+    rename::guard(&data(app)?, uri, rel)?;
     let kind = app
         .state::<Saf>()
         .kinds
@@ -228,6 +371,11 @@ pub async fn save_file(
                     _ => err,
                 })
         };
+        // Cheap lower bound. A positive result never replaces actual checkpoint I/O.
+        access::<bool>(
+            &app,
+            json!({"tree":vault_path,"rel":rel_path,"op":"space","minimum":content.len()+4096}),
+        )?;
         journal.save(
             &content,
             expected_mtime_ms,
@@ -253,9 +401,13 @@ pub async fn read_recovery(
     vault_path: String,
     rel_path: String,
 ) -> Result<Option<RecoveryInfo>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || journal(&app, &vault_path, &rel_path)?.read())
-        .await
-        .map_err(commands::join_error)?
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Saf>();
+        let _paths = state.paths.read().unwrap();
+        journal(&app, &vault_path, &rel_path)?.read()
+    })
+    .await
+    .map_err(commands::join_error)?
 }
 
 #[tauri::command]
@@ -266,6 +418,8 @@ pub async fn write_recovery(
     content: String,
 ) -> Result<RecoveryLog, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Saf>();
+        let _paths = state.paths.write().unwrap();
         journal(&app, &vault_path, &rel_path)?.write(&content)
     })
     .await
@@ -281,45 +435,90 @@ pub async fn clear_recovery(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Saf>();
         let _guard = state.saves.lock().unwrap();
+        let _paths = state.paths.write().unwrap();
         journal(&app, &vault_path, &rel_path)?.clear()
     })
     .await
     .map_err(commands::join_error)?
 }
 
-// Ordinary entries only. A provider rename cannot atomically migrate a draft.
+fn sibling(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.into()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
+// Structural calls never retry a provider mutation, even if its callback was lost.
 async fn change(
     app: AppHandle,
     uri: String,
     op: &'static str,
     rel: String,
     name: String,
-) -> Result<CreateResult, CommandError> {
+) -> Result<Changed, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Saf>();
         let _guard = state.saves.lock().unwrap();
-        let base = if matches!(op, "rename" | "delete") {
-            journal::validate(&rel)?;
-            Journal::new(&data(&app)?, &uri, &rel, FileKind::Document)?.ensure_no_draft()?;
-            rel.rsplit_once('/').map_or("", |(dir, _)| dir)
-        } else {
-            if !rel.is_empty() {
-                validate_rel(&rel)?;
-            }
-            rel.as_str()
-        };
-        let target = if base.is_empty() {
-            name.clone()
-        } else {
-            format!("{base}/{name}")
-        };
-        if matches!(op, "rename" | "document") {
-            Journal::new(&data(&app)?, &uri, &target, FileKind::Document)?.ensure_no_draft()?;
+        let _paths = state.paths.write().unwrap();
+        let root = data(&app)?;
+        if rename::load(&root, &uri)?.is_some() {
+            return Err(rename::uncertain());
         }
-        access::<bool>(&app, json!({"tree":uri,"op":op,"rel":rel,"name":name}))?;
-        let entries = access(&app, json!({"tree":uri,"op":"scan"}))?;
-        Ok(CreateResult {
-            tree: tree::scan(entries)?,
+        if !rel.is_empty() || matches!(op, "delete" | "rename") {
+            validate_rel(&rel)?;
+        }
+        let target = if op == "rename" {
+            let snapshot: rename::Snapshot =
+                access(&app, json!({"tree":uri,"op":"snapshot","rel":rel}))?;
+            let name = if snapshot.get("").is_some_and(|t| t == "dir") {
+                validate_entry_name(&name)?
+            } else {
+                let stem = lore_core::md_stem(&name).unwrap_or(name);
+                format!("{}.md", validate_entry_name(&stem)?)
+            };
+            let target = sibling(rel.rsplit_once('/').map_or("", |(dir, _)| dir), &name);
+            let check: Observed = access(
+                &app,
+                json!({"tree":uri,"op":"observe","rel":rel,"name":name}),
+            )?;
+            if check.new.is_some() {
+                return Err(CommandError::new("already-exists", "同名条目已存在"));
+            }
+            if check.old.as_ref() != Some(&snapshot) {
+                return Err(CommandError::new("conflict", "改名前内容已变化"));
+            }
+            let plan = rename::Plan::prepare(&root, &uri, &rel, &target, snapshot.clone())?;
+            let result = access::<bool>(
+                &app,
+                json!({"tree":uri,"op":op,"rel":rel,"name":name,"snapshot":snapshot}),
+            );
+            if !reconcile(&app, plan, &uri)? {
+                result?;
+                return Err(CommandError::new("io", "提供方未完成改名，原位置仍在"));
+            }
+            Some(target)
+        } else {
+            let target = sibling(&rel, &name);
+            if op == "delete" || op == "document" {
+                let file = if op == "delete" { &rel } else { &target };
+                Journal::new(&root, &uri, file, FileKind::Document)?.ensure_no_draft()?;
+            }
+            access::<bool>(&app, json!({"tree":uri,"op":op,"rel":rel,"name":name}))?;
+            (op != "delete").then_some(target)
+        };
+        if op == "delete" {
+            forget_path(&app, &uri, &rel);
+        }
+        let tree = scan(&app, &uri).map_err(|_| {
+            CommandError::new(
+                "operation-uncertain",
+                "文件操作已执行，书库刷新失败。请重新扫描，勿重复操作。",
+            )
+        })?;
+        Ok(Changed {
+            tree,
             rel_path: target,
         })
     })
@@ -333,7 +532,7 @@ pub async fn create_directory(
     vault_path: String,
     parent_rel_path: Option<String>,
     name: String,
-) -> Result<CreateResult, CommandError> {
+) -> Result<Changed, CommandError> {
     change(
         app,
         vault_path,
@@ -350,7 +549,7 @@ pub async fn create_document(
     vault_path: String,
     parent_rel_path: Option<String>,
     title: String,
-) -> Result<CreateResult, CommandError> {
+) -> Result<Changed, CommandError> {
     let name = format!("{}.md", validate_entry_name(&title)?);
     change(
         app,
@@ -368,14 +567,8 @@ pub async fn rename_entry(
     vault_path: String,
     rel_path: String,
     new_name: String,
-) -> Result<RenameResult, CommandError> {
-    let stem = lore_core::md_stem(&new_name).unwrap_or(new_name);
-    let name = format!("{}.md", validate_entry_name(&stem)?);
-    let result = change(app, vault_path, "rename", rel_path, name).await?;
-    Ok(RenameResult {
-        rel_path: result.rel_path,
-        tree: result.tree,
-    })
+) -> Result<Changed, CommandError> {
+    change(app, vault_path, "rename", rel_path, new_name).await
 }
 
 #[tauri::command]
@@ -383,7 +576,6 @@ pub async fn delete_entry(
     app: AppHandle,
     vault_path: String,
     rel_path: String,
-) -> Result<TreeResult, CommandError> {
-    let result = change(app, vault_path, "delete", rel_path, String::new()).await?;
-    Ok(TreeResult { tree: result.tree })
+) -> Result<Changed, CommandError> {
+    change(app, vault_path, "delete", rel_path, String::new()).await
 }

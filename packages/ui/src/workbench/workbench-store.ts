@@ -161,6 +161,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
     vaultPath: state.vaultPath,
     loading: state.loading,
     busy: state.busy,
+    operationUncertain: state.operationUncertain,
     tree,
     errorMessage,
     importReport,

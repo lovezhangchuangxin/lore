@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { HostBridge, VaultTree } from "@loreapp/host";
+import { HostError, type HostBridge, type VaultTree } from "@loreapp/host";
 import type { DocumentId, DocumentStatus } from "@loreapp/mod-api";
 
 import { createVaultActions, type VaultActionsDeps } from "../vault-actions";
@@ -128,5 +128,23 @@ describe("createVaultActions", () => {
       expect.objectContaining({ activate: false }),
     );
     expect(context.errorMessage.value).toBe("重命名失败：disk full");
+  });
+
+  it("rescans once and never reopens a guessed path when the provider response is lost", async () => {
+    const context = setup([tab("notes/a.md")]);
+    const tree = { books: [], directories: [], documents: [], notices: [] };
+    context.bridge.scanVault = vi.fn().mockResolvedValue(tree);
+    vi.mocked(context.bridge.renameEntry).mockRejectedValueOnce(
+      new HostError("operation-uncertain", "需核对"),
+    );
+    await expect(createVaultActions(context.deps).renameEntry("notes/a.md", "new")).resolves.toBe(
+      false,
+    );
+    expect(context.documents.open).not.toHaveBeenCalled();
+    expect(context.bridge.renameEntry).toHaveBeenCalledOnce();
+    expect(context.bridge.scanVault).toHaveBeenCalledOnce();
+    expect(context.deps.state.tree.value).toBe(tree);
+    expect(context.deps.state.operationUncertain.value).toBe(true);
+    expect(context.errorMessage.value).toContain("已重新扫描");
   });
 });

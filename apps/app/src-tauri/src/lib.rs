@@ -154,6 +154,8 @@ pub fn run() {
             commands::saf::android::list_local_recovery,
             commands::saf::android::inspect_local_recovery,
             commands::saf::android::export_local_recovery,
+            commands::saf::android::backup_local_archive,
+            commands::saf::android::remove_local_archive,
             commands::saf::android::scan_vault,
             commands::saf::android::open_file,
             commands::saf::android::save_file,

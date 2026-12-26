@@ -67,6 +67,7 @@ export function createVaultState() {
     tree,
     loading: ref(false),
     busy: ref(false),
+    operationUncertain: ref(false),
     errorMessage,
     importReport,
     pathChange,

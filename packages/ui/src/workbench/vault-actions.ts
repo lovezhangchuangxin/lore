@@ -1,5 +1,11 @@
 import type { EditorCore } from "@loreapp/editor-kernel";
-import type { CreateResult, HostBridge, ImportReport, TreeResult } from "@loreapp/host";
+import {
+  HostError,
+  type CreateResult,
+  type HostBridge,
+  type ImportReport,
+  type TreeResult,
+} from "@loreapp/host";
 import type { DocumentsService } from "@loreapp/kernel";
 import type { DocumentId, DocumentStatus } from "@loreapp/mod-api";
 
@@ -37,6 +43,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
     const vault = current.value;
     if (!vault || busy.value || loading.value) return false;
     busy.value = true;
+    state.operationUncertain.value = false;
     errorMessage.value = null;
     pathChange.value = null;
     lastCreatedPath.value = null;
@@ -44,6 +51,25 @@ export function createVaultActions(deps: VaultActionsDeps) {
       const ok = await action(vault);
       return current.value === vault && ok;
     } catch (error) {
+      if (
+        current.value === vault &&
+        error instanceof HostError &&
+        error.code === "operation-uncertain"
+      ) {
+        state.operationUncertain.value = true;
+        errorMessage.value = error.message;
+        try {
+          const tree = await bridge.scanVault(vault.path);
+          if (current.value === vault) {
+            state.applyTree(tree);
+            errorMessage.value =
+              what + "结果需要核对，已重新扫描书库。请检查实际文件和本机恢复记录。";
+          }
+        } catch (cause) {
+          if (current.value === vault) errorMessage.value = error.message + errorText(cause);
+        }
+        return false;
+      }
       if (current.value === vault) errorMessage.value = `${what}失败：${errorText(error)}`;
       return false;
     } finally {
@@ -158,6 +184,11 @@ export function createVaultActions(deps: VaultActionsDeps) {
           state.applyTree(result.tree);
           if (result.relPath !== undefined) pathChange.value = { from: target, to: destination };
           return true;
+        } catch (error) {
+          // Reopening the old name could attach a different document to this tab.
+          if (error instanceof HostError && error.code === "operation-uncertain")
+            destination = null;
+          throw error;
         } finally {
           if (current.value === vault && destination !== null) {
             await reopenTabs(vault, affected, activeId, target, destination);

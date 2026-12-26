@@ -1,10 +1,16 @@
 <script setup lang="ts">
+import type { SafActions } from "@loreapp/host";
 import { computed } from "vue";
 
 import type { BookSummary, DirectorySummary, DocumentSummary, VaultTree } from "@loreapp/host";
 
 import { getWorkbenchRuntime } from "../../runtime";
-import { directoryTarget, documentTarget, type EntryTarget } from "../../workbench/actions";
+import {
+  hasActions,
+  directoryTarget,
+  documentTarget,
+  type EntryTarget,
+} from "../../workbench/actions";
 import { bookChapterCount } from "../../workbench/tree";
 import MobileEntryRow from "./MobileEntryRow.vue";
 import MobileTopbar from "./MobileTopbar.vue";
@@ -12,6 +18,7 @@ import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
 const props = defineProps<{
+  allowed?: SafActions;
   tree: VaultTree | null;
   vaultPath: string | null;
   busy: boolean;
@@ -55,8 +62,9 @@ function documentAction(document: DocumentSummary): void {
       <UiIcon name="rotate-ccw" :size="19" />
     </UiIconButton>
     <UiIconButton
-      label="新建或导入"
-      title="新建或导入"
+      v-if="hasActions(allowed, '')"
+      :label="allowed ? '新建' : '新建或导入'"
+      :title="allowed ? '新建' : '新建或导入'"
       :disabled="busy || loading"
       @click="emit('openRootMenu')"
     >
@@ -79,14 +87,21 @@ function documentAction(document: DocumentSummary): void {
     <section class="lore-mobile-section">
       <div class="lore-mobile-section-head">
         <h2>书籍</h2>
-        <button type="button" class="lore-link-button" @click="emit('newBook')">新建书</button>
+        <button v-if="!allowed" type="button" class="lore-link-button" @click="emit('newBook')">
+          新建书
+        </button>
       </div>
       <div v-if="!tree || tree.books.length === 0" class="lore-mobile-empty">
         书库里还没有书。
-        <button type="button" class="lore-link-button" @click="emit('newBook')">新建书</button>
-        或
-        <button type="button" class="lore-link-button" @click="emit('importBook')">导入 TXT</button
-        >。
+        <button v-if="!allowed" type="button" class="lore-link-button" @click="emit('newBook')">
+          新建书
+        </button>
+        <template v-if="!allowed"
+          >或
+          <button type="button" class="lore-link-button" @click="emit('importBook')">
+            导入 TXT</button
+          >。</template
+        >
       </div>
       <div v-else class="lore-mobile-bookshelf">
         <button
@@ -108,7 +123,12 @@ function documentAction(document: DocumentSummary): void {
     <section class="lore-mobile-section">
       <div class="lore-mobile-section-head">
         <h2>文档</h2>
-        <button type="button" class="lore-link-button" @click="emit('newDocument')">
+        <button
+          v-if="!allowed || allowed['']?.includes('new-document')"
+          type="button"
+          class="lore-link-button"
+          @click="emit('newDocument')"
+        >
           新建文档
         </button>
       </div>
@@ -117,13 +137,20 @@ function documentAction(document: DocumentSummary): void {
         class="lore-mobile-empty"
       >
         还没有普通目录或文档。
-        <button type="button" class="lore-link-button" @click="emit('newDocument')">
+        <button
+          v-if="!allowed || allowed['']?.includes('new-document')"
+          type="button"
+          class="lore-link-button"
+          @click="emit('newDocument')"
+        >
           新建文档
         </button>
-        或
-        <button type="button" class="lore-link-button" @click="emit('importDocument')">
-          导入文档</button
-        >。
+        <template v-if="!allowed"
+          >或
+          <button type="button" class="lore-link-button" @click="emit('importDocument')">
+            导入文档</button
+          >。</template
+        >
       </div>
       <ul v-else class="lore-mobile-doc-list">
         <MobileEntryRow
@@ -131,7 +158,7 @@ function documentAction(document: DocumentSummary): void {
           :key="folder.relPath"
           :label="folder.name"
           icon="folder"
-          action-label="更多操作"
+          :action-label="hasActions(allowed, folder.relPath) ? '更多操作' : ''"
           :action-title="`更多操作：${folder.name}`"
           @select="emit('openFolder', folder)"
           @action="folderAction(folder)"
@@ -141,7 +168,7 @@ function documentAction(document: DocumentSummary): void {
           :key="document.relPath"
           :label="document.title"
           icon="file-text"
-          action-label="更多操作"
+          :action-label="hasActions(allowed, document.relPath) ? '更多操作' : ''"
           :action-title="`更多操作：${document.title}`"
           @select="emit('openDocument', document)"
           @action="documentAction(document)"

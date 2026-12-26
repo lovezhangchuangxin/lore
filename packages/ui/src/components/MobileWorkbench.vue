@@ -37,6 +37,7 @@ const {
   vaultPath,
   loading,
   busy,
+  operationUncertain,
   tree,
   importReport,
   clearImportReport,
@@ -159,8 +160,9 @@ function restoreActiveDraft(): void {
   }
 }
 
+const allowed = computed(() => (localRecovery ? (tree.value?.safActions ?? {}) : undefined));
 const actionItems = computed<readonly EntryAction[]>(() =>
-  actionTarget.value ? actionsFor(actionTarget.value) : [],
+  actionTarget.value ? actionsFor(actionTarget.value, allowed.value) : [],
 );
 
 function selectPanel(id: string): void {
@@ -180,12 +182,12 @@ function togglePanelSheet(): void {
 function openPrompt(options: PromptOptions, apply: (value: string) => Promise<boolean>): void {
   rootMenuOpen.value = false;
   hideKeyboard();
-  askPrompt(options, apply);
+  askPrompt(options, async (value) => (await apply(value)) || operationUncertain.value);
 }
 
 function openConfirm(options: ConfirmOptions, apply: () => Promise<boolean>): void {
   hideKeyboard();
-  askConfirm(options, apply);
+  askConfirm(options, async () => (await apply()) || operationUncertain.value);
 }
 
 async function createDocumentAndOpen(
@@ -259,7 +261,7 @@ function handleToggleRead(): void {
 }
 
 function openTarget(target: EntryTarget): void {
-  if (busy.value) return;
+  if (busy.value || !actionsFor(target, allowed.value).length) return;
   hideKeyboard();
   actionTarget.value = target;
 }
@@ -290,6 +292,7 @@ function newChapterInBook(bookRelPath: string, volume: string | null): void {
 
 function chooseAction(id: string): void {
   const target = actionTarget.value;
+  if (!actionItems.value.some((item) => item.id === id)) return;
   actionTarget.value = null;
   if (!target) return;
   performEntryAction(target, id, {
@@ -419,6 +422,7 @@ onBeforeUnmount(() => {
     </WelcomeView>
 
     <MobileLibraryView
+      :allowed="allowed"
       v-else-if="showLibrary"
       :tree="tree"
       :vault-path="vaultPath"
@@ -441,6 +445,7 @@ onBeforeUnmount(() => {
     />
 
     <MobileBookView
+      :allowed="allowed"
       v-else-if="screen.name === 'book' && selectedBook"
       :book="selectedBook"
       @back="backToLibrary"
@@ -452,6 +457,7 @@ onBeforeUnmount(() => {
     />
 
     <MobileFolderView
+      :allowed="allowed"
       v-else-if="screen.name === 'folder' && selectedFolder"
       :folder="selectedFolder"
       @back="goBack"
@@ -488,6 +494,7 @@ onBeforeUnmount(() => {
     />
 
     <MobileDocumentView
+      :allowed="allowed"
       v-else-if="screen.name === 'document' && activeTab && activeTab.kind === 'document'"
       :tab="activeTab"
       :tabs="tabs"
@@ -503,6 +510,7 @@ onBeforeUnmount(() => {
     />
 
     <MobileRootMenuSheet
+      :allowed="allowed"
       v-if="rootMenuOpen"
       @new-book="newBook"
       @new-document="newRootDocument"

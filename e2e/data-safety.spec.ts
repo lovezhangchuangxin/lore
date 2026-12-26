@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import {
   CHAPTER_PATHS,
+  DEFAULT_VAULT_TREE,
   FIRST_CHAPTER_CONTENT,
   FIRST_VAULT,
   installTauriMock,
@@ -369,6 +370,104 @@ test.describe("移动端前台重扫与恢复提示", () => {
   test.use({
     userAgent:
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36",
+  });
+
+  test("SAF 只显示扫描确认的文件操作，书卷章节和导入入口隐藏", async ({ page }) => {
+    await installTauriMock(page, {
+      vaultTree: {
+        ...DEFAULT_VAULT_TREE,
+        safActions: { "": ["new-directory"], 示例书: ["new-document"] },
+      },
+    });
+    await page.addInitScript(() => {
+      Object.assign(window, { __LORE_SAF_RECOVERY__: true });
+    });
+    await chooseMockVault(page);
+    await expect(page.getByText(/新建书|导入|新建文档/)).toHaveCount(0);
+    await page.getByRole("button", { name: "新建", exact: true }).click();
+    await expect(page.getByRole("button", { name: "新建目录" })).toBeVisible();
+    await expect(page.getByText(/导入|新建文档/)).toHaveCount(0);
+    await mockEmit(page, "backButton");
+    await page.locator(".lore-mobile-book-card").click();
+    await expect(page.getByRole("button", { name: /更多操作/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "书操作" }).click();
+    await expect(page.getByText("新建文档", { exact: true })).toBeVisible();
+    await expect(page.getByText(/导入|新建章节|新建卷|删除书|重命名|新建目录/)).toHaveCount(0);
+  });
+
+  test("完整归档必须经过独立备份和确认，返回只取消移除", async ({ page }) => {
+    await installTauriMock(page);
+    await page.addInitScript(() => {
+      Object.assign(window, { __LORE_SAF_RECOVERY__: true });
+    });
+    await page.goto("/");
+    await page.evaluate(() => {
+      const internals = (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      const invoke = internals.invoke.bind(internals);
+      let removed = false;
+      internals.invoke = async (cmd, args) => {
+        const backup = { tree: "content://target/tree/b", name: "完整归档.json" };
+        if (cmd === "list_local_recovery")
+          return {
+            entries: removed
+              ? []
+              : [
+                  {
+                    id: "entry",
+                    source: "archive",
+                    tree: "content://source/tree/a",
+                    deviceName: "手机",
+                    relPath: "手稿.md",
+                    savedAtMs: 1234,
+                    byteCount: 234,
+                  },
+                ],
+            unreadable: 0,
+            totalBytes: removed ? 0 : 234,
+            archiveBytes: removed ? 0 : 234,
+          };
+        if (cmd === "inspect_local_recovery")
+          return [
+            {
+              version: "draft",
+              content: "未写入正文",
+              encoding: "UTF-8",
+              newline: "LF",
+              byteCount: 15,
+            },
+          ];
+        if (cmd === "backup_local_archive" && args.id === "entry") return backup;
+        if (
+          cmd === "remove_local_archive" &&
+          args.id === "entry" &&
+          (args.backup as typeof backup).name === backup.name
+        ) {
+          removed = true;
+          return;
+        }
+        return invoke(cmd, args);
+      };
+    });
+    await page.getByRole("button", { name: "本机恢复中心" }).click();
+    const dialog = page.getByRole("dialog", { name: "本机恢复中心" });
+    await dialog.getByRole("button", { name: /手稿/ }).click();
+    const backup = dialog.getByRole("button", { name: "备份完整归档" });
+    const remove = dialog.getByRole("button", { name: "确认移除本机归档" });
+    await expect(remove).toHaveCount(0);
+    await backup.click();
+    await expect(dialog.getByRole("button", { name: "保留本机归档" })).toBeFocused();
+    await mockEmit(page, "backButton");
+    await expect(dialog.locator("pre")).toHaveText("未写入正文");
+    await backup.click();
+    await remove.click();
+    await expect(dialog).toContainText("0 份记录");
+    await expect(dialog).toContainText("已核对完整备份");
   });
 
   test("未选库时可从本机恢复中心另存草稿，分层返回后可正常选库", async ({ page }) => {

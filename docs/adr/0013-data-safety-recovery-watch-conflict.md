@@ -14,6 +14,7 @@
 6. 外部变化：无未保存修改自动重载并刷新树（保留未决恢复日志）；有修改保留本地、写恢复日志并提示冲突；外部删除按冲突处理。
 7. 桌面端启动监听；移动端回前台重扫并核对文档（处理中记下待重扫并在空闲补跑）。失败向用户提示并降级。
 8. Android SAF 验证包保持树 URI 不透明，使用相对路径标识文档。不要依赖原子替换、mtime、监听或树内恢复目录。章节和普通文档都在应用私有目录记草稿。覆盖前先核对字节哈希、持久保存原始字节和待写正文，写后回读一致才确认。未确认的写入和恢复后不同的正文都需要用户主动决定覆盖。
+9. 私有记录按实际文件长度统计。中断归档按完整内容摘要去重，不能按时间、数量或剩余空间自动删除。只有可解析的中断归档允许逐份移出。先在用户选择的目录保存完整 JSON，包含原始字节、全部草稿和来源。用户再次确认后重新读取副本，核对本机选择与副本仍逐字节相同才移除本机这一份。异常原件只允许按原始字节另存为二进制文件。
 
 ## 理由
 
@@ -49,5 +50,5 @@
 - [data-model.md](../architecture/data-model.md) 第 5、7 节
 - [rust-core.md](../architecture/rust-core.md)
 - [mobile.md](../architecture/mobile.md)
-- [Android SAF 真机验证](../development/spikes/2026-12-26-android-saf.md)
+- [Android SAF 真机验证](../development/spikes/2026-12-26-android-saf.md)、[归档管理与可中断改名](../development/spikes/2026-12-26-android-saf-management.md)
 - [2026-12-24-data-safety.md](../development/spikes/2026-12-24-data-safety.md)

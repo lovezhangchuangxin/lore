@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import type { SafActions } from "@loreapp/host";
 import { computed } from "vue";
 
 import type { BookSummary, ChapterSummary, DirectorySummary, DocumentSummary } from "@loreapp/host";
 
 import { getWorkbenchRuntime } from "../../runtime";
 import {
+  hasActions,
   bookTarget,
   chapterTarget,
   directoryTarget,
@@ -18,7 +20,7 @@ import MobileTopbar from "./MobileTopbar.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
-const props = defineProps<{ book: BookSummary }>();
+const props = defineProps<{ allowed?: SafActions; book: BookSummary }>();
 
 const emit = defineEmits<{
   back: [];
@@ -50,7 +52,12 @@ function documentAction(document: DocumentSummary): void {
 
 <template>
   <MobileTopbar :title="book.name" back-label="返回书库" @back="emit('back')">
-    <UiIconButton label="书操作" title="书操作" @click="emit('action', bookTarget(book))">
+    <UiIconButton
+      v-if="hasActions(allowed, book.relPath)"
+      label="书操作"
+      title="书操作"
+      @click="emit('action', bookTarget(book))"
+    >
       <UiIcon name="more-horizontal" :size="19" />
     </UiIconButton>
   </MobileTopbar>
@@ -78,7 +85,12 @@ function documentAction(document: DocumentSummary): void {
     <section class="lore-mobile-section">
       <div class="lore-mobile-section-head">
         <h2>目录</h2>
-        <button type="button" class="lore-link-button" @click="emit('action', bookTarget(book))">
+        <button
+          v-if="hasActions(allowed, book.relPath)"
+          type="button"
+          class="lore-link-button"
+          @click="emit('action', bookTarget(book))"
+        >
           管理
         </button>
       </div>
@@ -88,7 +100,7 @@ function documentAction(document: DocumentSummary): void {
           :key="chapter.relPath"
           :label="chapter.title"
           icon="article"
-          action-label="更多操作"
+          :action-label="hasActions(allowed, chapter.relPath) ? '更多操作' : ''"
           :action-title="`更多操作：${chapter.title}`"
           @select="emit('openChapter', chapter)"
           @action="chapterAction(chapter)"
@@ -101,6 +113,7 @@ function documentAction(document: DocumentSummary): void {
             <span>{{ volume.name }}</span>
           </h3>
           <UiIconButton
+            v-if="hasActions(allowed, volume.relPath)"
             label="更多操作"
             :title="`更多操作：${volume.name}`"
             @click="emit('action', volumeTarget(book, volume.name, volume.relPath))"
@@ -114,7 +127,7 @@ function documentAction(document: DocumentSummary): void {
             :key="chapter.relPath"
             :label="chapter.title"
             icon="article"
-            action-label="更多操作"
+            :action-label="hasActions(allowed, chapter.relPath) ? '更多操作' : ''"
             :action-title="`更多操作：${chapter.title}`"
             @select="emit('openChapter', chapter)"
             @action="chapterAction(chapter)"
@@ -134,7 +147,7 @@ function documentAction(document: DocumentSummary): void {
           :key="folder.relPath"
           :label="folder.name"
           icon="folder"
-          action-label="更多操作"
+          :action-label="hasActions(allowed, folder.relPath) ? '更多操作' : ''"
           :action-title="`更多操作：${folder.name}`"
           @select="emit('openFolder', folder)"
           @action="folderAction(folder)"
@@ -144,7 +157,7 @@ function documentAction(document: DocumentSummary): void {
           :key="document.relPath"
           :label="document.title"
           icon="file-text"
-          action-label="更多操作"
+          :action-label="hasActions(allowed, document.relPath) ? '更多操作' : ''"
           :action-title="`更多操作：${document.title}`"
           @select="emit('openDocument', document)"
           @action="documentAction(document)"

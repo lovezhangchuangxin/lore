@@ -5,6 +5,19 @@ import android.provider.DocumentsContract as DC
 // Only in the isolated debug source set. Mutations target newly created fixtures.
 internal fun SafTree.probe(op: String, rel: String, text: String): Any {
   when (op) {
+    "inspectExport" -> {
+      require('/' !in rel && rel.startsWith("恢复-") && (rel.endsWith(".bin") || rel.endsWith(".json")))
+      return mapOf("data" to bytes(find(rel)))
+    }
+    "bulk" -> {
+      val count = text.toInt()
+      require(count in 1..1000)
+      val dir = create(root, "批量样本-$count")
+      for (i in 1..count) {
+        create(dir.uri, "样本$i.md", "# 样本$i\n测试\n")
+      }
+      return list(dir.uri).size
+    }
     "seed" -> {
       check(list(root).isEmpty()) { "只能在空测试树准备样本" }
       val book = create(root, "试验书")

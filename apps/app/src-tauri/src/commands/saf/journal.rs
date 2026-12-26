@@ -1,5 +1,6 @@
 //! Never touch a provider stream until both sides of the write are in private storage.
 pub(super) mod center;
+pub(super) mod rename;
 
 use super::CommandError;
 use lore_core::{SaveResult, md_stem, text::sha256_hex, write_text_atomic};
@@ -40,6 +41,20 @@ struct Record {
     // must win on restart, even if the wall clock moved backwards during the write.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prior_draft: Option<RecoveryLog>,
+}
+
+impl Record {
+    fn valid_for(&self, name: &str) -> bool {
+        self.log.version == 1
+            && if name == "draft.json" {
+                self.before.is_none() && self.prior_draft.is_none()
+            } else {
+                self.before.is_some()
+                    && self.prior_draft.as_ref().is_none_or(|p| {
+                        p.version == 1 && p.kind == self.log.kind && p.rel_path == self.log.rel_path
+                    })
+            }
+    }
 }
 
 pub(super) struct Journal {
@@ -101,11 +116,11 @@ impl Journal {
         Ok(record.log)
     }
 
-    fn decode(&self, raw: &[u8]) -> Result<Record, CommandError> {
+    fn decode(&self, name: &str, raw: &[u8]) -> Result<Record, CommandError> {
         let record: Record = serde_json::from_slice(raw).map_err(io)?;
         if record.tree != self.tree
             || record.log.rel_path != self.rel
-            || record.log.version != 1
+            || !record.valid_for(name)
             || record.log.kind != self.kind.as_str()
         {
             return Err(io("版本或路径不匹配，已保留原件"));
@@ -116,7 +131,7 @@ impl Journal {
     fn load(&self, name: &str) -> Result<Option<Record>, CommandError> {
         match fs::read(self.dir.join(name)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            result => self.decode(&result.map_err(io)?).map(Some),
+            result => self.decode(name, &result.map_err(io)?).map(Some),
         }
     }
 
@@ -155,7 +170,7 @@ impl Journal {
         // bytes too. This rename is entirely within app-private storage, never SAF.
         let path = self.dir.join("draft.json");
         match fs::read(&path) {
-            Ok(raw) if self.decode(&raw).is_err() => {
+            Ok(raw) if self.decode("draft.json", &raw).is_err() => {
                 let damaged = self.dir.join(format!("damaged-{}.json", sha256_hex(&raw)));
                 if damaged.try_exists().map_err(io)? {
                     if fs::read(&damaged).map_err(io)? != raw {
@@ -178,14 +193,22 @@ impl Journal {
             return Ok(false);
         }
         // Android can deny hard links even between files inside our own data directory.
-        let json = fs::read_to_string(&pending).map_err(io)?;
-        write_text_atomic(
-            &self
-                .dir
-                .join(format!("interrupted-{}.json", sha256_hex(json.as_bytes()))),
-            &json,
-            None,
-        )?;
+        let raw = center::read_raw(&pending)?;
+        self.decode("pending.json", &raw)?;
+        let path = self
+            .dir
+            .join(format!("interrupted-{}.json", sha256_hex(&raw)));
+        if !path.try_exists().map_err(io)? {
+            // Keep even non-canonical JSON byte-for-byte, including CRLF.
+            let text = std::str::from_utf8(&raw).map_err(io)?;
+            if text.contains('\r') {
+                return Err(io("无法原样归档，请先另存"));
+            }
+            write_text_atomic(&path, text, None)?;
+        }
+        if center::read_raw(&path)? != raw {
+            return Err(io("中断归档冲突，已保留未完成记录"));
+        }
         Ok(true)
     }
 

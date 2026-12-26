@@ -15,6 +15,8 @@ const entry: LocalRecoveryEntry = {
   relPath: "书/正文/一.md",
   savedAtMs: 1700000000000,
   source: "archive",
+  deviceName: "测试机",
+  byteCount: 123,
 };
 const draft: LocalRecoveryCopy = {
   version: "draft",
@@ -32,7 +34,9 @@ function escape(isComposing = false) {
 
 async function showCenter() {
   const recovery = {
-    list: vi.fn<LocalRecovery["list"]>().mockResolvedValue({ entries: [entry], unreadable: 1 }),
+    list: vi
+      .fn<LocalRecovery["list"]>()
+      .mockResolvedValue({ entries: [entry], unreadable: 1, totalBytes: 123, archiveBytes: 123 }),
     inspect: vi.fn<LocalRecovery["inspect"]>().mockResolvedValue([
       draft,
       {
@@ -46,6 +50,8 @@ async function showCenter() {
       },
       { ...draft, version: "prior", content: "", byteCount: 0 },
     ]),
+    backupArchive: vi.fn<LocalRecovery["backupArchive"]>(),
+    removeArchive: vi.fn<LocalRecovery["removeArchive"]>(),
     exportCopy: vi.fn<LocalRecovery["exportCopy"]>(),
   };
   const wrapper = mount(LocalRecoverySheet, { props: { recovery }, attachTo: document.body });
@@ -111,7 +117,12 @@ describe("local recovery without an open vault", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("记录已变化");
     expect(wrapper.find("pre").exists()).toBe(false);
-    recovery.list.mockResolvedValueOnce({ entries: [], unreadable: 0 });
+    recovery.list.mockResolvedValueOnce({
+      entries: [],
+      unreadable: 0,
+      totalBytes: 0,
+      archiveBytes: 0,
+    });
     await wrapper.get('[aria-label="刷新记录"]').trigger("click");
     await flushPromises();
     expect(wrapper.text()).toContain("暂无可读取");
@@ -144,6 +155,60 @@ describe("local recovery without an open vault", () => {
     expect(wrapper.emitted("close")).toBeUndefined();
     escape();
     expect(wrapper.emitted("close")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("requires a complete backup, cancel by default and explicit confirmation for one archive", async () => {
+    const { wrapper, recovery } = await showCenter();
+    const backup = { tree: "content://target", name: "完整.json" };
+    expect(wrapper.text()).toContain("123 字节");
+    await wrapper.get(".recovery-row").trigger("click");
+    await flushPromises();
+    recovery.backupArchive
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error("空间不足"))
+      .mockResolvedValue(backup);
+    async function prepare() {
+      await wrapper.findAll(".ui-button").at(-1)!.trigger("click");
+      await flushPromises();
+    }
+    await prepare();
+    expect(wrapper.text()).toContain("已取消备份");
+    await prepare();
+    expect(wrapper.text()).toContain("空间不足");
+    await prepare();
+    expect(wrapper.text()).toContain(backup.name);
+    expect(document.activeElement?.textContent).toContain("保留本机归档");
+    escape();
+    await flushPromises();
+    expect(recovery.removeArchive).not.toHaveBeenCalled();
+    await prepare();
+    recovery.removeArchive.mockRejectedValueOnce(new Error("副本变化"));
+    await wrapper.get(".ui-button--danger").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("副本变化");
+    expect(recovery.removeArchive).toHaveBeenCalledWith(entry.id, backup);
+    await wrapper.get(".ui-button--danger").trigger("click");
+    await flushPromises();
+    expect(recovery.list).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+  it("does not decode or offer removal for damaged records", async () => {
+    const { wrapper, recovery } = await showCenter();
+    recovery.list.mockResolvedValue({
+      entries: [{ ...entry, source: "damaged", savedAtMs: null }],
+      unreadable: 0,
+      totalBytes: 123,
+      archiveBytes: 0,
+    });
+    await wrapper.get('[aria-label="刷新记录"]').trigger("click");
+    await flushPromises();
+    await wrapper.get(".recovery-row").trigger("click");
+    await flushPromises();
+    expect(recovery.inspect).not.toHaveBeenCalled();
+    expect(wrapper.text()).not.toContain("备份完整归档");
+    await wrapper.get(".ui-button--primary").trigger("click");
+    expect(recovery.exportCopy).toHaveBeenCalledWith(entry.id, "raw");
     wrapper.unmount();
   });
 });

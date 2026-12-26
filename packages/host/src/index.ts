@@ -30,5 +30,5 @@ export type { VaultChange } from "./generated/VaultChange";
 export type { VaultChangedEvent } from "./generated/VaultChangedEvent";
 export type { VaultChangeKind } from "./generated/VaultChangeKind";
 export type { VaultRegistration } from "./generated/VaultRegistration";
-export type { VaultTree } from "./generated/VaultTree";
+export type { VaultTree, SafActions } from "./bridge";
 export type { VolumeSummary } from "./generated/VolumeSummary";

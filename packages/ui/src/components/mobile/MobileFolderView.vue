@@ -1,18 +1,22 @@
 <script setup lang="ts">
+import type { SafActions } from "@loreapp/host";
 import { computed } from "vue";
 
 import type { DirectorySummary, DocumentSummary } from "@loreapp/host";
 
-import { directoryTarget, documentTarget, type EntryTarget } from "../../workbench/actions";
+import {
+  hasActions,
+  directoryTarget,
+  documentTarget,
+  type EntryTarget,
+} from "../../workbench/actions";
 import { pathBasename } from "../../workbench/tree";
 import MobileEntryRow from "./MobileEntryRow.vue";
 import MobileTopbar from "./MobileTopbar.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
-const props = defineProps<{
-  folder: DirectorySummary;
-}>();
+const props = defineProps<{ allowed?: SafActions; folder: DirectorySummary }>();
 
 const emit = defineEmits<{
   back: [];
@@ -38,6 +42,7 @@ function emitDocumentAction(document: DocumentSummary): void {
 <template>
   <MobileTopbar :title="title" back-label="返回上一级" @back="emit('back')">
     <UiIconButton
+      v-if="hasActions(allowed, folder.relPath)"
       label="更多操作"
       :title="`更多操作：${folder.name}`"
       @click="emit('action', directoryTarget(folder))"
@@ -52,6 +57,7 @@ function emitDocumentAction(document: DocumentSummary): void {
       <div v-if="isEmpty" class="lore-mobile-empty">
         这个目录还是空的。
         <button
+          v-if="!allowed || allowed[folder.relPath]?.includes('new-document')"
           type="button"
           class="lore-link-button"
           @click="emit('action', directoryTarget(folder))"
@@ -65,7 +71,7 @@ function emitDocumentAction(document: DocumentSummary): void {
           :key="child.relPath"
           :label="child.name"
           icon="folder"
-          action-label="更多操作"
+          :action-label="hasActions(allowed, child.relPath) ? '更多操作' : ''"
           :action-title="`更多操作：${child.name}`"
           @select="emit('openFolder', child)"
           @action="emitFolderAction(child)"
@@ -75,7 +81,7 @@ function emitDocumentAction(document: DocumentSummary): void {
           :key="document.relPath"
           :label="document.title"
           icon="file-text"
-          action-label="更多操作"
+          :action-label="hasActions(allowed, document.relPath) ? '更多操作' : ''"
           :action-title="`更多操作：${document.title}`"
           @select="emit('openDocument', document)"
           @action="emitDocumentAction(document)"

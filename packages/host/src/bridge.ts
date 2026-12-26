@@ -16,7 +16,11 @@ import type { SaveResult } from "./generated/SaveResult";
 import type { TreeResult } from "./generated/TreeResult";
 import type { VaultChangedEvent } from "./generated/VaultChangedEvent";
 import type { VaultRegistration } from "./generated/VaultRegistration";
-import type { VaultTree } from "./generated/VaultTree";
+import type { VaultTree as ScannedTree } from "./generated/VaultTree";
+
+/** Only the independent Android build attaches per-path structural actions. */
+export type SafActions = Readonly<Record<string, readonly string[]>>;
+export type VaultTree = ScannedTree & { safActions?: SafActions };
 
 export interface OpenedDocument {
   meta: OpenChapterMeta & { kind: "chapter" | "document" };
@@ -39,8 +43,10 @@ export interface LocalRecoveryEntry {
   id: string;
   tree: string;
   relPath: string;
-  savedAtMs: number;
-  source: "draft" | "pending" | "archive";
+  savedAtMs: number | null;
+  deviceName: string | null;
+  byteCount: number;
+  source: "draft" | "pending" | "archive" | "damaged";
 }
 
 export interface LocalRecoveryCopy {
@@ -53,11 +59,23 @@ export interface LocalRecoveryCopy {
   lossy: boolean;
 }
 
+interface ArchiveBackup {
+  tree: string;
+  name: string;
+}
+
 /** Available without an attached vault. Exports the selected bytes, never the displayed text. */
 export interface LocalRecovery {
-  list(): Promise<{ entries: LocalRecoveryEntry[]; unreadable: number }>;
+  list(): Promise<{
+    entries: LocalRecoveryEntry[];
+    unreadable: number;
+    totalBytes: number;
+    archiveBytes: number;
+  }>;
   inspect(id: string): Promise<LocalRecoveryCopy[]>;
-  exportCopy(id: string, version: LocalRecoveryCopy["version"]): Promise<string | null>;
+  exportCopy(id: string, version: LocalRecoveryCopy["version"] | "raw"): Promise<string | null>;
+  backupArchive(id: string): Promise<ArchiveBackup | null>;
+  removeArchive(id: string, backup: ArchiveBackup): Promise<void>;
 }
 
 /** One Mod package discovered under the app data `mods/` directory. */
@@ -247,6 +265,8 @@ export function createHostBridge(): HostBridge {
       ? {
           list: () => call("list_local_recovery"),
           inspect: (id) => call("inspect_local_recovery", { id }),
+          backupArchive: (id) => call("backup_local_archive", { id }),
+          removeArchive: (id, backup) => call("remove_local_archive", { id, backup }),
           exportCopy: (id, version) => call("export_local_recovery", { id, version }),
         }
       : undefined,
