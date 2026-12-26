@@ -58,6 +58,7 @@ fn encode_frame(
     rel_path: &str,
     kind: lore_vault::FileKind,
     file: lore_core::TextFile,
+    provider_identity: Option<String>,
 ) -> Result<Vec<u8>, CommandError> {
     let meta = lore_core::OpenChapterMeta {
         rel_path: rel_path.to_string(),
@@ -68,6 +69,7 @@ fn encode_frame(
         lossy: file.lossy,
         mtime_ms: file.mtime_ms,
         hash: file.hash,
+        provider_identity,
     };
     let header = serde_json::to_vec(&meta)
         .map_err(|err| CommandError::internal(format!("failed to encode header: {err}")))?;

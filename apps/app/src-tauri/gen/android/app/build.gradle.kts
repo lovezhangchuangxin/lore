@@ -28,6 +28,7 @@ android {
     // Keep the on-device SAF spike separate from existing installs and release builds.
     if (System.getenv("LORE_SAF_SPIKE") == "1") {
         sourceSets.getByName("debug").java.srcDir("src/saf/java")
+        sourceSets.getByName("testDebug").java.srcDir("src/safTest/java")
         sourceSets.getByName("debug").res.srcDir("src/saf/res")
         buildTypes.getByName("debug").applicationIdSuffix = ".saf1226"
     }

@@ -1,11 +1,52 @@
 package app.lore.desktop
 
+import java.io.OutputStream
+import java.security.MessageDigest
+
+private val fixtures = setOf("试验书/正文/第1章.md", "试验书/正文/第一卷/第2章.md", "资料/笔记.md", "随笔.md")
+
+// Mutating probes are deliberately unavailable on earlier validation trees.
+internal fun SafTree.requireProbeTree() {
+  check(rootName.startsWith("LoreSAF-D4-") && tree.authority == "com.android.externalstorage.documents") {
+    "仅允许对本阶段专用测试树注入故障"
+  }
+}
+
+internal fun String.isRecoveryCopy() = '/' !in this && startsWith("恢复-") &&
+  (endsWith(".bin") || endsWith(".lore") || endsWith(".md"))
+
+internal fun shortWrite(output: OutputStream, length: Long) = object : OutputStream() {
+  private var remaining = length
+
+  override fun write(b: Int) {
+    if (remaining > 0) {
+      output.write(b)
+      remaining--
+    }
+  }
+
+  override fun write(b: ByteArray, off: Int, len: Int) {
+    val count = minOf(remaining, len.toLong()).toInt()
+    if (count > 0) output.write(b, off, count)
+    remaining -= count
+  }
+}
+
 // Only in the isolated debug source set. Mutations target newly created fixtures.
 internal fun SafTree.probe(op: String, rel: String, text: String): Any {
+  if (op != "inspect" && op != "digest" && op != "inspectExport") requireProbeTree()
   when (op) {
     "inspectExport" -> {
-      require('/' !in rel && rel.startsWith("恢复-") && (rel.endsWith(".bin") || rel.endsWith(".json")))
-      return mapOf("data" to bytes(find(rel)))
+      require(rel.isRecoveryCopy())
+      return mapOf("data" to resolver.smallBytes(find(rel).uri, 1024 * 1024))
+    }
+    "digest" -> {
+      require(rel in fixtures || rel == "大稿.md" || rel.isRecoveryCopy() ||
+        (rel.startsWith("D4-") && '/' !in rel && rel.endsWith(".md")))
+      val file = find(rel)
+      val info = resolver.readInto(file.uri, RAW_LIMIT)
+      check(find(rel).uri == file.uri)
+      return info
     }
     "stress" -> {
       // Bounded, create-only fixtures. A retry must not reuse a partially built set.
@@ -43,12 +84,28 @@ internal fun SafTree.probe(op: String, rel: String, text: String): Any {
       return list(book.uri).keys.toList()
     }
     "inspect", "external" -> {
-      require(rel in listOf("试验书/正文/第1章.md", "试验书/正文/第一卷/第2章.md", "资料/笔记.md", "随笔.md"))
+      require(rel in fixtures)
       val entry = find(rel)
-      if (op == "external") write(entry, text.toByteArray())
+      if (op == "external") {
+        val bytes = text.toByteArray()
+        require(bytes.size <= 65536)
+        val info = TransferInfo(bytes.size.toLong(), MessageDigest.getInstance("SHA-256").digest(bytes).hex())
+        resolver.write(entry, bytes.inputStream(), info)
+      }
       val current = find(rel)
-      return mapOf("data" to bytes(current), "mtime" to current.modified, "flags" to current.flags)
+      return mapOf("data" to resolver.smallBytes(current.uri, 1024 * 1024), "mtime" to current.modified,
+        "flags" to current.flags)
     }
     else -> error("未知测试操作")
+  }
+}
+
+internal fun validateFault(op: String, rel: String) {
+  when (op) {
+    "short", "pause", "lowSpace" -> require(rel in listOf("试验书/正文/第1章.md", "资料/笔记.md", "大稿.md"))
+    "partialQuery", "timeoutQuery", "lateQuery", "pauseRename", "failQuery" ->
+      require(rel in listOf("资料", "资料/笔记.md", "随笔.md"))
+    "pauseCreate" -> require(rel == "D4-interrupt.md" || rel == "D4-folder")
+    else -> error("未知验证操作")
   }
 }

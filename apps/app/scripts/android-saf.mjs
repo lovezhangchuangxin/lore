@@ -12,6 +12,9 @@ assert.match(
   /^content:\/\/com\.android\.externalstorage\.documents\/tree\/primary%3ALoreSAF-[a-zA-Z0-9-]+$/,
 );
 assert.ok(["inspect", "seed", "external", "short", "pause", "revoke"].includes(op));
+if (op !== "inspect") {
+  assert.match(vaultPath, /%3ALoreSAF-D4-/, "只能对本轮新建的独立测试目录注入故障或写样本");
+}
 if (op === "external") assert.ok(text, "请指定外部版本的测试正文");
 
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", timeout: 10000 }).trim();
@@ -75,6 +78,11 @@ try {
     );
     assert.ok(tree.documents.some((f) => f.relPath === "随笔.md"));
     for (const relPath of [chapter, "试验书/正文/第一卷/第2章.md", "资料/笔记.md", "随笔.md"]) {
+      const digest = await invoke("saf_probe", { op: "digest", vaultPath, relPath });
+      if (digest.length > 65536) {
+        console.log(relPath, digest.length, digest.hash);
+        continue;
+      }
       const file = await invoke("saf_probe", { op: "inspect", vaultPath, relPath });
       const bytes = Buffer.from(file.data, "base64");
       console.log(relPath, bytes.length, JSON.stringify(bytes.toString()), file.data);

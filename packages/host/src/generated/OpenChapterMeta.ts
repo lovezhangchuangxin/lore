@@ -13,4 +13,4 @@ kind: string, encoding: string, newline: NewlineKind, bom: boolean,
 /**
  * True when decoding lost bytes or produced NUL/replacement characters.
  */
-lossy: boolean, mtimeMs: number, hash: string, };
+lossy: boolean, mtimeMs: number, hash: string, providerIdentity?: string, };

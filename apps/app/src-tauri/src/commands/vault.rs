@@ -10,7 +10,7 @@ fn open_frame(vault_path: &str, rel_path: &str) -> Result<Vec<u8>, CommandError>
     let root = Path::new(vault_path);
     let (path, kind) = resolve_content_path(root, rel_path)?;
     let file = read_text_file(&path)?;
-    super::encode_frame(rel_path, kind, file)
+    super::encode_frame(rel_path, kind, file, None)
 }
 
 #[tauri::command]

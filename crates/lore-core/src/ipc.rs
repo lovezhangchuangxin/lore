@@ -21,4 +21,8 @@ pub struct OpenChapterMeta {
     #[ts(type = "number")]
     pub mtime_ms: i64,
     pub hash: String,
+    // Opaque provider document identity for guarded SAF saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_identity: Option<String>,
 }
