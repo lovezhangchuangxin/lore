@@ -4,7 +4,8 @@ import {
   type CreateResult,
   type HostBridge,
   type ImportReport,
-  type TreeResult,
+  type VaultTree,
+  type SaveResult,
 } from "@loreapp/host";
 import type { DocumentsService } from "@loreapp/kernel";
 import type { DocumentId, DocumentStatus } from "@loreapp/mod-api";
@@ -21,7 +22,14 @@ export interface VaultActionsDeps {
   readonly bridge: HostBridge;
   readonly documents: Pick<
     DocumentsService,
-    "waitForPendingOpens" | "withClosedPaths" | "snapshot" | "save" | "close" | "open" | "activate"
+    | "getDiskVersion"
+    | "waitForPendingOpens"
+    | "withClosedPaths"
+    | "snapshot"
+    | "save"
+    | "close"
+    | "open"
+    | "activate"
   >;
   readonly editorCore: Pick<EditorCore, "flushPendingChanges">;
   readonly state: VaultState;
@@ -31,7 +39,7 @@ export interface VaultActionsDeps {
 
 type CreatedEntry = CreateResult & { report?: ImportReport };
 /** A missing destination leaves the path unchanged. null means deletion. */
-type ChangedEntry = TreeResult & { relPath?: string | null };
+type ChangedEntry = { relPath?: string | null; tree?: VaultTree };
 
 function uncertain(error: unknown, vault: AttachedVault): error is HostError {
   return (
@@ -169,12 +177,13 @@ export function createVaultActions(deps: VaultActionsDeps) {
     return true;
   }
 
-  function changeEntry(
-    what: string,
+  function changePath(
+    operation: "重命名" | "删除" | "修改章节标题",
     target: string,
-    change: (vault: AttachedVault) => Promise<ChangedEntry>,
+    change: (vault: AttachedVault, version?: SaveResult) => Promise<ChangedEntry>,
+    destinations: readonly string[] = [],
   ): Promise<boolean> {
-    return runMutation(what, async (vault) => {
+    return runMutation(operation, async (vault) => {
       await documents.waitForPendingOpens((id) => pathAffected(id, target));
       if (current.value !== vault) return false;
       await editorCore.flushPendingChanges();
@@ -183,6 +192,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
       const affected = tabs.filter((tab) => pathAffected(tab.id, target));
       if (!(await saveAffected(vault, affected))) return false;
 
+      const version = documents.getDiskVersion(target);
       return sessions.deferPersistence(async () => {
         // Until the host confirms a new path, any failure restores the old one.
         let destination: string | null = target;
@@ -196,11 +206,33 @@ export function createVaultActions(deps: VaultActionsDeps) {
             errorMessage.value = "有标签未能关闭，已取消操作。";
             return false;
           }
-          const result = await change(vault);
+          const result = await documents.withClosedPaths(
+            (id) =>
+              pathAffected(id, target) ||
+              (requiresExplicitOverwrite(vault.path) &&
+                destinations.some((candidate) => pathAffected(id, candidate))),
+            () => {
+              if (current.value !== vault) throw new Error(`书库已变更，已取消${operation}。`);
+              return change(vault, version);
+            },
+            operation,
+          );
           if (current.value !== vault) return false;
-          if (result.relPath !== undefined) destination = result.relPath;
-          state.applyTree(result.tree);
-          if (result.relPath !== undefined) pathChange.value = { from: target, to: destination };
+          if (result.relPath !== undefined) {
+            destination = result.relPath;
+            pathChange.value = { from: target, to: destination };
+          }
+          // The local command has committed. Only the SAF provider already
+          // returns the tree it verified as part of the operation.
+          try {
+            const tree = result.tree ?? (await bridge.scanVault(vault.path));
+            if (current.value !== vault) return false;
+            state.applyTree(tree);
+          } catch (error) {
+            if (current.value !== vault) return false;
+            errorMessage.value =
+              operation + "已完成，列表刷新失败，请刷新书库。" + errorText(error);
+          }
           return true;
         } catch (error) {
           // Reopening the old name could attach a different document to this tab.
@@ -213,27 +245,6 @@ export function createVaultActions(deps: VaultActionsDeps) {
         }
       });
     });
-  }
-
-  function changePath(
-    operation: "重命名" | "删除",
-    target: string,
-    change: (vault: AttachedVault) => Promise<ChangedEntry>,
-    destinations: readonly string[] = [],
-  ): Promise<boolean> {
-    return changeEntry(operation, target, (vault) =>
-      documents.withClosedPaths(
-        (id) =>
-          pathAffected(id, target) ||
-          (requiresExplicitOverwrite(vault.path) &&
-            destinations.some((destination) => pathAffected(id, destination))),
-        () => {
-          if (current.value !== vault) throw new Error(`书库已变更，已取消${operation}。`);
-          return change(vault);
-        },
-        operation,
-      ),
-    );
   }
 
   async function pickImportFile(kind: "book" | "document"): Promise<string | null> {
@@ -325,15 +336,18 @@ export function createVaultActions(deps: VaultActionsDeps) {
       );
     },
     renameChapterTitle(relPath: string, title: string) {
-      return changeEntry("修改章节标题", relPath, ({ path }) =>
-        bridge.renameChapterTitle(path, relPath, title),
-      );
+      return changePath("修改章节标题", relPath, async (vault, version) => {
+        const { mtimeMs, hash } = version ?? (await bridge.openFile(vault.path, relPath)).meta;
+        if (current.value !== vault) throw new Error("书库已变更，已取消修改章节标题。");
+        await bridge.renameChapterTitle(vault.path, relPath, title, { mtimeMs, hash });
+        return {};
+      });
     },
     deleteEntry(relPath: string) {
-      return changePath("删除", relPath, async ({ path }) => ({
-        ...(await bridge.deleteEntry(path, relPath)),
-        relPath: null,
-      }));
+      return changePath("删除", relPath, async ({ path }) => {
+        await bridge.deleteEntry(path, relPath);
+        return { relPath: null };
+      });
     },
   };
 }

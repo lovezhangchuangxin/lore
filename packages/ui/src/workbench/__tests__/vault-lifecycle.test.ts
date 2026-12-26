@@ -301,6 +301,7 @@ describe("workbench vault lifecycle", () => {
     });
     await documents.open(CHAPTER_A);
     documents.updateContent(CHAPTER_A, "清理日志");
+    await vi.waitFor(() => expect(host.calls.recoveryWrites).toHaveLength(1));
     await documents.close(CHAPTER_A);
     await documents.open(CHAPTER_B);
     documents.updateContent(CHAPTER_B, "保存中");
@@ -314,7 +315,6 @@ describe("workbench vault lifecycle", () => {
     documents.closeAll();
     host.bridge.deleteEntry = vi.fn(async () => {
       await deleting.promise;
-      return { tree: { ...TREE, books: [] } };
     });
     const guard = vi.spyOn(documents, "withClosedPaths");
     const action = store.deleteEntry("示例书");
@@ -365,8 +365,9 @@ describe("workbench vault lifecycle", () => {
       await clearing.promise;
       return true;
     });
-    host.bridge.deleteEntry = vi.fn(async () => ({ tree: TREE }));
+    host.bridge.deleteEntry = vi.fn(async () => undefined);
     documents.updateContent(CHAPTER_A, "待保存");
+    await vi.waitFor(() => expect(host.calls.recoveryWrites).toHaveLength(1));
     const deleting = store.deleteEntry(CHAPTER_A);
     await vi.waitFor(() => expect(clear).toHaveBeenCalledOnce());
     await store.dispose();

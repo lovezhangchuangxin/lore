@@ -16,6 +16,8 @@ pub enum VaultError {
     InvalidName(String),
     #[error("unsupported format: {0}")]
     UnsupportedFormat(String),
+    #[error("{0}")]
+    Conflict(String),
     #[error("needs normalization: {0}")]
     NeedsNormalization(String),
     #[error("{0}")]
@@ -41,7 +43,7 @@ impl VaultError {
             VaultError::InvalidName(_) => "invalid-name",
             VaultError::UnsupportedFormat(_) => "unsupported-format",
             VaultError::NeedsNormalization(_) => "needs-normalization",
-            VaultError::Core(CoreError::Conflict { .. }) => "conflict",
+            VaultError::Conflict(_) | VaultError::Core(CoreError::Conflict { .. }) => "conflict",
             VaultError::Core(err) => err.code(),
         }
     }

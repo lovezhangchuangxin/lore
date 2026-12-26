@@ -64,17 +64,16 @@ export class OpenDocument {
     this.disk = disk;
     this.text = disk.content;
     this.notify = notify;
-    this.recovery = new RecoveryLog(
-      store,
-      id,
-      log,
-      () => this.disk.content,
-      () => this.notify(this, "change"),
+    this.recovery = new RecoveryLog(store, id, log, disk.content, () =>
+      this.notify(this, "change"),
     );
   }
 
   get content(): string {
     return this.text;
+  }
+  get diskVersion() {
+    return { mtimeMs: this.disk.mtimeMs, hash: this.disk.hash };
   }
   get kind() {
     return this.disk.kind;
@@ -126,7 +125,7 @@ export class OpenDocument {
       saveError: this.failure?.message ?? null,
       conflict: this.failure?.conflict ?? false,
       pending: this.decision?.kind ?? null,
-      recovery: this.store.requiresExplicitOverwrite && dirty ? null : this.recovery.prompt,
+      recovery: dirty ? null : this.recovery.prompt,
       recoveryError: this.recovery.error,
     });
   }
@@ -258,7 +257,6 @@ export class OpenDocument {
       lossy: false,
     };
     this.phase = { kind: "idle", failure: null, decision: null };
-    if (!this.dirty) this.recovery.take();
     this.recovery.sync(this.dirty ? this.text : null);
     this.scheduleSave();
     this.notify(this, "saved");
@@ -307,7 +305,7 @@ export class OpenDocument {
 
   resolveRecovery(restore: boolean): void {
     // A deferred prompt cannot replace newer edits or join a save already in flight.
-    if (this.store.requiresExplicitOverwrite && this.dirty) return;
+    if (this.dirty) return;
     const log = this.recovery.take();
     if (!log) return;
     if (restore) {

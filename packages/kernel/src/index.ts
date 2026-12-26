@@ -27,6 +27,7 @@ export type {
   SaveDocumentInput,
   StoredDocument,
   StoredRecovery,
+  RecoveryRecords,
 } from "./documents/store";
 export {
   EditorService,

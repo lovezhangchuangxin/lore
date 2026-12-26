@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { DocumentId, DocumentStatus } from "@loreapp/mod-api";
+import type { DocumentId, DocumentStatus, DocumentRecovery } from "@loreapp/mod-api";
 
-import { Kernel, type DocumentStore, type SaveDocumentInput, type StoredRecovery } from "../index";
+import { Kernel, type DocumentStore, type SaveDocumentInput } from "../index";
 
 interface FakeFile {
   content: string;
@@ -16,7 +16,8 @@ interface FakeFile {
 interface FakeStore extends DocumentStore {
   readonly saved: SaveDocumentInput[];
   files: Record<string, Required<FakeFile>>;
-  logs: Record<string, StoredRecovery>;
+  logs: Record<string, DocumentRecovery>;
+  records: Map<string, DocumentRecovery>;
   cleared: string[];
   written: Array<{ relPath: string; content: string }>;
   conflictNext: boolean;
@@ -28,7 +29,7 @@ function hashOf(content: string): string {
 
 function createStore(
   initial: Record<string, FakeFile>,
-  logs: Record<string, StoredRecovery> = {},
+  logs: Record<string, DocumentRecovery> = {},
 ): FakeStore {
   const files: Record<string, Required<FakeFile>> = {};
   for (const [path, file] of Object.entries(initial)) {
@@ -41,7 +42,9 @@ function createStore(
       mtimeMs: file.mtimeMs ?? 1000,
     };
   }
+  const records = new Map(Object.entries(logs));
   const store: FakeStore = {
+    records,
     saved: [],
     files,
     logs: { ...logs },
@@ -91,8 +94,13 @@ function createStore(
       return { mtimeMs, hash: hashOf(input.content) };
     },
     async readRecovery(relPath) {
-      const log = store.logs[relPath];
-      return log ? { ...log } : null;
+      return {
+        warnings: [],
+        records: [...records]
+          .filter(([key]) => key === relPath || key.startsWith(relPath + "#"))
+          .toReversed()
+          .map(([token, draft]) => ({ token, draft })),
+      };
     },
     async writeRecovery(relPath, content) {
       store.written.push({ relPath, content });
@@ -104,10 +112,19 @@ function createStore(
         fromOtherDevice: false,
         stale: false,
       };
+      const token = relPath + "#" + store.written.length;
+      records.set(token, store.logs[relPath]!);
+      return token;
     },
-    async clearRecovery(relPath) {
+    async clearRecovery(relPath, token) {
       store.cleared.push(relPath);
-      delete store.logs[relPath];
+      if (token === null) records.clear();
+      else records.delete(token);
+      const remaining = [...records]
+        .toReversed()
+        .find(([key]) => key === relPath || key.startsWith(relPath + "#"));
+      if (remaining) store.logs[relPath] = remaining[1];
+      else delete store.logs[relPath];
     },
   };
   return store;
@@ -163,7 +180,7 @@ function compositionGuard() {
   };
 }
 
-function recoveryOf(overrides: Partial<StoredRecovery> = {}): StoredRecovery {
+function recoveryOf(overrides: Partial<DocumentRecovery> = {}): DocumentRecovery {
   return {
     content: "恢复的正文",
     savedAtMs: 1_700_000_000_000,
@@ -193,7 +210,7 @@ describe("DocumentsService recovery logs and external changes", () => {
     const write = store.writeRecovery!.bind(store);
     store.writeRecovery = async (id, text) => {
       if (text === "上一次") await held;
-      await write(id, text);
+      return write(id, text);
     };
     documents.updateContent(CHAPTER_A, "上一次");
     await vi.advanceTimersByTimeAsync(400);
@@ -239,16 +256,17 @@ describe("DocumentsService recovery logs and external changes", () => {
     });
     const clear = store.clearRecovery!.bind(store);
     let holdNext = true;
-    store.clearRecovery = async (id) => {
+    store.clearRecovery = async (id, token) => {
       if (holdNext) {
         holdNext = false;
         clearStarted();
         await held;
       }
-      await clear(id);
+      await clear(id, token);
     };
 
     documents.updateContent(CHAPTER_A, "旧版本");
+    await vi.advanceTimersByTimeAsync(400);
     expect(await documents.save(CHAPTER_A)).toBe(true);
     await started;
     // The saved draft's original deadline falls inside the next edit's debounce.
@@ -256,7 +274,7 @@ describe("DocumentsService recovery logs and external changes", () => {
     documents.updateContent(CHAPTER_A, "新草稿");
     releaseClear();
     await vi.advanceTimersByTimeAsync(399);
-    expect(store.written).toEqual([]);
+    expect(store.written).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(store.logs[CHAPTER_A]?.content).toBe("新草稿");
 
@@ -285,9 +303,9 @@ describe("DocumentsService recovery logs and external changes", () => {
       releaseClear = resolve;
     });
     const clear = store.clearRecovery!.bind(store);
-    store.clearRecovery = async (id) => {
+    store.clearRecovery = async (id, token) => {
       await held;
-      await clear(id);
+      await clear(id, token);
     };
     const open = vi.fn(store.open.bind(store));
     store.open = open;
@@ -328,9 +346,9 @@ describe("DocumentsService recovery logs and external changes", () => {
       release = resolve;
     });
     const clear = store.clearRecovery!.bind(store);
-    store.clearRecovery = async (id) => {
+    store.clearRecovery = async (id, token) => {
       await held;
-      await clear(id);
+      await clear(id, token);
     };
     const prompts: string[] = [];
     documents.subscribe(({ tabs }) => {
@@ -360,13 +378,14 @@ describe("DocumentsService recovery logs and external changes", () => {
       "读取恢复日志失败",
     );
 
-    // The log is read once more before the first write. Still unreadable, the draft
-    // in the editor wins and the stale read error is gone.
+    // A new independent record cannot settle a previous read failure.
     documents.updateContent(CHAPTER_A, "本地新稿");
     await vi.advanceTimersByTimeAsync(400);
     await flushMicrotasks();
     expect(store.written).toEqual([{ relPath: CHAPTER_A, content: "本地新稿" }]);
-    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recoveryError).toBeNull();
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recoveryError).toContain(
+      "unsupported format",
+    );
 
     // From then on the log follows the edits like any other.
     documents.updateContent(CHAPTER_A, "本地新稿，再改");
@@ -376,7 +395,7 @@ describe("DocumentsService recovery logs and external changes", () => {
     await kernel.dispose();
   });
 
-  it("treats a log that already matches the file as settled once its log can be read", async () => {
+  it("keeps a matching log independent on a successful retry", async () => {
     vi.useFakeTimers();
     const { kernel, documents } = setup();
     const store = createStore(
@@ -402,7 +421,8 @@ describe("DocumentsService recovery logs and external changes", () => {
     await vi.advanceTimersByTimeAsync(400);
     await flushMicrotasks();
 
-    // The log only says what the file already says: nothing to ask, the draft replaces it.
+    // A pending decision stays hidden during edits.
+    expect(store.records.size).toBe(2);
     expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recovery).toBeNull();
     expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recoveryError).toBeNull();
     expect(store.written).toEqual([{ relPath: CHAPTER_A, content: "本地新稿" }]);
@@ -459,12 +479,14 @@ describe("DocumentsService recovery logs and external changes", () => {
     await vi.advanceTimersByTimeAsync(400);
     await flushMicrotasks();
 
-    // The second read found another draft: it is the user's to decide, not ours to replace.
-    const status = statusOf(documents.snapshot().tabs, CHAPTER_A);
-    expect(status.recovery?.content).toBe("另一份草稿");
-    expect(status.recoveryError).toBeNull();
-    expect(store.written).toEqual([]);
+    // A retry can discover another draft, but cannot replace active edits.
+    expect(documents.snapshot().tabs[0]?.recovery).toBeNull();
+    expect(store.records.size).toBe(2);
+    documents.restoreRecovery(CHAPTER_A);
+    expect(documents.getText(CHAPTER_A)).toBe("本地新稿");
+    await vi.advanceTimersByTimeAsync(2000);
     expect(store.logs[CHAPTER_A]?.content).toBe("另一份草稿");
+    expect(documents.snapshot().tabs[0]?.recovery?.content).toBe("另一份草稿");
     await kernel.dispose();
   });
 
@@ -528,7 +550,7 @@ describe("DocumentsService recovery logs and external changes", () => {
     oldStore.writeRecovery = async (id, content) => {
       oldWriteStarted();
       await oldWriteGate;
-      await writeOld(id, content);
+      return writeOld(id, content);
     };
 
     documents.attachVault("/old", oldStore);
@@ -661,7 +683,7 @@ describe("DocumentsService recovery logs and external changes", () => {
     const preserve = vi.fn<NonNullable<DocumentStore["writeRecovery"]>>(
       async (id, text, archive) => {
         if (archive) await pending;
-        await write(id, text);
+        return write(id, text);
       },
     );
     documents.attachVault("content://provider/tree/1", {
@@ -709,7 +731,7 @@ describe("DocumentsService recovery logs and external changes", () => {
         requiresExplicitOverwrite: true,
         writeRecovery: async (id, text) => {
           if (text === "待写") await waiting;
-          await store.writeRecovery!(id, text);
+          return store.writeRecovery!(id, text);
         },
       });
       await documents.open(CHAPTER_A);
@@ -774,7 +796,7 @@ describe("DocumentsService recovery logs and external changes", () => {
       requiresExplicitOverwrite: true,
       clearRecovery: async (id) => {
         await cleanup;
-        await store.clearRecovery!(id);
+        await store.clearRecovery!(id, null);
       },
       save,
     });
@@ -1014,8 +1036,9 @@ describe("DocumentsService recovery logs and external changes", () => {
     documents.updateContent(CHAPTER_A, "本地新编辑");
     await vi.advanceTimersByTimeAsync(400);
     await flushMicrotasks();
-    expect(store.written).toHaveLength(0);
-    expect(store.logs[CHAPTER_A]?.content).toBe("另一台设备的草稿");
+    expect(store.records.size).toBe(2);
+    expect(store.records.get(CHAPTER_A)?.content).toBe("另一台设备的草稿");
+    expect(store.logs[CHAPTER_A]?.content).toBe("本地新编辑");
 
     // A conflicting external change must not overwrite it either.
     store.files[CHAPTER_A] = {
@@ -1030,8 +1053,9 @@ describe("DocumentsService recovery logs and external changes", () => {
     await flushMicrotasks();
     expect(statusOf(documents.snapshot().tabs, CHAPTER_A).saveState).toBe("error");
     expect(documents.getText(CHAPTER_A)).toBe("本地新编辑");
-    expect(store.written).toHaveLength(0);
-    expect(store.logs[CHAPTER_A]?.content).toBe("另一台设备的草稿");
+    expect(store.records.size).toBe(2);
+    expect(store.records.get(CHAPTER_A)?.content).toBe("另一台设备的草稿");
+    expect(store.logs[CHAPTER_A]?.content).toBe("本地新编辑");
 
     // Discarding the conflicting local edits keeps the discovered log.
     await documents.close(CHAPTER_A);
@@ -1040,11 +1064,117 @@ describe("DocumentsService recovery logs and external changes", () => {
     await flushMicrotasks();
     expect(documents.snapshot().tabs).toHaveLength(0);
     expect(store.logs[CHAPTER_A]?.content).toBe("另一台设备的草稿");
-    expect(store.cleared).toHaveLength(0);
+    expect(store.records.size).toBe(1);
     await kernel.dispose();
   });
 
-  it("clears a stale log automatically only when its text already matches disk", async () => {
+  it("keeps the latest edit and deferred originals across a slow save, conflict and vault switch", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore(
+      { [CHAPTER_A]: { content: "原文" } },
+      { [CHAPTER_A]: recoveryOf({ content: "未决旧稿" }) },
+    );
+    const save = store.save.bind(store);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    store.save = async (input) => {
+      if (input.content === "第一稿") await held;
+      else throw { code: "conflict", message: "文件已被改写" };
+      return save(input);
+    };
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.dismissRecovery(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "第一稿");
+    await vi.advanceTimersByTimeAsync(400);
+    const saving = documents.save(CHAPTER_A);
+    await flushMicrotasks();
+    documents.updateContent(CHAPTER_A, "保存期间的新稿");
+    await vi.advanceTimersByTimeAsync(400);
+    release();
+    expect(await saving).toBe(false);
+    await flushMicrotasks();
+    expect(store.files[CHAPTER_A]?.content).toBe("第一稿");
+    expect([...store.records.values()].map((item) => item.content)).toEqual([
+      "未决旧稿",
+      "保存期间的新稿",
+    ]);
+    documents.detachVault();
+    documents.attachVault("/other", createStore({ [CHAPTER_A]: { content: "其他书库" } }));
+    await documents.open(CHAPTER_A);
+    expect(documents.snapshot().tabs[0]?.recovery).toBeNull();
+    documents.detachVault();
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    expect(documents.snapshot().tabs[0]?.recovery?.content).toBe("保存期间的新稿");
+    documents.dismissRecovery(CHAPTER_A);
+    expect(documents.snapshot().tabs[0]?.recovery?.content).toBe("未决旧稿");
+    documents.discardRecovery(CHAPTER_A);
+    await flushMicrotasks();
+    expect([...store.records.values()].map((item) => item.content)).toEqual(["保存期间的新稿"]);
+    await kernel.dispose();
+  });
+
+  it("preserves an unreadable record warning after writing and cleaning an independent draft", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    store.readRecovery = async () => ({ records: [], warnings: ["未知版本，原件已保留"] });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "新草稿");
+    await vi.advanceTimersByTimeAsync(400);
+    expect(store.records.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(store.records.size).toBe(0);
+    expect(documents.snapshot().tabs[0]).toMatchObject({
+      saveState: "saved",
+      recoveryError: "未知版本，原件已保留",
+    });
+    await kernel.dispose();
+  });
+
+  it("retires a stale receipt permanently while still clearing later owned drafts", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    const clear = store.clearRecovery!.bind(store);
+    const attempts: (string | null)[] = [];
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "本地");
+    await vi.advanceTimersByTimeAsync(400);
+    const [first] = store.records.keys();
+    store.clearRecovery = async (path, token) => {
+      attempts.push(token);
+      if (token === first) throw { code: "conflict", message: "草稿已被替换" };
+      await clear(path, token);
+    };
+    documents.updateContent(CHAPTER_A, "继续输入");
+    await vi.advanceTimersByTimeAsync(2400);
+    expect(attempts.filter((token) => token === first)).toHaveLength(1);
+    expect([...store.records.keys()]).toEqual([first]);
+    expect(documents.snapshot().tabs[0]?.recoveryError).toContain("草稿已被替换");
+    expect(store.files[CHAPTER_A]?.content).toBe("继续输入");
+    await kernel.dispose();
+  });
+
+  it("never sends a local clear without a receipt even after an immediate save", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "立即保存");
+    expect(await documents.save(CHAPTER_A)).toBe(true);
+    await flushMicrotasks();
+    expect(store.cleared).toEqual([]);
+    await kernel.dispose();
+  });
+
+  it("does not infer ownership from matching disk text or time", async () => {
     vi.useFakeTimers();
     const { kernel, documents } = setup();
     const store = createStore(
@@ -1060,9 +1190,9 @@ describe("DocumentsService recovery logs and external changes", () => {
     documents.attachVault("/vault", store);
     await documents.open(CHAPTER_A);
     await flushMicrotasks();
-    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recovery).toBeNull();
-    expect(store.logs[CHAPTER_A]).toBeUndefined();
-    expect(store.cleared).toEqual([CHAPTER_A]);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recovery?.content).toBe("磁盘内容");
+    expect(store.logs[CHAPTER_A]).toBeDefined();
+    expect(store.cleared).toEqual([]);
     await kernel.dispose();
   });
 
@@ -1320,7 +1450,7 @@ describe("DocumentsService recovery logs and external changes", () => {
         failWrite = false;
         throw new Error("disk full");
       }
-      await baseWrite(relPath, content);
+      return baseWrite(relPath, content);
     };
     documents.updateContent(CHAPTER_A, "本地改");
     await vi.advanceTimersByTimeAsync(400);
@@ -1338,12 +1468,12 @@ describe("DocumentsService recovery logs and external changes", () => {
 
     const baseClear = store.clearRecovery!.bind(store);
     let failClear = true;
-    store.clearRecovery = async (relPath) => {
+    store.clearRecovery = async (relPath, token) => {
       if (failClear) {
         failClear = false;
         throw new Error("clear denied");
       }
-      return baseClear(relPath);
+      return baseClear(relPath, token);
     };
     await vi.advanceTimersByTimeAsync(2000);
     await flushMicrotasks();

@@ -20,7 +20,7 @@ export interface DocumentEncoding {
   readonly lossy: boolean;
 }
 
-/** A recovery log found on disk that differs from the file currently open. */
+/** One recovery record awaiting a decision. */
 export interface DocumentRecovery {
   readonly content: string;
   readonly savedAtMs: number;
@@ -56,7 +56,7 @@ export interface DocumentStatus extends DocumentEncoding {
    */
   readonly conflict: boolean;
   readonly pending: DocumentPending | null;
-  /** Pending recovery log that differs from disk, awaiting a user decision. */
+  /** The next undecided draft. Hidden while the editor has unsaved changes. */
   readonly recovery: DocumentRecovery | null;
   /** Last recovery-log read / write / clear failure; local text is still in the editor. */
   readonly recoveryError: string | null;

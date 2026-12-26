@@ -81,11 +81,11 @@ fn atomic_write_checks_mtime_and_normalizes() {
     fs::write(&path, "old").unwrap();
     let opened = read_text_file(&path).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(5));
-    let saved = write_text_atomic(&path, "新内容\r\n第二行", Some(opened.mtime_ms)).unwrap();
+    let saved = write_text_atomic(&path, "新内容\r\n第二行", Some(&opened.version())).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "新内容\n第二行");
     assert_eq!(saved.mtime_ms, mtime_ms(&path).unwrap());
     // A second write with the stale mtime is a conflict.
-    let conflict = write_text_atomic(&path, "x", Some(opened.mtime_ms)).unwrap_err();
+    let conflict = write_text_atomic(&path, "x", Some(&opened.version())).unwrap_err();
     assert!(matches!(conflict, crate::CoreError::Conflict { .. }));
     fs::remove_dir_all(dir).unwrap();
 }
@@ -230,25 +230,22 @@ fn hash_catches_same_mtime_content_changes_and_allows_matching_hash() {
         .unwrap();
     drop(file);
     assert_eq!(mtime_ms(&path).unwrap(), opened.mtime_ms);
-    let conflict =
-        write_text_atomic_checked(&path, "本地修改", Some(opened.mtime_ms), Some(&opened.hash))
-            .unwrap_err();
+    let conflict = write_text_atomic(&path, "本地修改", Some(&opened.version())).unwrap_err();
     assert!(matches!(conflict, crate::CoreError::Conflict { .. }));
     assert_eq!(fs::read_to_string(&path).unwrap(), "外部修改");
 
     // Matching hash and mtime succeeds.
-    let saved = write_text_atomic_checked(
+    let saved = write_text_atomic(
         &path,
         "本地修改\r\n第二行",
-        Some(opened.mtime_ms),
-        Some(&read_text_file(&path).unwrap().hash),
+        Some(&read_text_file(&path).unwrap().version()),
     )
     .unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "本地修改\n第二行");
     assert_eq!(saved.hash, read_text_file(&path).unwrap().hash);
 
     // The overwrite semantics skip both checks.
-    let overwrite = write_text_atomic_checked(&path, "覆盖", None, Some("stale-hash")).unwrap();
+    let overwrite = write_text_atomic(&path, "覆盖", None).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "覆盖");
     assert_eq!(overwrite.hash, read_text_file(&path).unwrap().hash);
     fs::remove_dir_all(dir).unwrap();
@@ -261,7 +258,7 @@ fn missing_file_on_save_is_a_conflict() {
     fs::write(&path, "old").unwrap();
     let opened = read_text_file(&path).unwrap();
     fs::remove_file(&path).unwrap();
-    let conflict = write_text_atomic(&path, "x", Some(opened.mtime_ms)).unwrap_err();
+    let conflict = write_text_atomic(&path, "x", Some(&opened.version())).unwrap_err();
     assert!(matches!(
         conflict,
         crate::CoreError::Conflict { actual_ms: 0, .. }

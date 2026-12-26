@@ -26,7 +26,7 @@ describe("recovery prompt UI", () => {
     expect(wrapper.text()).toContain("书房电脑");
     expect(wrapper.text()).toContain(formatRecoveryTime(recovery.savedAtMs));
     expect(wrapper.text()).toContain("早于磁盘文件当前的修改时间");
-    expect(wrapper.text()).toContain("磁盘内容之后已发生变化");
+    expect(wrapper.text()).toContain("继续编辑和保存都不会清理它");
 
     await wrapper.get("button.lore-primary-button").trigger("click");
     expect(wrapper.emitted("restore")).toHaveLength(1);

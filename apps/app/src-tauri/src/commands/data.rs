@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lore_vault::{
-    DEFAULT_DEBOUNCE, RecoveryInfo, RecoveryLog, VaultChangedEvent, VaultRegistration, VaultWatcher,
+    DEFAULT_DEBOUNCE, RecoverySet, VaultChangedEvent, VaultRegistration, VaultWatcher,
 };
 use tauri::{Emitter, Manager};
 
@@ -75,7 +75,7 @@ pub async fn read_recovery(
     vault_path: String,
     vault_id: String,
     rel_path: String,
-) -> Result<Option<RecoveryInfo>, CommandError> {
+) -> Result<RecoverySet, CommandError> {
     let data = app_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         lore_vault::read_recovery(&data, Path::new(&vault_path), &vault_id, &rel_path)
@@ -92,7 +92,7 @@ pub async fn write_recovery(
     vault_id: String,
     rel_path: String,
     content: String,
-) -> Result<RecoveryLog, CommandError> {
+) -> Result<String, CommandError> {
     let data = app_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         lore_vault::write_recovery(
@@ -114,10 +114,11 @@ pub async fn clear_recovery(
     vault_path: String,
     vault_id: String,
     rel_path: String,
+    token: String,
 ) -> Result<bool, CommandError> {
     let data = app_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        lore_vault::clear_recovery(&data, Path::new(&vault_path), &vault_id, &rel_path)
+        lore_vault::clear_recovery(&data, Path::new(&vault_path), &vault_id, &rel_path, &token)
     })
     .await
     .map_err(join_error)?

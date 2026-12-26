@@ -12,7 +12,7 @@ fn legacy_log(path: &Path, rel: &str, kind: &str) {
 }
 
 #[test]
-fn book_volume_and_chapter_renames_keep_both_data_roots_and_legacy_drafts() {
+fn book_volume_and_chapter_renames_keep_both_data_roots_and_all_drafts() {
     let root = temp_vault("rename-book");
     let data = temp_vault("rename-data");
     create_book(&root, "书").unwrap();
@@ -20,13 +20,16 @@ fn book_volume_and_chapter_renames_keep_both_data_roots_and_legacy_drafts() {
     let old = "书/正文/卷/第1章.MD";
     let text = "# 保留标题\r\n正文";
     fs::write(root.join(old), text).unwrap();
-    let original = root.join("书/.lore/recovery/卷/第1章.MD.json");
-    // A previous version already renamed the book without updating the log.
-    legacy_log(&original, "更早的书名/正文/卷/第1章.MD", "chapter");
-    let before = fs::read(&original).unwrap();
-    let read = |rel| read_recovery(&data, &root, "v", rel).unwrap().unwrap();
+    let first = write_recovery(&data, &root, "v", old, "旧草稿").unwrap();
+    write_recovery(&data, &root, "v", old, "新草稿").unwrap();
+    let read = |rel| {
+        read_recovery(&data, &root, "v", rel)
+            .unwrap()
+            .records
+            .remove(0)
+            .info
+    };
     assert_eq!(read(old).log.rel_path, old);
-    assert_eq!(fs::read(&original).unwrap(), before);
     for rel in ["书/设定.md", "书/正文/卷/深层/文档.md", "书/正文/散章.md"] {
         fs::write(root.join(rel), "正文").unwrap();
         write_recovery(&data, &root, "v", rel, rel).unwrap();
@@ -50,20 +53,19 @@ fn book_volume_and_chapter_renames_keep_both_data_roots_and_legacy_drafts() {
     let new = "新书/正文/新卷/新_章.md";
     assert_eq!(result.rel_path, new);
     assert_eq!(fs::read_to_string(root.join(new)).unwrap(), text);
-    assert!(!root.join("新书/.lore/recovery/新卷/第1章.MD.json").exists());
-    let log = root.join("新书/.lore/recovery/新卷/新_章.md.json");
-    let value: serde_json::Value = serde_json::from_slice(&fs::read(&log).unwrap()).unwrap();
-    assert_eq!(value["version"], 2);
-    assert_eq!(value["extra"], true);
-    assert!(value.get("relPath").is_none());
-    let info = read(new);
-    assert_eq!(info.log.rel_path, new);
-    assert_eq!(info.log.content, "旧草稿\n原文");
-    assert_eq!(info.log.device_name, "旧电脑");
-    assert_eq!(info.log.saved_at_ms, 42);
-    assert!(info.from_other_device && info.stale);
-    assert!(clear_recovery(&data, &root, "v", new).unwrap());
-    assert!(!log.exists());
+    let directory = root.join("新书/.lore/recovery/新卷/.新_章.md");
+    let set = read_recovery(&data, &root, "v", new).unwrap();
+    assert_eq!(set.records.len(), 2);
+    assert!(clear_recovery(&data, &root, "v", new, &first).is_err());
+    let mut texts = Vec::new();
+    for entry in set.records {
+        assert_eq!(entry.info.log.rel_path, new);
+        texts.push(entry.info.log.content);
+        assert!(clear_recovery(&data, &root, "v", new, &entry.token).unwrap());
+    }
+    texts.sort();
+    assert_eq!(texts, ["新草稿", "旧草稿"]);
+    assert!(!directory.exists());
     fs::remove_dir_all(root).unwrap();
     fs::remove_dir_all(data).unwrap();
 }
@@ -76,7 +78,7 @@ fn document_subtree_rename_is_scoped_by_component_and_vault() {
     fs::create_dir_all(root.join("设定/子目录")).unwrap();
     let old = "设定/子目录/Notes.md";
     fs::write(root.join(old), "正文").unwrap();
-    legacy_log(&logs.join(format!("{old}.json")), old, "document");
+    write_recovery(&data, &root, "v", old, "旧草稿\n原文").unwrap();
     write_recovery(&data, &root, "other", old, "另一书库").unwrap();
     write_recovery(&data, &root, "v", "设定集/子目录/Notes.md", "旁支").unwrap();
     rename_entry(&data, &root, "v", "设定", "资料").unwrap();
@@ -85,15 +87,27 @@ fn document_subtree_rename_is_scoped_by_component_and_vault() {
     let read = |vault, rel| {
         read_recovery(&data, &root, vault, rel)
             .unwrap()
-            .unwrap()
+            .records
+            .remove(0)
+            .info
             .log
     };
     assert_eq!(result.rel_path, "资料/子目录/notes.md");
     assert_eq!(read("v", &result.rel_path).content, "旧草稿\n原文");
     assert_eq!(read("other", old).content, "另一书库");
     assert_eq!(read("v", "设定集/子目录/Notes.md").content, "旁支");
-    assert!(read_recovery(&data, &root, "v", old).unwrap().is_none());
-    assert!(clear_recovery(&data, &root, "v", &result.rel_path).unwrap());
+    assert!(
+        read_recovery(&data, &root, "v", old)
+            .unwrap()
+            .records
+            .is_empty()
+    );
+    let token = read_recovery(&data, &root, "v", &result.rel_path)
+        .unwrap()
+        .records
+        .remove(0)
+        .token;
+    assert!(clear_recovery(&data, &root, "v", &result.rel_path, &token).unwrap());
     assert!(!logs.join("资料").exists());
     fs::remove_dir_all(root).unwrap();
     fs::remove_dir_all(data).unwrap();
@@ -116,7 +130,10 @@ fn orphan_target_blocks_rename_even_without_a_source_log() {
         let read = |rel| {
             read_recovery(&data, &root, "v", rel)
                 .unwrap()
-                .map(|info| info.log.content)
+                .records
+                .into_iter()
+                .next()
+                .map(|entry| entry.info.log.content)
         };
         assert_eq!(read("b.md").as_deref(), Some("不能覆盖"));
         assert_eq!(read("a.md").as_deref(), source);
@@ -139,7 +156,12 @@ fn mismatched_and_unrecognized_chapter_logs_are_never_reassigned() {
         (rel, "document"),
     ] {
         legacy_log(&log, old, kind);
-        assert!(read_recovery(&data, &root, "v", rel).is_err());
+        assert!(
+            !read_recovery(&data, &root, "v", rel)
+                .unwrap()
+                .warnings
+                .is_empty()
+        );
         assert!(rename_entry(&data, &root, "v", rel, "新章").is_err());
     }
     for raw in ["{", r#"{"version":99}"#] {
@@ -166,7 +188,7 @@ fn unsupported_book_metadata_rolls_back_the_book_and_its_ordinary_logs() {
     assert_eq!(error.code(), "unsupported-format");
     assert_eq!(fs::read_to_string(marker).unwrap(), raw);
     assert!(!root.join("新书").exists());
-    assert!(data.join("recovery/v/旧书/笔记.md.json").is_file());
+    assert!(data.join("recovery/v/旧书/.笔记.md").is_dir());
     assert!(!data.join("recovery/v/新书").exists());
     fs::remove_dir_all(root).unwrap();
     fs::remove_dir_all(data).unwrap();

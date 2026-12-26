@@ -38,9 +38,9 @@ export interface MockState {
     vaultPath: string;
     relPath: string;
     content: string;
-    expectedMtimeMs?: number | null;
+    mode?: "overwrite" | { checked: { mtimeMs: number; hash: string } };
     overwrite?: boolean;
-    expectedHash: string | null;
+    expectedHash?: string | null;
     expectedIdentity?: string;
   }>;
   /** When set, the next save is refused the way Rust refuses a stale mtime. */
@@ -297,6 +297,11 @@ export async function installTauriMock(
       (window as unknown as { __loreMock: MockState }).__loreMock = state;
       const recoveryKey = (vaultPath: string, relPath: string): string =>
         `${vaultPath}\u0000${relPath}`;
+      const draftKey = (vault: string, path: string) =>
+        recoveryKey(vault, path) +
+        (vault.startsWith("content://") ? "" : "\u0000" + crypto.randomUUID());
+      const belongs = (key: string, vault: string, path: string) =>
+        key === recoveryKey(vault, path) || key.startsWith(recoveryKey(vault, path) + "\u0000");
       const providerVersions = new Map<string, number>();
       const providerIdentity = (vaultPath: string, relPath: string) => {
         if (!vaultPath.startsWith("content://")) return undefined;
@@ -402,7 +407,7 @@ export async function installTauriMock(
             deviceId: input.deviceId ?? state.deviceId,
             deviceName: input.deviceName ?? state.deviceName,
           };
-          state.recovery[recoveryKey(input.vaultPath, input.relPath)] = log;
+          state.recovery[draftKey(input.vaultPath, input.relPath)] = log;
           persistRecovery(state.recovery);
         },
       };
@@ -490,8 +495,8 @@ export async function installTauriMock(
         const affected = (path: string, from: string) =>
           path === from || path.startsWith(`${from}/`);
         const map = (path: string) => newPath + path.slice(oldPath.length);
-        const logs = Object.entries(state.recovery).filter(
-          ([key, log]) => key === recoveryKey(vault, log.relPath),
+        const logs = Object.entries(state.recovery).filter(([key, log]) =>
+          belongs(key, vault, log.relPath),
         );
         if (logs.some(([, log]) => affected(log.relPath, newPath))) {
           throw { code: "already-exists", message: "目标已有恢复日志" };
@@ -499,7 +504,7 @@ export async function installTauriMock(
         for (const [key, log] of logs) {
           if (!affected(log.relPath, oldPath)) continue;
           const relPath = map(log.relPath);
-          state.recovery[recoveryKey(vault, relPath)] = { ...log, relPath };
+          state.recovery[draftKey(vault, relPath)] = { ...log, relPath };
           delete state.recovery[key];
         }
         persistRecovery(state.recovery);
@@ -690,13 +695,21 @@ export async function installTauriMock(
             case "read_recovery": {
               const vaultPath = String(args.vaultPath);
               const relPath = String(args.relPath);
-              const log = state.recovery[recoveryKey(vaultPath, relPath)];
-              if (!log) return null;
-              const fromOtherDevice = log.deviceId !== state.deviceId;
-              const meta = metas[vaultPath]?.[relPath];
-              const diskMtime = meta?.mtimeMs ?? 1000;
-              const stale = log.savedAtMs <= diskMtime;
-              return { log, fromOtherDevice, stale };
+              const diskMtime = metas[vaultPath]?.[relPath]?.mtimeMs ?? 1000;
+              const records = Object.entries(state.recovery)
+                .filter(([key]) => belongs(key, vaultPath, relPath))
+                .map(([key, log]) => ({
+                  token: JSON.stringify([key, log]),
+                  info: {
+                    log,
+                    fromOtherDevice: log.deviceId !== state.deviceId,
+                    stale: log.savedAtMs <= diskMtime,
+                  },
+                }))
+                .toSorted((a, b) => b.info.log.savedAtMs - a.info.log.savedAtMs);
+              return vaultPath.startsWith("content://")
+                ? (records[0]?.info ?? null)
+                : { records, warnings: [] };
             }
             case "write_recovery": {
               const vaultPath = String(args.vaultPath);
@@ -710,12 +723,25 @@ export async function installTauriMock(
                 deviceId: state.deviceId,
                 deviceName: state.deviceName,
               };
-              state.recovery[recoveryKey(vaultPath, relPath)] = log;
+              const key = draftKey(vaultPath, relPath);
+              state.recovery[key] = log;
               persistRecovery(state.recovery);
-              return vaultPath.startsWith("content://") ? undefined : log;
+              return vaultPath.startsWith("content://") ? undefined : JSON.stringify([key, log]);
             }
             case "clear_recovery": {
-              const key = recoveryKey(String(args.vaultPath), String(args.relPath));
+              const vault = String(args.vaultPath);
+              const path = String(args.relPath);
+              const key = vault.startsWith("content://")
+                ? recoveryKey(vault, path)
+                : JSON.parse(String(args.token))[0];
+              if (
+                !belongs(key, vault, path) ||
+                (key in state.recovery &&
+                  !vault.startsWith("content://") &&
+                  JSON.stringify([key, state.recovery[key]]) !== args.token)
+              ) {
+                throw { code: "conflict", message: "恢复日志已被替换" };
+              }
               const existed = key in state.recovery;
               delete state.recovery[key];
               persistRecovery(state.recovery);
@@ -779,7 +805,6 @@ export async function installTauriMock(
               }
               const vaultPath = String(args.vaultPath);
               const relPath = String(args.relPath);
-              const expectedMtime = args.expectedMtimeMs as number | null | undefined;
               const expectedHash = args.expectedHash as string | null | undefined;
               if (args.expectedIdentity !== providerIdentity(vaultPath, relPath)) {
                 throw { code: "conflict", message: "文件身份已变化" };
@@ -789,12 +814,10 @@ export async function installTauriMock(
                 if (typeof args.overwrite !== "boolean" || expectedHash !== baseline) {
                   throw { code: "conflict", message: "file changed on disk" };
                 }
-              } else if (expectedMtime !== null && expectedMtime !== undefined) {
+              } else if (saved.mode !== "overwrite") {
                 const meta = metaFor(vaultPath, relPath);
-                if (meta.mtimeMs !== expectedMtime) {
-                  throw { code: "conflict", message: "file changed on disk" };
-                }
-                if (typeof expectedHash === "string" && meta.hash !== expectedHash) {
+                const baseline = saved.mode?.checked;
+                if (baseline?.mtimeMs !== meta.mtimeMs || baseline.hash !== meta.hash) {
                   throw { code: "conflict", message: "file changed on disk" };
                 }
               }
@@ -911,13 +934,21 @@ export async function installTauriMock(
               ) {
                 target.title = fileName.replace(/\.md$/i, "");
               }
-              return { tree: treeCopy(), relPath: newPath };
+              return vault.startsWith("content://")
+                ? { tree: treeCopy(), relPath: newPath }
+                : { relPath: newPath };
             }
             case "rename_chapter_title": {
               const relPath = String(args.relPath);
               const title = String(args.title);
               const file = files[relPath];
               if (!file) throw { code: "not-found", message: "chapter not found" };
+              const baseline = args.expected as { mtimeMs: number; hash: string };
+              const meta = metaFor(String(args.vaultPath), relPath);
+              if (baseline.mtimeMs !== meta.mtimeMs || baseline.hash !== meta.hash)
+                throw { code: "conflict", message: "章节已修改" };
+              meta.mtimeMs++;
+              meta.hash += "-title";
               const vaultOverlay = overlayFor(String(args.vaultPath));
               const current = contentAt(String(args.vaultPath), relPath, file.content);
               vaultOverlay[relPath] = current.startsWith("# ")
@@ -926,7 +957,7 @@ export async function installTauriMock(
               collectObjects(tree, (item) => {
                 if (item.relPath === relPath && item.title !== undefined) item.title = title;
               });
-              return { tree: treeCopy() };
+              return { mtimeMs: meta.mtimeMs, hash: meta.hash };
             }
             case "delete_entry": {
               const relPath = String(args.relPath);
@@ -939,7 +970,7 @@ export async function installTauriMock(
                   if (path === relPath || path.startsWith(`${relPath}/`)) delete overlay[path];
                 }
               }
-              return { tree: treeCopy() };
+              return null;
             }
             case "import_book_from_txt": {
               const name = String(args.name);

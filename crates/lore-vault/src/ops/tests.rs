@@ -3,6 +3,11 @@
 use super::*;
 use crate::test_support::temp_vault;
 
+fn retitle(root: &Path, rel: &str, title: &str) -> Result<SaveResult, VaultError> {
+    let expected = read_text_file(&root.join(rel))?.version();
+    rename_chapter_title(root, rel, title, &expected)
+}
+
 #[test]
 fn create_book_chapter_directory_document_and_rename_delete() {
     let root = temp_vault("ops");
@@ -52,8 +57,8 @@ fn create_book_chapter_directory_document_and_rename_delete() {
             .unwrap();
     assert_eq!(meta["title"], "长夜行");
 
-    let chapter_path = renamed_book
-        .tree
+    let chapter_path = scan_vault(&root)
+        .unwrap()
         .books
         .iter()
         .find(|book| book.rel_path == "长夜行")
@@ -61,9 +66,9 @@ fn create_book_chapter_directory_document_and_rename_delete() {
         .chapters[0]
         .rel_path
         .clone();
-    let title = rename_chapter_title(&root, &chapter_path, "初入").unwrap();
-    let renamed_book_summary = title
-        .tree
+    retitle(&root, &chapter_path, "初入").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let renamed_book_summary = tree
         .books
         .iter()
         .find(|book| book.rel_path == "长夜行")
@@ -84,20 +89,20 @@ fn overwrite_path_allows_missing_file_but_checks_parents_and_symlinks() {
     let file = root.join(&rel);
     fs::remove_file(&file).unwrap();
 
-    let (resolved, kind) = resolve_content_path_allow_missing(&root, &rel).unwrap();
-    assert_eq!(resolved, fs::canonicalize(&root).unwrap().join(&rel));
-    assert_eq!(kind, FileKind::Chapter);
+    let overwrite = |path: &str| save_content(&root, path, "重建", SaveMode::Overwrite);
+    overwrite(&rel).unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), "重建");
     // A missing parent directory cannot be recreated implicitly.
     assert!(matches!(
-        resolve_content_path_allow_missing(&root, "书/正文/不存在的卷/第2章.md"),
-        Err(VaultError::NotFound(_))
+        overwrite("书/正文/不存在的卷/第2章.md"),
+        Err(VaultError::Conflict(_))
     ));
     assert!(matches!(
-        resolve_content_path_allow_missing(&root, "书/正文/笔记.txt"),
+        overwrite("书/正文/笔记.txt"),
         Err(VaultError::UnsupportedFormat(_))
     ));
     assert!(matches!(
-        resolve_content_path_allow_missing(&root, "../逃逸.md"),
+        overwrite("../逃逸.md"),
         Err(VaultError::InvalidPath(_))
     ));
 
@@ -108,7 +113,7 @@ fn overwrite_path_allows_missing_file_but_checks_parents_and_symlinks() {
         fs::create_dir(&linked_dir).unwrap();
         std::os::unix::fs::symlink(&linked_dir, root.join("书/设定")).unwrap();
         assert!(matches!(
-            resolve_content_path_allow_missing(&root, "书/设定/逃逸.md"),
+            overwrite("书/设定/逃逸.md"),
             Err(VaultError::InvalidPath(_))
         ));
         fs::remove_dir_all(outside).unwrap();
@@ -168,14 +173,14 @@ fn chapter_title_rename_requires_normalized_encoding_and_keeps_conflict_check() 
     let path = root.join(rel);
     let (bytes, _, _) = encoding_rs::GB18030.encode("# 旧标题\r\n正文");
     fs::write(&path, &bytes[..]).unwrap();
-    let attempted = rename_chapter_title(&root, rel, "新标题");
+    let attempted = retitle(&root, rel, "新标题");
     assert!(matches!(attempted, Err(VaultError::NeedsNormalization(_))));
     assert_eq!(fs::read(&path).unwrap(), bytes.as_ref());
 
     fs::write(&path, "# 旧标题\n正文").unwrap();
     fs::write(root.join("书/正文/第2章.md"), "# 其他").unwrap();
-    let result = rename_chapter_title(&root, rel, "新标题").unwrap();
-    assert_eq!(result.tree.books[0].chapters[0].title, "新标题");
+    let result = retitle(&root, rel, "新标题").unwrap();
+    assert_eq!(result, read_text_file(&path).unwrap().version());
     assert_eq!(fs::read_to_string(&path).unwrap(), "# 新标题\n正文");
     fs::remove_dir_all(&root).unwrap();
 }
@@ -187,14 +192,14 @@ fn chapter_title_rename_does_not_add_an_empty_first_paragraph() {
     let rel = "书/正文/无题.md";
     let path = root.join(rel);
     fs::write(&path, "正文一。\n\n正文二。\n").unwrap();
-    rename_chapter_title(&root, rel, "新标题").unwrap();
+    retitle(&root, rel, "新标题").unwrap();
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "# 新标题\n正文一。\n\n正文二。\n"
     );
 
     fs::write(&path, "只有一行正文").unwrap();
-    rename_chapter_title(&root, rel, "另一个标题").unwrap();
+    retitle(&root, rel, "另一个标题").unwrap();
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "# 另一个标题\n只有一行正文"
@@ -277,7 +282,7 @@ fn the_app_s_operations_raise_no_watcher_batch_but_an_outside_write_does() {
     .unwrap();
     rename_entry(&root.join(".test-data"), &root, "test", "书/设定", "资料").unwrap();
     rename_entry(&root.join(".test-data"), &root, "test", "书", "书二").unwrap();
-    rename_chapter_title(&root, "书二/正文/第1章.md", "新标题").unwrap();
+    retitle(&root, "书二/正文/第1章.md", "新标题").unwrap();
     delete_entry(&root, "书二/资料/角色.md").unwrap();
     delete_entry(&root, "书二/资料").unwrap();
     delete_entry(&root, "书二").unwrap();
@@ -343,7 +348,7 @@ fn a_book_rename_that_is_undone_leaves_no_record_behind() {
         return;
     }
     assert!(root.join("书/.lore/book.json").is_file());
-    assert!(data.join("recovery/test/书/资料.md.json").is_file());
+    assert!(data.join("recovery/test/书/.资料.md").is_dir());
     assert!(!data.join("recovery/test/书二").exists());
 
     // Nothing stays recorded as gone, under either name.
@@ -356,4 +361,81 @@ fn a_book_rename_that_is_undone_leaves_no_record_behind() {
         Some(VaultChangeKind::Deleted)
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn save_file_checks_mtime_but_can_overwrite() {
+    let vault = temp_vault("save");
+    create_book(&vault, "示例书").unwrap();
+    let rel = "示例书/正文/第1章 初入.md";
+    let file = vault.join(rel);
+    std::fs::write(&file, "旧内容").unwrap();
+
+    let stale = save_content(
+        &vault,
+        rel,
+        "本地修改",
+        SaveMode::Checked(SaveResult {
+            mtime_ms: 1,
+            hash: "stale".into(),
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(stale.code(), "conflict");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "旧内容");
+
+    // Same mtime but a different content hash is also a conflict.
+    let opened = lore_core::read_text_file(&file).unwrap();
+    let stale_hash = save_content(
+        &vault,
+        rel,
+        "本地修改",
+        SaveMode::Checked(SaveResult {
+            hash: "wrong-hash".into(),
+            ..opened.version()
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(stale_hash.code(), "conflict");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "旧内容");
+
+    let saved = save_content(&vault, rel, "本地修改", SaveMode::Checked(opened.version())).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "本地修改");
+    assert_eq!(saved.mtime_ms, lore_core::mtime_ms(&file).unwrap());
+
+    let doc = "示例书/笔记.md";
+    std::fs::write(vault.join(doc), "旧").unwrap();
+    save_content(&vault, doc, "新", SaveMode::Overwrite).unwrap();
+    assert_eq!(std::fs::read_to_string(vault.join(doc)).unwrap(), "新");
+    std::fs::remove_dir_all(vault).unwrap();
+}
+
+#[test]
+fn saving_an_externally_deleted_file_is_a_conflict_unless_overwriting() {
+    let vault = temp_vault("missing-save");
+    create_book(&vault, "示例书").unwrap();
+    let rel = "示例书/正文/第1章 初入.md";
+    let file = vault.join(rel);
+    std::fs::write(&file, "旧内容").unwrap();
+    let opened = lore_core::read_text_file(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let err =
+        save_content(&vault, rel, "本地内容", SaveMode::Checked(opened.version())).unwrap_err();
+    assert_eq!(err.code(), "conflict");
+    assert!(!file.exists());
+
+    // An explicit overwrite recreates the file
+    // under the existing parent directory and returns the new metadata.
+    let saved = save_content(&vault, rel, "本地内容", SaveMode::Overwrite).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "本地内容");
+    assert_eq!(saved.mtime_ms, lore_core::mtime_ms(&file).unwrap());
+    assert_eq!(lore_core::read_text_file(&file).unwrap().hash, saved.hash);
+
+    // Overwrite cannot recreate a file whose parent directory disappeared.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::remove_dir(vault.join("示例书/正文")).unwrap();
+    let missing_parent = save_content(&vault, rel, "本地内容", SaveMode::Overwrite).unwrap_err();
+    assert_eq!(missing_parent.code(), "conflict");
+    assert!(!file.exists());
+    std::fs::remove_dir_all(vault).unwrap();
 }

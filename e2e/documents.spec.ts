@@ -57,10 +57,10 @@ test("保存冲突时可以覆盖磁盘或加载磁盘版本", async ({ page }) 
   await expect(page.locator(".cm-content")).toContainText("再次修改");
 
   const state = await mockState(page);
-  expect(state.saved.map((entry) => [entry.content, entry.expectedMtimeMs])).toEqual([
-    [`${FIRST_CHAPTER_CONTENT}本地修改`, 1000],
-    [`${FIRST_CHAPTER_CONTENT}再次修改`, 1000],
-    [`${FIRST_CHAPTER_CONTENT}再次修改`, null],
+  expect(state.saved.map((entry) => [entry.content, entry.mode])).toEqual([
+    [`${FIRST_CHAPTER_CONTENT}本地修改`, { checked: { mtimeMs: 1000, hash: "hash-1" } }],
+    [`${FIRST_CHAPTER_CONTENT}再次修改`, { checked: { mtimeMs: 1000, hash: "hash-1" } }],
+    [`${FIRST_CHAPTER_CONTENT}再次修改`, "overwrite"],
   ]);
 });
 
@@ -97,7 +97,7 @@ test("加载磁盘版本还没返回时覆盖磁盘成功，迟到的读取不�
   await page.keyboard.type("再写");
   await expect.poll(async () => (await mockState(page)).saved.length).toBe(3);
   const last = (await mockState(page)).saved[2];
-  expect(last).toMatchObject({ expectedMtimeMs: 1002 });
+  expect(last).toMatchObject({ mode: { checked: { mtimeMs: 1002 } } });
   expect(last?.content).toContain("再写");
 });
 

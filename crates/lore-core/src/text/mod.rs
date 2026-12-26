@@ -20,7 +20,7 @@ use ts_rs::TS;
 use decode::{decode_bytes, normalize_newlines};
 
 pub use head::read_title;
-pub use write::{write_text_atomic, write_text_atomic_checked, write_text_new};
+pub use write::{write_text_atomic, write_text_new};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../../packages/host/src/generated/")]
@@ -55,8 +55,8 @@ pub struct TextFile {
     pub hash: String,
 }
 
-/// The result of an atomic save.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+/// A disk version, also returned by a successful save. The hash covers raw bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../../packages/host/src/generated/")]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
@@ -76,6 +76,13 @@ pub struct Normalization {
 }
 
 impl TextFile {
+    pub fn version(&self) -> SaveResult {
+        SaveResult {
+            mtime_ms: self.mtime_ms,
+            hash: self.hash.clone(),
+        }
+    }
+
     pub fn normalization(&self) -> Normalization {
         Normalization {
             encoding_changed: self.encoding != "UTF-8",
@@ -134,7 +141,7 @@ pub fn read_text_file(path: &Path) -> Result<TextFile, crate::CoreError> {
 pub fn decode_text(bytes: &[u8], modified: i64) -> TextFile {
     let decoded = decode_bytes(bytes);
     let (text, newline) = normalize_newlines(&decoded.text);
-    let hash = sha256_hex(text.as_bytes());
+    let hash = sha256_hex(bytes);
     TextFile {
         text,
         encoding: decoded.encoding,

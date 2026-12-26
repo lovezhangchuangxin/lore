@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
 
 use lore_core::chapter_location;
 
@@ -12,13 +11,6 @@ use crate::paths::{CONTENT_DIR, LORE_DIR, check_no_symlink, is_real_dir};
 
 #[cfg(test)]
 mod tests;
-
-// Host commands run on different blocking threads. Protect the whole interval
-// from resolving the old paths through committing or undoing their moves.
-pub(crate) fn lock() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(|err| err.into_inner())
-}
 
 fn validate_vault_id(vault_id: &str) -> Result<(), VaultError> {
     if vault_id.is_empty()
@@ -34,14 +26,12 @@ fn validate_vault_id(vault_id: &str) -> Result<(), VaultError> {
     Ok(())
 }
 
-/// A path-keyed store, e.g. one JSON file per Markdown file (suffix ".json")
-/// or one directory per Markdown file (empty suffix). The host owns the layout.
+/// A hidden directory per Markdown file cannot collide with a visible subtree.
 pub(crate) struct DataPaths<'a> {
     pub app_data: &'a Path,
     pub root: &'a Path,
     pub vault_id: &'a str,
     pub folder: &'a str,
-    pub suffix: &'a str,
 }
 
 impl DataPaths<'_> {
@@ -86,10 +76,7 @@ impl DataPaths<'_> {
         let mut components = Vec::from(prefix.map(str::to_owned));
         components.extend_from_slice(relative);
         if !directory {
-            components
-                .last_mut()
-                .expect("nonempty path")
-                .push_str(self.suffix);
+            components.last_mut().expect("nonempty path").insert(0, '.');
         }
         let path = check_no_symlink(&anchor, &components)?;
         Ok((data_root, path))
@@ -111,10 +98,10 @@ impl DataPaths<'_> {
             vec![FileKind::Document]
         };
         let mut moves = Vec::new();
-        let suffix = if directory { "" } else { self.suffix };
+        let prefix = if directory { "" } else { "." };
         for kind in kinds {
             let (_, path) = self.location(parts, kind, directory)?;
-            let item = PathMove::sibling(path, &format!("{new_name}{suffix}"))?;
+            let item = PathMove::sibling(path, &format!("{prefix}{new_name}"))?;
             if item.from.try_exists()? {
                 moves.push((kind, item));
             }
@@ -156,7 +143,7 @@ impl PathMove {
     }
 }
 
-fn move_path(from: &Path, to: &Path) -> Result<(), VaultError> {
+pub(crate) fn move_path(from: &Path, to: &Path) -> Result<(), VaultError> {
     // The preflight check alone cannot exclude a competing external writer.
     // Only a case-only rename of the same entry may use an existing target.
     if !check_destination(from, to)? {

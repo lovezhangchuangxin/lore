@@ -50,7 +50,7 @@
 点章节 → 界面 → ctx.documents.open() → DocumentStore → host.openFile() → Rust 读文件（探测编码、返回 mtime 与 kind）
 → editor 服务把 open 事件转给 EditorKernel，由它建立 EditorState 并挂载章节写作视图
 → 打字在 CM6 内部完成（不走 IPC，不触发 Vue 重渲染）
-→ 停止输入后，documents 服务经 DocumentStore 调 host.saveFile() → Rust 原子写并核对 mtime 与内容哈希 → 状态栏显示“已保存”
+→ 停止输入后，documents 服务经 DocumentStore 调 host.saveFile() → Rust 同步暂存、核对 mtime 与原始字节哈希、原子替换 → 状态栏显示“已保存”
 ```
 
 普通文档走同样的 HostBridge / EditorKernel 流程；当前阶段挂载原文编辑配置，完整 Markdown 解析后续接入。

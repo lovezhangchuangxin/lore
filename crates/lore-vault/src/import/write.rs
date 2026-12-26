@@ -18,6 +18,7 @@ use crate::model::BookMeta;
 use crate::paths::{
     CONTENT_DIR, LORE_DIR, remove_path, sanitize_stem, staging_sibling, unique_child,
 };
+use crate::self_writes::{SelfWrite, note_self_write};
 
 use super::book::{ParsedBook, Placement};
 
@@ -38,7 +39,8 @@ pub(super) fn write_book(
     target: &Path,
 ) -> Result<usize, VaultError> {
     let staging = staging_sibling(target)?;
-    let built = fs::create_dir(&staging).and_then(|()| build(&staging, parsed, name));
+    fs::create_dir(&staging)?;
+    let built = build(&staging, parsed, name);
     let Built {
         files,
         folders,
@@ -53,16 +55,22 @@ pub(super) fn write_book(
     // A file whose sync fails is not durable, so the book is not published.
     // The folder entries are synced where the file system supports it, as the
     // atomic writer does.
-    let published = files.iter().try_for_each(|path| sync(path)).and_then(|()| {
+    let publish = || -> Result<(), VaultError> {
+        files.iter().try_for_each(|path| sync(path))?;
         folders
             .iter()
             .chain(std::iter::once(&staging))
             .for_each(|path| sync_folder(path));
-        fs::rename(&staging, target)
-    });
-    if let Err(err) = published {
+        // Staging is private to this import. Only publication competes with
+        // saves and structural changes in the visible vault.
+        let _guard = crate::mutation_lock();
+        crate::migration::move_path(&staging, target)?;
+        note_self_write(SelfWrite::Directory(target));
+        Ok(())
+    };
+    if let Err(err) = publish() {
         let _ = remove_path(&staging);
-        return Err(VaultError::Io(err));
+        return Err(err);
     }
     // The rename is durable once the folder that holds it is.
     if let Some(parent) = target.parent() {
@@ -188,7 +196,7 @@ mod tests {
 
         assert!(matches!(
             write_book(&parsed, "长夜", &target),
-            Err(VaultError::Io(_))
+            Err(VaultError::AlreadyExists(_))
         ));
 
         let entries: Vec<String> = fs::read_dir(&root)

@@ -338,8 +338,7 @@ fn register_vault_key(
 }
 
 pub(crate) fn device_identity(app_data_dir: &Path) -> Result<(String, String), VaultError> {
-    let _guard = config_lock();
-    let config = load_or_create_config_locked(app_data_dir)?;
+    let config = load_or_create_config(app_data_dir)?;
     Ok((config.device_id, config.device_name))
 }
 

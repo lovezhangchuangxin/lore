@@ -20,7 +20,6 @@ use crate::error::VaultError;
 use crate::model::ImportBookResult;
 use crate::paths::{canonical_root, exists, validate_entry_name};
 use crate::scan::scan_vault;
-use crate::self_writes::{SelfWrite, note_self_write};
 
 use book::split_txt;
 use report::base_report;
@@ -60,8 +59,6 @@ pub fn import_book_from_txt(
         return Err(VaultError::AlreadyExists(name));
     }
     let volume_count = write_book(&parsed, &name, &target)?;
-    // The book is in place as soon as `write_book` returns; say so before the scan.
-    note_self_write(SelfWrite::Directory(&target));
 
     let mut report = base_report(
         &file,

@@ -1,100 +1,97 @@
 import type { DocumentId, DocumentRecovery } from "@loreapp/mod-api";
 
-import { errorText, type DocumentStore } from "./store";
+import { errorText, hasCode, type DocumentStore, type StoredRecovery } from "./store";
 
 const RECOVERY_DELAY_MS = 400;
 const RECOVERY_MAX_WAIT_MS = 3000;
 
-/**
- * Only a log this session owns may be cleared, and a failed read is no proof that
- * it owns one. SAF can archive a found log before protecting a later edit,
- * but an unreadable slot is never available for replacement there.
- */
-export type RecoverySource =
-  | { kind: "owned" }
-  | { kind: "unreadable"; error: string }
-  | { kind: "found"; log: DocumentRecovery; hidden: boolean };
+export interface RecoverySource {
+  records: StoredRecovery[];
+  warning: string | null;
+  unreadable: boolean;
+}
 
 export async function readRecovery(store: DocumentStore, id: DocumentId): Promise<RecoverySource> {
   try {
-    const log = await store.readRecovery?.(id);
-    return log
-      ? { kind: "found", log: Object.freeze({ ...log }), hidden: false }
-      : { kind: "owned" };
+    const result = await store.readRecovery?.(id);
+    const records = (result?.records ?? []).map(({ token, draft }) => ({
+      token,
+      draft: Object.freeze({ ...draft }),
+    }));
+    return { records, warning: result?.warnings.join("；") || null, unreadable: false };
   } catch (error) {
-    return { kind: "unreadable", error: `读取恢复日志失败：${errorText(error)}` };
+    return { records: [], unreadable: true, warning: `读取恢复日志失败：${errorText(error)}` };
   }
 }
 
-/** One writer per open tab. The next incarnation waits for finish() before reading. */
+/** One serialized writer per opening. Discovered records remain independent
+ * of the current edit, including when the user postpones every decision. */
 export class RecoveryLog {
   private readonly store: DocumentStore;
   private readonly id: DocumentId;
   private readonly notify: () => void;
-  /** The text this document last read from or wrote to the file. */
-  private readonly disk: () => string;
   private source: RecoverySource;
+  private cursor = 0;
+  private owned: string | null = null;
+  private decided?: string;
+  private readonly retiring = new Set<string>();
+  private operationError: string | null = null;
   private pending?: {
     draft: string;
     debounce: ReturnType<typeof setTimeout>;
     maxWait: ReturnType<typeof setTimeout>;
   };
   private tail: Promise<void> | null = null;
-  error: string | null;
 
   constructor(
     store: DocumentStore,
     id: DocumentId,
     source: RecoverySource,
-    disk: () => string,
+    disk: string,
     notify: () => void,
   ) {
     this.store = store;
     this.id = id;
     this.notify = notify;
-    this.disk = disk;
-    this.error = source.kind === "unreadable" ? source.error : null;
-    this.source = this.settle(source);
-    if (this.source.kind === "owned" && source.kind === "found") this.sync(null);
+    this.source = source;
+    // The private provider journal also contains completed save checkpoints.
+    if (store.requiresExplicitOverwrite && this.prompt?.content === disk) {
+      this.take();
+      this.sync(null);
+    }
   }
 
-  /** A log whose text is already what the file says is no draft to decide about. */
-  private settle(source: RecoverySource): RecoverySource {
-    return source.kind === "found" && source.log.content === this.disk()
-      ? { kind: "owned" }
-      : source;
+  get error(): string | null {
+    return [this.source.warning, this.operationError].filter(Boolean).join("；") || null;
   }
 
   get prompt(): DocumentRecovery | null {
-    return this.source.kind === "found" && !this.source.hidden ? this.source.log : null;
+    return this.source.records[this.cursor]?.draft ?? null;
   }
 
   hide(hidden: boolean): boolean {
-    if (this.source.kind !== "found" || this.source.hidden === hidden) return false;
-    this.source.hidden = hidden;
+    const next = hidden ? Math.min(this.cursor + 1, this.source.records.length) : 0;
+    if (this.cursor === next) return false;
+    this.cursor = next;
     return true;
   }
 
-  /** Restore, discard, or successfully save the current text: the decision is final. */
+  /** Only an explicit restore/discard authorizes release of a discovered record.
+   * Keep it until its replacement is durable, or the editor settles. */
   take(): DocumentRecovery | null {
-    if (this.source.kind !== "found") return null;
-    const { log } = this.source;
-    this.source = { kind: "owned" };
-    return log;
+    const record = this.source.records.splice(this.cursor, 1)[0];
+    if (!record) return null;
+    if (!this.store.requiresExplicitOverwrite) this.decided = record.token;
+    return record.draft;
   }
 
-  /** Null clears a settled draft. Failures and conflicts bypass the edit debounce. */
   sync(draft: string | null, immediate = false): void {
-    if (this.source.kind === "found" && !this.store.requiresExplicitOverwrite) return;
     if (draft === null || immediate) {
       this.cancelPending();
-      if (draft === null && this.source.kind === "found" && !this.tail) return;
       this.enqueue(draft);
       return;
     }
     if (!this.store.writeRecovery) return;
-
-    // Edits move the debounce, but the first edit fixes the deadline for this batch.
     clearTimeout(this.pending?.debounce);
     this.pending = {
       draft,
@@ -103,16 +100,18 @@ export class RecoveryLog {
     };
   }
 
-  /** An earlier clear must finish before a new checkpoint, and an undecided draft needs an archive. */
+  private get providerBlocked(): boolean {
+    return this.source.unreadable || this.source.records.length > 0;
+  }
+
+  /** SAF must archive any undecided draft before a provider save. */
   async protectBeforeSave(draft: string): Promise<void> {
-    if (this.source.kind !== "owned") {
+    if (this.providerBlocked) {
       if (this.pending) this.flushPending();
       else if (!this.tail) this.enqueue(draft);
     }
-    // Wait only for work already queued. Later edits must remain writable during provider I/O.
     await this.tail;
-    if (this.source.kind !== "owned")
-      throw new Error(this.error ?? "未能保留原有草稿，已停止保存。");
+    if (this.providerBlocked) throw new Error(this.error ?? "未能保留原有草稿，已停止保存。");
   }
 
   finish(): Promise<void> | null {
@@ -136,9 +135,10 @@ export class RecoveryLog {
 
   private enqueue(draft: string | null): void {
     if (!(draft === null ? this.store.clearRecovery : this.store.writeRecovery)) return;
-    // A step that fails must neither block the steps behind it nor surface as a rejection.
+    const decided = this.decided;
+    this.decided = undefined;
     const run = (): Promise<void> =>
-      this.apply(draft).catch((error) => {
+      this.apply(draft, decided).catch((error) => {
         console.warn("[lore:documents] recovery log step failed", error);
       });
     const operation = (this.tail ?? Promise.resolve()).then(run, run);
@@ -148,46 +148,56 @@ export class RecoveryLog {
     });
   }
 
-  private async apply(draft: string | null): Promise<void> {
-    const retry = this.source.kind === "unreadable";
-    if (retry) {
-      // A failed read is not evidence that no log exists: look again before touching the file.
-      this.source = this.settle(await readRecovery(this.store, this.id));
-      if (
-        this.source.kind === "unreadable" &&
-        draft !== null &&
-        !this.store.requiresExplicitOverwrite
-      ) {
-        // Still unreadable while there is text to protect: the draft in the editor comes first.
-        this.source = { kind: "owned" };
-      }
-    }
-    const preserve = this.source.kind === "found";
-    if (
-      this.source.kind === "unreadable" ||
-      (preserve && (!this.store.requiresExplicitOverwrite || draft === null))
-    ) {
-      if (retry) {
-        // Edits may have started another batch while the log was being read.
-        if (preserve && !this.store.requiresExplicitOverwrite) this.cancelPending();
-        this.error = this.source.kind === "unreadable" ? this.source.error : null;
-        this.notify();
-      }
-      return;
-    }
-    let error: string | null = null;
+  private async apply(draft: string | null, decided?: string): Promise<void> {
+    const before = this.error;
+    const previousPrompt = this.prompt;
+    const provider = this.store.requiresExplicitOverwrite;
+    let action = draft === null ? "清理" : "写入";
     try {
-      if (draft === null) await this.store.clearRecovery?.(this.id);
-      else {
-        await this.store.writeRecovery?.(this.id, draft, preserve);
-        if (preserve) this.source = { kind: "owned" };
+      if (this.source.unreadable && (provider || !this.owned)) {
+        this.source = await readRecovery(this.store, this.id);
       }
+      if (provider) {
+        if (this.source.unreadable || (draft === null && this.providerBlocked)) return;
+        if (draft === null) await this.store.clearRecovery?.(this.id, null);
+        else {
+          await this.store.writeRecovery?.(this.id, draft, this.providerBlocked);
+          this.source.records = [];
+          this.cursor = 0;
+        }
+      } else {
+        if (decided) this.retiring.add(decided);
+        const next = draft === null ? null : await this.store.writeRecovery!(this.id, draft);
+        if (this.owned) this.retiring.add(this.owned);
+        this.owned = next;
+        action = "清理";
+        let failure: unknown;
+        for (const token of this.retiring) {
+          try {
+            await this.store.clearRecovery?.(this.id, token);
+            this.retiring.delete(token);
+          } catch (error) {
+            // A changed or unreadable record is no longer ours. Retrying a
+            // transient I/O error is safe only while the receipt still holds.
+            if (
+              hasCode(error, "conflict") ||
+              hasCode(error, "unsupported-format") ||
+              hasCode(error, "invalid-path")
+            ) {
+              this.retiring.delete(token);
+              this.source.warning = [this.source.warning, "清理恢复日志失败：" + errorText(error)]
+                .filter(Boolean)
+                .join("；");
+            } else failure = error;
+          }
+        }
+        if (failure) throw failure;
+      }
+      this.operationError = null;
     } catch (cause) {
-      error = `${draft === null ? "清理" : "写入"}恢复日志失败：${errorText(cause)}`;
-    }
-    if (this.error !== error || (preserve && !error)) {
-      this.error = error;
-      this.notify();
+      this.operationError = action + "恢复日志失败：" + errorText(cause);
+    } finally {
+      if (this.error !== before || this.prompt !== previousPrompt) this.notify();
     }
   }
 }

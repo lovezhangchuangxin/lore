@@ -44,7 +44,7 @@ crates/lore-vault/src/
   scan.rs               书库扫描
   ops.rs                新建 / 改名 / 删除
   migration.rs          关联数据的路径映射、目标冲突检查与重命名回滚
-  recovery.rs           恢复日志读写、旧格式校验与升级
+  recovery.rs           独立恢复记录、回执核对与迁移前校验
   test_support.rs       单测共用的临时书库
 crates/lore-mods/src/   官方 Mod 同步、读取与 tests.rs
 packages/kernel/src/

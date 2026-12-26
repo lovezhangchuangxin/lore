@@ -31,7 +31,7 @@ interface Vault {
   readonly store: DocumentStore;
   closedPaths?: {
     readonly affected: (id: DocumentId) => boolean;
-    readonly operation: "重命名" | "删除" | "新建";
+    readonly operation: "重命名" | "删除" | "新建" | "修改章节标题";
   };
 }
 
@@ -85,6 +85,9 @@ export class DocumentsService extends Service implements DocumentsApi {
   }
   getText(id: DocumentId): string {
     return this.find(id)?.content ?? "";
+  }
+  getDiskVersion(id: DocumentId) {
+    return this.find(id)?.diskVersion;
   }
   getKind(id: DocumentId): EditorViewKind | null {
     return this.find(id)?.kind ?? null;
@@ -236,7 +239,7 @@ export class DocumentsService extends Service implements DocumentsApi {
   async withClosedPaths<T>(
     affected: (id: DocumentId) => boolean,
     change: () => Promise<T>,
-    operation: "重命名" | "删除" | "新建" = "重命名",
+    operation: "重命名" | "删除" | "新建" | "修改章节标题" = "重命名",
   ): Promise<T> {
     const vault = this.vault;
     if (

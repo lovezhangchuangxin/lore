@@ -29,6 +29,7 @@ pub fn import_document(
         ));
     }
     let file = read_text_file(source_path)?;
+    let guard = crate::mutation_lock();
     let (parent, mut parts) = ordinary_parent_for_import(&real_root, parent_rel)?;
     let requested = match name {
         Some(value) if !value.trim().is_empty() => clean_title(value, "文档")?,
@@ -58,6 +59,7 @@ pub fn import_document(
     });
     parts.push(file_name);
     let report = base_report(&file, 1, 0, false, false);
+    drop(guard);
     Ok(ImportDocumentResult {
         tree: scan_vault(&real_root)?,
         rel_path: parts.join("/"),

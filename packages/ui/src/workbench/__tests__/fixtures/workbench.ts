@@ -174,19 +174,11 @@ export function createBridge(options: BridgeOptions = {}) {
       return { mtimeMs: 2000, hash: `hash:${input.content}` };
     },
     async readRecovery() {
-      return null;
+      return { records: [], warnings: [] };
     },
-    async writeRecovery(vaultPath: string, vaultId: string, relPath: string, content: string) {
+    async writeRecovery(vaultPath: string, vaultId: string, relPath: string) {
       calls.recoveryWrites.push({ vaultPath, vaultId, relPath });
-      return {
-        version: 1,
-        relPath,
-        kind: "chapter",
-        content,
-        savedAtMs: 1,
-        deviceId: "device",
-        deviceName: "测试电脑",
-      };
+      return String(calls.recoveryWrites.length);
     },
     async clearRecovery() {
       return false;

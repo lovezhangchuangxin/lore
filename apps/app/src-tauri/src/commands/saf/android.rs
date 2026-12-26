@@ -226,8 +226,7 @@ pub async fn open_file(
         rename::guard(&data(&app)?, &vault_path, &rel_path)?;
         let (raw, kind, identity) = read(&app, &vault_path, &rel_path)?;
         // SAF ignores mtime. Compare the provider identity and the original bytes on save.
-        let mut file = decode_text(&raw, 0);
-        file.hash = sha256_hex(&raw);
+        let file = decode_text(&raw, 0);
         app.state::<Saf>()
             .kinds
             .lock()

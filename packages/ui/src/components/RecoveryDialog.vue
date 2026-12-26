@@ -39,7 +39,7 @@ useModalFocus(dialog, () => emit("cancel"));
         }}）。
       </p>
       <p v-if="props.recovery.stale" class="lore-modal-note">
-        这份恢复日志早于磁盘文件当前的修改时间，磁盘内容之后已发生变化；恢复前请确认内容。
+        这份恢复日志早于磁盘文件当前的修改时间或与其相同，恢复前请确认内容。
       </p>
       <p v-else-if="props.recovery.fromOtherDevice" class="lore-modal-note">
         这份日志来自另一台设备。
@@ -49,7 +49,11 @@ useModalFocus(dialog, () => emit("cancel"));
         选择“稍后处理”后继续编辑时，原草稿会先归档到本机恢复中心。
       </p>
       <p v-else class="lore-modal-note">
-        恢复会把日志内容放回编辑器，之后继续正常的保存流程；丢弃只删除日志，不改动磁盘文件。
+        恢复后会正常自动保存。丢弃只删除这份日志。选择“稍后处理”会保留这份草稿，继续编辑和保存都不会清理它。重新打开文档可再次查看。
+      </p>
+      <p v-if="!explicitOverwrite" class="lore-modal-note" style="overflow-wrap: anywhere">
+        {{ props.recovery.content.slice(0, 100) || "（空白草稿）"
+        }}{{ props.recovery.content.length > 100 ? "…" : "" }}
       </p>
       <div class="lore-modal-actions">
         <button

@@ -98,16 +98,7 @@ pub struct CreateResult {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct RenameResult {
-    pub tree: VaultTree,
     pub rel_path: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../packages/host/src/generated/")]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct TreeResult {
-    pub tree: VaultTree,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

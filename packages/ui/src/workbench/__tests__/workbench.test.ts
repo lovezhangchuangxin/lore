@@ -1,8 +1,9 @@
 import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { DocumentRecovery } from "@loreapp/mod-api";
 import type { BookSummary, VaultTree } from "@loreapp/host";
-import { Kernel, type DocumentStore, type StoredRecovery } from "@loreapp/kernel";
+import { Kernel, type DocumentStore } from "@loreapp/kernel";
 
 import { fallbackVaultId } from "../document-store";
 import { createWorkbenchStore } from "../workbench-store";
@@ -168,6 +169,7 @@ describe("useWorkbench store", () => {
     await store.chooseVault();
     await kernel.documents.open(CHAPTER_A);
     kernel.documents.updateContent(CHAPTER_A, "待保存");
+    await vi.waitFor(() => expect(host.calls.recoveryWrites).toHaveLength(1));
     await kernel.documents.close(CHAPTER_A);
     expect(host.bridge.clearRecovery).toHaveBeenCalledOnce();
     const changing = store.renameEntry("示例书", "新书");
@@ -321,7 +323,7 @@ describe("useWorkbench store", () => {
     });
     const documents = runtime.kernel.documents;
     const files: Record<string, string> = { [CHAPTER_A]: "磁盘甲", [CHAPTER_B]: "磁盘乙" };
-    const logs = new Map<string, StoredRecovery>([
+    const logs = new Map<string, DocumentRecovery>([
       [
         CHAPTER_A,
         {
@@ -363,10 +365,11 @@ describe("useWorkbench store", () => {
         return { mtimeMs: 2000, hash: "hash:saved" };
       },
       async readRecovery(relPath) {
-        return logs.get(relPath) ?? null;
+        const draft = logs.get(relPath);
+        return { records: draft ? [{ token: relPath, draft }] : [], warnings: [] };
       },
       async writeRecovery() {
-        return undefined;
+        return "token";
       },
       async clearRecovery() {
         return undefined;

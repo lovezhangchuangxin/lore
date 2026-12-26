@@ -56,24 +56,27 @@ export function createDocumentStore(
       return { mtimeMs: result.mtimeMs, hash: result.hash };
     },
     async readRecovery(relPath) {
-      const info = await bridge.readRecovery(vaultPath, vaultId, relPath);
-      if (info === null) {
-        return null;
-      }
+      const { records, warnings } = await bridge.readRecovery(vaultPath, vaultId, relPath);
       return {
-        content: info.log.content,
-        savedAtMs: info.log.savedAtMs,
-        deviceId: info.log.deviceId,
-        deviceName: info.log.deviceName,
-        fromOtherDevice: info.fromOtherDevice,
-        stale: info.stale,
+        warnings,
+        records: records.map(({ token, info }) => ({
+          token,
+          draft: {
+            content: info.log.content,
+            savedAtMs: info.log.savedAtMs,
+            deviceId: info.log.deviceId,
+            deviceName: info.log.deviceName,
+            fromOtherDevice: info.fromOtherDevice,
+            stale: info.stale,
+          },
+        })),
       };
     },
-    async writeRecovery(relPath, content, preservePrevious) {
-      await bridge.writeRecovery(vaultPath, vaultId, relPath, content, preservePrevious);
+    writeRecovery(relPath, content, preservePrevious) {
+      return bridge.writeRecovery(vaultPath, vaultId, relPath, content, preservePrevious);
     },
-    async clearRecovery(relPath) {
-      await bridge.clearRecovery(vaultPath, vaultId, relPath);
+    async clearRecovery(relPath, token) {
+      await bridge.clearRecovery(vaultPath, vaultId, relPath, token);
     },
   };
 }

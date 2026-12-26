@@ -23,7 +23,7 @@ test("关窗前先保存未落盘修改，重复关闭请求只执行一次", as
   expect(state.saved[0]).toMatchObject({
     relPath: CHAPTER_PATHS.first,
     content: `${FIRST_CHAPTER_CONTENT}关窗前`,
-    expectedMtimeMs: 1000,
+    mode: { checked: { mtimeMs: 1000 } },
   });
   expect(state.appExited).toBe(0);
 });
@@ -74,7 +74,7 @@ test("关窗时保存失败会留在应用并显示原因，处理后可以再�
   expect(state.saved[1]).toMatchObject({
     relPath: CHAPTER_PATHS.first,
     content: `${FIRST_CHAPTER_CONTENT}不能丢`,
-    expectedMtimeMs: null,
+    mode: "overwrite",
   });
   await expect(page.locator(".lore-error-banner")).toHaveCount(0);
 });

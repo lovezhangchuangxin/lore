@@ -11,8 +11,9 @@ import type { ImportDocumentResult } from "./generated/ImportDocumentResult";
 import type { OpenChapterMeta } from "./generated/OpenChapterMeta";
 import type { RecoveryInfo } from "./generated/RecoveryInfo";
 import type { RenameResult } from "./generated/RenameResult";
+import type { SaveMode } from "./generated/SaveMode";
+import type { RecoverySet } from "./generated/RecoverySet";
 import type { SaveResult } from "./generated/SaveResult";
-import type { TreeResult } from "./generated/TreeResult";
 import type { VaultChangedEvent } from "./generated/VaultChangedEvent";
 import type { VaultRegistration } from "./generated/VaultRegistration";
 import type { VaultTree as ScannedTree } from "./generated/VaultTree";
@@ -32,10 +33,10 @@ export interface SaveFileInput {
   content: string;
   /** The SAF object the editor accepted on open or reload, even for explicit overwrites. */
   providerIdentity?: string;
-  /** mtime the file had when opened; `null` skips the on-disk change check. */
+  /** Both baseline fields must be null for an explicit overwrite. */
   expectedMtimeMs: number | null;
-  /** Content hash the file had when opened or last saved; ignored with `expectedMtimeMs: null`. */
-  expectedHash?: string | null;
+  /** Hash of the raw bytes last opened or saved. */
+  expectedHash: string | null;
 }
 
 export type ImportSourceKind = "book" | "document";
@@ -121,15 +122,20 @@ export interface HostBridge {
   saveFile(input: SaveFileInput): Promise<SaveResult>;
   /** Register the vault in the app config and return its stable ID and device identity. */
   registerVault(vaultPath: string): Promise<VaultRegistration>;
-  readRecovery(vaultPath: string, vaultId: string, relPath: string): Promise<RecoveryInfo | null>;
+  readRecovery(vaultPath: string, vaultId: string, relPath: string): Promise<RecoverySet>;
   writeRecovery(
     vaultPath: string,
     vaultId: string,
     relPath: string,
     content: string,
     preservePrevious?: boolean,
-  ): Promise<void>;
-  clearRecovery(vaultPath: string, vaultId: string, relPath: string): Promise<boolean>;
+  ): Promise<string>;
+  clearRecovery(
+    vaultPath: string,
+    vaultId: string,
+    relPath: string,
+    token: string | null,
+  ): Promise<boolean>;
   /** Start (or replace) the desktop vault watcher. */
   startWatching(vaultPath: string): Promise<void>;
   stopWatching(): Promise<void>;
@@ -158,9 +164,14 @@ export interface HostBridge {
     vaultId: string,
     relPath: string,
     newName: string,
-  ): Promise<RenameResult>;
-  renameChapterTitle(vaultPath: string, relPath: string, title: string): Promise<TreeResult>;
-  deleteEntry(vaultPath: string, relPath: string): Promise<TreeResult>;
+  ): Promise<RenameResult & { tree?: VaultTree }>;
+  renameChapterTitle(
+    vaultPath: string,
+    relPath: string,
+    title: string,
+    expected: SaveResult,
+  ): Promise<SaveResult>;
+  deleteEntry(vaultPath: string, relPath: string): Promise<void>;
   importBookFromTxt(vaultPath: string, sourcePath: string, name: string): Promise<ImportBookResult>;
   importDocument(
     vaultPath: string,
@@ -376,14 +387,23 @@ export function createHostBridge(): HostBridge {
       if (saf && !input.providerIdentity) {
         throw new HostError("conflict", "无法确认原文件身份，已停止写入。");
       }
+      const { expectedMtimeMs, expectedHash } = input;
+      let mode: SaveMode;
+      if (expectedMtimeMs === null && expectedHash === null) mode = "overwrite";
+      else if (expectedMtimeMs !== null && Number.isSafeInteger(expectedMtimeMs) && expectedHash)
+        mode = { checked: { mtimeMs: expectedMtimeMs, hash: expectedHash } };
+      else throw new HostError("protocol", "保存基线不完整，已停止写入。");
       const saved = await call<SaveResult>("save_file", {
         vaultPath: input.vaultPath,
         relPath: input.relPath,
         content: input.content,
         ...(saf
-          ? { expectedIdentity: input.providerIdentity, overwrite: input.expectedMtimeMs === null }
-          : { expectedMtimeMs: input.expectedMtimeMs }),
-        expectedHash: input.expectedHash ?? null,
+          ? {
+              expectedIdentity: input.providerIdentity,
+              overwrite: mode === "overwrite",
+              expectedHash,
+            }
+          : { mode }),
       });
       if (!Number.isSafeInteger(saved?.mtimeMs) || typeof saved.hash !== "string" || !saved.hash) {
         throw new HostError("write-uncertain", "保存回执不完整，请先核对磁盘内容。");
@@ -396,24 +416,47 @@ export function createHostBridge(): HostBridge {
     },
 
     async readRecovery(vaultPath, vaultId, relPath) {
-      const info = await call<RecoveryInfo | null>("read_recovery", {
-        vaultPath,
-        vaultId,
-        relPath,
-      });
-      if (info !== null && info.log.relPath !== relPath) {
-        throw new HostError("protocol", "恢复记录与文档路径不匹配。");
+      const args = { vaultPath, vaultId, relPath };
+      let result: RecoverySet;
+      if (vaultPath.startsWith("content://")) {
+        const info = await call<RecoveryInfo | null>("read_recovery", args);
+        result = { records: info === null ? [] : [{ token: "saf", info }], warnings: [] };
+      } else result = await call<RecoverySet>("read_recovery", args);
+      if (
+        !Array.isArray(result?.records) ||
+        !Array.isArray(result.warnings) ||
+        result.warnings.some((warning) => typeof warning !== "string") ||
+        result.records.some(
+          (entry) =>
+            typeof entry?.token !== "string" ||
+            !entry.token ||
+            entry.info?.log?.relPath !== relPath ||
+            typeof entry.info.log.content !== "string",
+        )
+      ) {
+        throw new HostError("protocol", "恢复记录不完整或与文档路径不匹配。");
       }
-      return info;
+      return result;
     },
 
     async writeRecovery(vaultPath, vaultId, relPath, content, preservePrevious = false) {
       const args = { vaultPath, vaultId, relPath, content };
-      await call("write_recovery", hasRecovery ? { ...args, preservePrevious } : args);
+      if (vaultPath.startsWith("content://")) {
+        await call("write_recovery", { ...args, preservePrevious });
+        return "saf";
+      }
+      const token = await call<string>("write_recovery", args);
+      if (typeof token !== "string" || !token)
+        throw new HostError("protocol", "未收到恢复记录标识。");
+      return token;
     },
 
-    clearRecovery(vaultPath, vaultId, relPath) {
-      return call<boolean>("clear_recovery", { vaultPath, vaultId, relPath });
+    async clearRecovery(vaultPath, vaultId, relPath, token) {
+      const args = { vaultPath, vaultId, relPath };
+      if (vaultPath.startsWith("content://")) return call<boolean>("clear_recovery", args);
+      if (typeof token !== "string" || !token)
+        throw new HostError("protocol", "缺少清理所需的恢复记录标识。");
+      return call<boolean>("clear_recovery", { ...args, token });
     },
 
     startWatching(vaultPath) {
@@ -462,12 +505,12 @@ export function createHostBridge(): HostBridge {
       return call<RenameResult>("rename_entry", { vaultPath, vaultId, relPath, newName });
     },
 
-    renameChapterTitle(vaultPath, relPath, title) {
-      return call<TreeResult>("rename_chapter_title", { vaultPath, relPath, title });
+    renameChapterTitle(vaultPath, relPath, title, expected) {
+      return call<SaveResult>("rename_chapter_title", { vaultPath, relPath, title, expected });
     },
 
     deleteEntry(vaultPath, relPath) {
-      return call<TreeResult>("delete_entry", { vaultPath, relPath });
+      return call<void>("delete_entry", { vaultPath, relPath });
     },
 
     importBookFromTxt(vaultPath, sourcePath, name) {

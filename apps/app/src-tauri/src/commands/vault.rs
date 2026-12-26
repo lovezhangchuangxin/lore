@@ -1,7 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use lore_core::{SaveResult, read_text_file, write_text_atomic_checked};
-use lore_vault::{SelfWrite, VaultTree, note_self_write, resolve_content_path};
+use lore_core::{SaveResult, read_text_file};
+use lore_vault::{SaveMode, VaultTree, resolve_content_path};
 use tauri::ipc::Response;
 
 use super::{CommandError, join_error};
@@ -29,64 +29,19 @@ pub async fn open_file(vault_path: String, rel_path: String) -> Result<Response,
     Ok(Response::new(frame))
 }
 
-pub(crate) fn save_content(
-    vault_path: &str,
-    rel_path: &str,
-    content: String,
-    expected_mtime_ms: Option<i64>,
-    expected_hash: Option<&str>,
-) -> Result<(SaveResult, PathBuf), CommandError> {
-    // A guarded save needs the file to still exist; an explicit overwrite
-    // (`expected_mtime_ms: None`) skips every on-disk check and may recreate
-    // an externally deleted file under its existing parent directory.
-    let resolved = if expected_mtime_ms.is_some() {
-        resolve_content_path(Path::new(vault_path), rel_path)
-    } else {
-        lore_vault::resolve_content_path_allow_missing(Path::new(vault_path), rel_path)
-    };
-    let (path, _) = match resolved {
-        Ok(value) => value,
-        Err(lore_vault::VaultError::NotFound(_)) => {
-            return Err(CommandError::new(
-                "conflict",
-                "文件已不存在，可能被外部移动或删除。",
-            ));
-        }
-        Err(err) => return Err(CommandError::from(err)),
-    };
-    let hash = if expected_mtime_ms.is_some() {
-        expected_hash
-    } else {
-        None
-    };
-    let result = write_text_atomic_checked(&path, &content, expected_mtime_ms, hash)?;
-    Ok((result, path))
-}
-
 #[tauri::command]
 pub async fn save_file(
     vault_path: String,
     rel_path: String,
     content: String,
-    expected_mtime_ms: Option<i64>,
-    expected_hash: Option<String>,
+    mode: SaveMode,
 ) -> Result<SaveResult, CommandError> {
-    let (result, path) = tauri::async_runtime::spawn_blocking(move || {
-        save_content(
-            &vault_path,
-            &rel_path,
-            content,
-            expected_mtime_ms,
-            expected_hash.as_deref(),
-        )
+    tauri::async_runtime::spawn_blocking(move || {
+        lore_vault::save_content(Path::new(&vault_path), &rel_path, &content, mode)
     })
     .await
-    .map_err(join_error)??;
-    note_self_write(SelfWrite::Content {
-        path: &path,
-        hash: &result.hash,
-    });
-    Ok(result)
+    .map_err(join_error)?
+    .map_err(CommandError::from)
 }
 
 /// Phase-0 fallback for Android, where `tauri-plugin-dialog` cannot pick folders.

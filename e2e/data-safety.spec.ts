@@ -57,7 +57,7 @@ test("启动时恢复日志提示来源设备与时间，恢复后按正常流�
     vaultPath: FIRST_VAULT,
     relPath: CHAPTER_PATHS.first,
     content: `${FIRST_CHAPTER_CONTENT}崩溃前修改`,
-    expectedMtimeMs: 1000,
+    mode: { checked: { mtimeMs: 1000 } },
   });
   await expect.poll(async () => Object.keys(await storedRecoveryLogs(page)).length).toBe(0);
 });
@@ -108,6 +108,13 @@ test("稍后处理的恢复日志在关闭标签后仍保留，重开会再次�
     Object.values(await storedRecoveryLogs(page)).some((log) => log.content === "稍后处理的草稿"),
   ).toBe(true);
 
+  await page.locator(".cm-content").click();
+  await page.keyboard.insertText("稍后继续写");
+  await expect.poll(async () => Object.keys(await storedRecoveryLogs(page)).length).toBe(2);
+  await expect(page.locator(".lore-status-save")).toHaveText("已保存");
+  await expect
+    .poll(async () => Object.values(await storedRecoveryLogs(page)).map((log) => log.content))
+    .toEqual(["稍后处理的草稿"]);
   // Closing the clean tab must not delete the other device's draft.
   await page.getByRole("button", { name: "关闭 第1章 初入" }).click();
   await expect(page.locator(".lore-tab")).toHaveCount(0);
@@ -119,11 +126,44 @@ test("稍后处理的恢复日志在关闭标签后仍保留，重开会再次�
   await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("另一台电脑");
-  await expect(page.locator(".cm-content")).toContainText("正文第一行。");
+  await expect(page.locator(".cm-content")).toContainText("稍后继续写");
   await dialog.getByRole("button", { name: "丢弃日志" }).click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(async () => Object.keys(await storedRecoveryLogs(page)).length).toBe(0);
   await expect(page.locator(".cm-content")).not.toContainText("稍后处理的草稿");
+});
+
+test("两份未决草稿可以分别稍后处理和丢弃，清理失败独立提示", async ({ page }) => {
+  await installTauriMock(page);
+  await chooseMockVault(page);
+  for (const [index, content] of ["暂缓的版本", "另一份草稿"].entries()) {
+    await seedRecovery(page, {
+      vaultPath: FIRST_VAULT,
+      relPath: CHAPTER_PATHS.first,
+      content,
+      savedAtMs: 20 - index,
+    });
+  }
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "发现未保存的恢复日志" });
+  await expect(dialog).toContainText("暂缓的版本");
+  await dialog.getByRole("button", { name: "稍后处理" }).click();
+  await expect(dialog).toContainText("另一份草稿");
+  await dialog.getByRole("button", { name: "丢弃日志" }).click();
+  await expect
+    .poll(async () => Object.values(await storedRecoveryLogs(page)).map((log) => log.content))
+    .toEqual(["暂缓的版本"]);
+  await failNextCommand(page, "clear_recovery");
+  await page.locator(".cm-content").click();
+  await page.keyboard.insertText("保留新版本");
+  await expect(page.locator(".lore-status-save")).toHaveText("未保存");
+  await expect(page.locator(".lore-status-save")).toHaveText("已保存");
+  await expect(page.locator(".lore-status-recovery-error")).toContainText("清理恢复日志失败");
+  await expect.poll(async () => Object.keys(await storedRecoveryLogs(page)).length).toBe(2);
+  await page.reload();
+  await expect(dialog).toContainText("保留新版本");
+  await dialog.getByRole("button", { name: "稍后处理" }).click();
+  await expect(dialog).toContainText("暂缓的版本");
 });
 
 test("Escape 关闭恢复提示等同稍后处理并保留日志，重开再次提示", async ({ page }) => {
@@ -296,8 +336,7 @@ test("外部修改：无修改自动重载，有修改保留本地、写恢复�
   const saved = (await mockState(page)).saved.at(-1);
   expect(saved).toMatchObject({
     relPath: CHAPTER_PATHS.first,
-    expectedMtimeMs: null,
-    expectedHash: null,
+    mode: "overwrite",
   });
   expect(saved?.content).toContain("本地保留内容");
   await expect.poll(async () => Object.keys(await storedRecoveryLogs(page)).length).toBe(0);
@@ -332,7 +371,7 @@ test("外部删除按冲突处理：保留本地内容、写恢复日志，覆�
   const saved = (await mockState(page)).saved.at(-1);
   expect(saved).toMatchObject({
     relPath: CHAPTER_PATHS.first,
-    expectedMtimeMs: null,
+    mode: "overwrite",
   });
   expect(saved?.content).toContain("删除前本地修改");
   await expect.poll(async () => Object.keys(await storedRecoveryLogs(page)).length).toBe(0);
@@ -363,7 +402,7 @@ test("外部修改冲突时关闭窗口会留在应用内并保留本地内容�
   state = await mockState(page);
   expect(state.saved.at(-1)).toMatchObject({
     relPath: CHAPTER_PATHS.first,
-    expectedMtimeMs: null,
+    mode: "overwrite",
   });
 });
 

@@ -26,7 +26,15 @@ export interface SaveDocumentInput {
 }
 
 /** Recovery log returned by the host when opening a document. */
-export type StoredRecovery = DocumentRecovery;
+export interface StoredRecovery {
+  readonly token: string;
+  readonly draft: DocumentRecovery;
+}
+
+export interface RecoveryRecords {
+  readonly records: readonly StoredRecovery[];
+  readonly warnings: readonly string[];
+}
 
 export type ExternalChangeKind = "modified" | "deleted";
 
@@ -42,10 +50,10 @@ export interface DocumentStore {
   open(relPath: DocumentId): Promise<StoredDocument>;
   save(input: SaveDocumentInput): Promise<{ readonly mtimeMs: number; readonly hash: string }>;
   /** Optional recovery-log operations; absent in stores that do not support them. */
-  readRecovery?(relPath: DocumentId): Promise<StoredRecovery | null>;
+  readRecovery?(relPath: DocumentId): Promise<RecoveryRecords>;
   /** Archive the unresolved draft before publishing a replacement when requested. */
-  writeRecovery?(relPath: DocumentId, content: string, preservePrevious?: boolean): Promise<void>;
-  clearRecovery?(relPath: DocumentId): Promise<void>;
+  writeRecovery?(relPath: DocumentId, content: string, preservePrevious?: boolean): Promise<string>;
+  clearRecovery?(relPath: DocumentId, token: string | null): Promise<void>;
 }
 
 /**

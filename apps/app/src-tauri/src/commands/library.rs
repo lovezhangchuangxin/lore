@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lore_vault as vault;
-use lore_vault::{CreateResult, ImportBookResult, ImportDocumentResult, RenameResult, TreeResult};
+use lore_vault::{CreateResult, ImportBookResult, ImportDocumentResult, RenameResult};
 
 use super::{CommandError, join_error};
 
@@ -143,15 +143,14 @@ pub async fn rename_chapter_title(
     vault_path: String,
     rel_path: String,
     title: String,
-) -> Result<TreeResult, CommandError> {
-    run(move || vault::rename_chapter_title(&vault(&vault_path), &rel_path, &title)).await
+    expected: lore_core::SaveResult,
+) -> Result<lore_core::SaveResult, CommandError> {
+    run(move || vault::rename_chapter_title(&vault(&vault_path), &rel_path, &title, &expected))
+        .await
 }
 
 #[tauri::command]
-pub async fn delete_entry(
-    vault_path: String,
-    rel_path: String,
-) -> Result<TreeResult, CommandError> {
+pub async fn delete_entry(vault_path: String, rel_path: String) -> Result<(), CommandError> {
     run(move || vault::delete_entry(&vault(&vault_path), &rel_path)).await
 }
 

@@ -40,8 +40,7 @@ test("打开书库、编辑章节、自动保存与编码转换提示", async ({
     vaultPath: FIRST_VAULT,
     relPath: CHAPTER_PATHS.first,
     content: `${FIRST_CHAPTER_CONTENT}新内容`,
-    expectedMtimeMs: 1000,
-    expectedHash: "hash-1",
+    mode: { checked: { mtimeMs: 1000, hash: "hash-1" } },
   });
 
   // Second chapter is GBK + CRLF: first save asks before converting to UTF-8/LF.
@@ -61,7 +60,7 @@ test("打开书库、编辑章节、自动保存与编码转换提示", async ({
   expect(saved).toHaveLength(2);
   expect(saved[1]?.relPath).toBe(CHAPTER_PATHS.second);
   expect(saved[1]?.content).toBe(`${SECOND_CHAPTER_CONTENT}改`);
-  expect(saved[1]?.expectedMtimeMs).toBe(1000);
+  expect(saved[1]?.mode).toMatchObject({ checked: { mtimeMs: 1000 } });
 });
 
 test("超大书默认折叠，侧栏其他书不会被挤出视野", async ({ page }) => {

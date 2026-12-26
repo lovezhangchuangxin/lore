@@ -96,7 +96,7 @@ debug 构建（`pnpm dev`、`pnpm test:rust`）把第三方依赖以 opt-level 2
 
 ## 5. 当前脚手架包含什么
 
-- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_file`（二进制帧，含 `kind`）、`save_file`（原子写 + 可选 mtime 校验，不核对即覆盖写）、`create_book` / `create_volume` / `create_chapter` / `create_directory` / `create_document`、`rename_entry` / `rename_chapter_title` / `delete_entry`、`import_book_from_txt` / `import_document`，以及 `list_mods` / `read_mod_file`（Mod 同步、路径校验，Android 用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
+- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_file`（二进制帧，含 `kind`）、`save_file`（临提交核对 mtime 与原始字节哈希，覆盖需明确指定）、`create_book` / `create_volume` / `create_chapter` / `create_directory` / `create_document`、`rename_entry` / `rename_chapter_title` / `delete_entry`、`import_book_from_txt` / `import_document`，以及 `list_mods` / `read_mod_file`（Mod 同步、路径校验，Android 用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
 - `crates/lore-core` / `crates/lore-vault`：章节路径与编码规则、原子写与防覆盖新建、书库扫描（`.lore/book.json`、`正文/` 卷章、普通目录 / 文档树与扫描提示）、文件操作、TXT 拆章导入与单文件普通文档导入。
 - `packages/host`：`HostBridge`，唯一引用 `@tauri-apps/*`；生成类型在 `src/generated/`。
 - `packages/editor-kernel`：`EditorCore`（单个 `EditorView` + 每文档一个 `EditorState`，实现 `EditorBackend`；章节语法装饰、组字冻结），导出 `CODEMIRROR_SHARED_MODULES`。
