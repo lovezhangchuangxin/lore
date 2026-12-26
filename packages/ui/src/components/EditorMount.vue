@@ -70,7 +70,9 @@ onMounted(() => {
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect;
-      if (!box) {
+      // v-show temporarily reports a zero-sized editor. Keep the last visible
+      // size so returning from reading mode does not reveal an offscreen caret.
+      if (!box || box.width === 0 || box.height === 0) {
         return;
       }
       const size = `${Math.round(box.width)}x${Math.round(box.height)}`;
