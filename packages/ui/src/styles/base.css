@@ -102,6 +102,13 @@ code {
   font-size: var(--lore-font-size-md);
 }
 
+.lore-error-banner > span {
+  max-height: 25dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
 .lore-error-banner .lore-link-button {
   color: inherit;
 }

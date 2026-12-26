@@ -10,7 +10,7 @@ const host = createHostBridge();
 
 configureWorkbenchRuntime({
   sharedModules: createAppSharedModuleTable(),
-  mods: () => loadHostModSources(host),
+  mods: (warn) => loadHostModSources(host, warn),
 });
 
 createApp(App).mount("#app");

@@ -65,9 +65,11 @@
 
 ## 8. 加载、热重载与原版模式
 
-- Mod 位于应用数据 `mods/<包名>/<版本>/`，整合包记录在 `modpacks/`；安装 / 卸载是文件操作。官方身份记录在 `mods/.official.json`，同一 id 只保留最高 semver，同步时清理旧官方版本。
-- `ModScriptSource.read(revision)` 返回入口脚本文本，Kernel 用 Blob URL + 经典 `<script>` 执行并物化同步 factory，再走 `ctx.use()` / `fiber.settle()` 流程。开发 / e2e 用 Vite 插件提供 `/mods/index.json` 与 `/mods/<id>/<version>/<path>`；Tauri 用 `list_mods` / `read_mod_file` 读取同一目录布局，官方与第三方只差 `official` 标记、来源与更新策略。Android 等无文件系统资源目录的壳使用 `build.rs` 内嵌的官方 Mod 表。
-- **热重载**：卸载旧 fiber 后按新 revision 重新读取、注册并挂载，旧注册无残留。开发时 tsdown watch 重建 `dist/`，Vite 插件去抖并原子同步 `bundled-mods/` 后发送 `lore:mod-updated`；`src-tauri/.taurignore` 与 debug 优先源码树副本保证不触发 Tauri dev 重启。
+- `lore-mods` 从仓库 `mods/*` 读取官方包的清单和指定入口。桌面开发直接读取，桌面打包与移动端由 `build.rs` 将同一份表内嵌到程序。应用更新即切换整份表。无须在用户目录安装、标记或清理官方副本，也没有中断后需要补做的目录删除。
+- 第三方安装包只从应用数据 `installed-mods/<包名>/<版本>/` 发现。仅检查包名、可选作用域和版本这几层，目录与清单必须一致。同 ID 官方优先，Rust 按 semver 降序列出入口可读、非空的第三方候选，宿主按清单 schema 取首个有效版本。已经开始执行的脚本失败时提示并停止该包加载，避免叠加多个版本的副作用。应用数据目录不可用时仍提供内嵌官方包。异常项、符号链接和重名包保留并提示。旧 `mods/` 混有用户文件、第三方包和可能已退役的脚本，整目录留给用户核对。即使 `.official.json` 存在也不读取其中的路径或身份。
+- 安装目录只放包产物。持久化用户数据应另行存放，宿主不会通过清空安装目录管理用户数据。当前未实现 Mod 数据存储服务。
+- `list_mods` 返回包列表及提示。`read_mod_file` 按来源、包名、版本和声明入口读取脚本，逐层拒绝符号链接，来源变化时禁止回退。两类包共用清单校验、`ModScriptSource.read(revision)`、Blob URL 经典脚本和同步工厂，再走 `ctx.use()` / `fiber.settle()`。浏览器测试由 Vite 提供清单和脚本。
+- **热重载**：桌面开发时 tsdown watch 重建入口，Vite 去抖后发送 `lore:mod-updated`。卸载旧 fiber 后按新 revision 重新读取、注册并挂载。构建不清空 `dist/`，分发不遍历其中的其他文件。缺少 `package.json` 的残留目录原位跳过，清单存在但损坏、缺少入口或遇到链接时构建失败。
 - **原版模式**：只保留内核功能与官方 Mod；非官方 Mod 挂起并在退出后按原 source 恢复。脚本读取、执行、挂载期间切换原版模式也不会留下激活状态。Kernel dispose 与 `fiber.settle()` 并发时，迟到的 Fiber 会先释放，不会登记到已销毁 Kernel。
 - 内核记录 `active` / `suspended` / `failed` 状态与错误，供后续 Mod 管理界面使用。验证见 [2026-12-23-mod-loader.md](../development/spikes/2026-12-23-mod-loader.md)。
 

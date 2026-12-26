@@ -46,7 +46,7 @@ crates/lore-vault/src/
   migration.rs          关联数据的路径映射、目标冲突检查与重命名回滚
   recovery.rs           独立恢复记录、回执核对与迁移前校验
   test_support.rs       单测共用的临时书库
-crates/lore-mods/src/   官方 Mod 同步、读取与 tests.rs
+crates/lore-mods/src/   官方包读取、第三方包扫描与 tests.rs
 packages/kernel/src/
   loader/               Mod 加载（URL import、注册脚本执行 / 串行队列、导出规范化）与 Blob 执行器
   documents/            文档状态与持久化协调：store.ts（宿主文件访问的类型）、open-document.ts（单个打开的文档）、recovery-log.ts（恢复日志）、service.ts（标签会话与退出前保存）

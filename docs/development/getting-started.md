@@ -65,9 +65,9 @@ node apps/app/scripts/android-saf.mjs inspect  # 核对已授权测试树，先�
 (cd apps/app/src-tauri/gen/android && LORE_SAF_SPIKE=1 ./gradlew :app:testArm64DebugUnitTest --tests app.lore.desktop.SafStreamTest)  # SAF 流与超时单测
 ```
 
-`dev:web` / `build:web` 先运行 `build:mods`，再原子同步官方 Mod 到 `apps/app/src-tauri/bundled-mods/`（生成物不提交，`.gitkeep` 除外）。`build:web` 只在 `apps/app` 里，根目录用 `pnpm --filter @loreapp/app build:web`。WebView 通过 Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/<包名>/<版本>/`；官方 Mod 首次同步时写入 `mods/.official.json`，清理旧版本，同一 id 只保留最高 semver。官方与第三方共用加载路径（ADR-0011）。macOS 数据目录为 `~/Library/Application Support/app.lore.desktop/mods/`，Android 为应用私有数据目录下的 `mods/`。
+`dev:web` / `build:web` 先运行 `build:mods`。桌面开发直接读取仓库 `mods/*` 的清单和入口，`pnpm dev:mods` 重建后触发 HMR。桌面打包与 Android 使用同一份内嵌表，直接用 Cargo 编译移动端或发布版前先执行 `pnpm build:mods`。旧 `bundled-mods/` 副本不参与分发。
 
-`apps/app/src-tauri/.taurignore` 忽略 `bundled-mods/`，桌面 debug 构建优先读取源码树副本；`pnpm dev:mods` 重建产物后走 HMR 热重载，不触发 Tauri dev 重启。
+第三方包放在应用数据目录 `installed-mods/<包名>/<版本>/`。macOS 的应用数据目录为 `~/Library/Application Support/app.lore.desktop/`，Android 使用应用私有目录。旧 `mods/` 目录原样保留。核对来源后，只将需要的第三方包复制到未占用的安装位置，另行保留个人数据。见 [ADR-0011](../adr/0011-mod-module-system.md)。
 
 首次启动窗口是隐藏的，前端首帧渲染后通过 `@loreapp/host` 调用 show 显示（性能预算第 6 条）。
 
@@ -96,7 +96,7 @@ debug 构建（`pnpm dev`、`pnpm test:rust`）把第三方依赖以 opt-level 2
 
 ## 5. 当前脚手架包含什么
 
-- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_file`（二进制帧，含 `kind`）、`save_file`（临提交核对 mtime 与原始字节哈希，覆盖需明确指定）、`create_book` / `create_volume` / `create_chapter` / `create_directory` / `create_document`、`rename_entry` / `rename_chapter_title` / `delete_entry`、`import_book_from_txt` / `import_document`，以及 `list_mods` / `read_mod_file`（Mod 同步、路径校验，Android 用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
+- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令 `scan_vault`、`open_file`（二进制帧，含 `kind`）、`save_file`（临提交核对 mtime 与原始字节哈希，覆盖需明确指定）、`create_book` / `create_volume` / `create_chapter` / `create_directory` / `create_document`、`rename_entry` / `rename_chapter_title` / `delete_entry`、`import_book_from_txt` / `import_document`，以及 `list_mods` / `read_mod_file`（只读目录与入口校验，桌面打包和 Android 共用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
 - `crates/lore-core` / `crates/lore-vault`：章节路径与编码规则、原子写与防覆盖新建、书库扫描（`.lore/book.json`、`正文/` 卷章、普通目录 / 文档树与扫描提示）、文件操作、TXT 拆章导入与单文件普通文档导入。
 - `packages/host`：`HostBridge`，唯一引用 `@tauri-apps/*`；生成类型在 `src/generated/`。
 - `packages/editor-kernel`：`EditorCore`（单个 `EditorView` + 每文档一个 `EditorState`，实现 `EditorBackend`；章节语法装饰、组字冻结），导出 `CODEMIRROR_SHARED_MODULES`。
@@ -107,7 +107,7 @@ debug 构建（`pnpm dev`、`pnpm test:rust`）把第三方依赖以 opt-level 2
 - `packages/mod-build`：tsdown 构建预设（注册脚本 + CJS 工厂、精确共享模块 external、子路径构建期报错、`keepNames`、sourcemap、`onlyImport`）。
 - `mods/word-count`：官方 Mod `@loreapp/mod-word-count`，经 `ctx.documents` 读当前章字数，通过 `statusbar.items` 与 `app.panels` 注册字数状态项和面板。
 - `mods/dialogue`：官方 Mod `@loreapp/mod-dialogue`（对话分色），经 `ctx.editor` 注册装饰来源和主题扩展，带一条切换命令。
-- `scripts/gen-fixtures.mjs`：生成开发 / 性能测试书库；`scripts/sync-mod-resources.mjs`：原子同步官方 Mod 到 `apps/app/src-tauri/bundled-mods/` 并清理过期文件。
+- `scripts/gen-fixtures.mjs`：生成开发 / 性能测试书库。
 
 普通文档当前先提供基础原文编辑（不渲染完整 Markdown 表格 / 列表等富文本块），与章节共用自动保存、冲突、编码确认与会话恢复。尚未实现：完整 Markdown 文档 WYSIWYG、Markdown 目录 / 导入为书、导出、全局目标选择器、虚拟列表、SQLite 索引与搜索、快照 / 高亮、冲突合并、默认启用的 SAF 移动端书库访问。
 

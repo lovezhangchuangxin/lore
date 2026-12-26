@@ -79,4 +79,26 @@ describe("workbench runtime", () => {
     ]);
     await runtime.dispose();
   });
+
+  it("reports a load failure even when there is already a catalog warning", async () => {
+    const runtime = createWorkbenchRuntime({
+      mods: async (warn) => {
+        warn("旧目录已保留");
+        return [
+          {
+            id: "missing",
+            source: {
+              read: async () => {
+                throw new Error("file removed");
+              },
+            },
+          },
+        ];
+      },
+    });
+    await runtime.ready;
+    expect(runtime.modWarning.value).toContain("旧目录已保留");
+    expect(runtime.modWarning.value).toContain("Mod 加载失败，已跳过 missing");
+    await runtime.dispose();
+  });
 });

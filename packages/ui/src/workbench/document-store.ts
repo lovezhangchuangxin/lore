@@ -1,11 +1,7 @@
 import type { HostBridge } from "@loreapp/host";
 import type { DocumentStore } from "@loreapp/kernel";
 
-/**
- * Deterministic local vault id used when register_vault fails (for example a
- * read-only or newer config file), so the vault still opens and ordinary
- * document recovery logs stay isolated and stable across sessions.
- */
+/** Session fallback only. Rust requires a registered path and ID for draft mutations. */
 export function fallbackVaultId(vaultPath: string): string {
   let a = 0x811c9dc5;
   let b = 0x9e3779b9;

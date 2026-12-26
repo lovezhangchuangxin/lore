@@ -107,6 +107,9 @@ fn only_one_submission_can_consume_the_same_baseline() {
 fn a_save_cannot_resurrect_a_moved_or_deleted_document() {
     let vault = Vault::new("paths");
     let root = &vault.0;
+    let id = lore_vault::register_vault(&root.join(".data"), root)
+        .unwrap()
+        .vault_id;
     for delete in [false, true] {
         let rel = "原稿.md";
         fs::write(root.join(rel), "旧").unwrap();
@@ -121,7 +124,7 @@ fn a_save_cannot_resurrect_a_moved_or_deleted_document() {
             if delete {
                 delete_entry(root, rel).unwrap();
             } else {
-                rename_entry(&root.join(".data"), root, "v", rel, "新名").unwrap();
+                rename_entry(&root.join(".data"), root, &id, rel, "新名").unwrap();
             }
             save.join().unwrap()
         });

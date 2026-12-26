@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, lstatSync } from "node:fs";
+import { resolve, dirname, relative, isAbsolute, sep } from "node:path";
 
 import type { UserConfig } from "tsdown";
 
@@ -80,7 +80,8 @@ export function createModConfig(options: ModBuildOptions = {}): UserConfig {
     // CJS output otherwise defaults to Node semantics; keep browser resolution.
     inputOptions: { platform: "browser" },
     target: ["chrome119", "safari17.4"],
-    clean: true,
+    // Only the declared entry is distributed. Leave unrelated files untouched.
+    clean: false,
     sourcemap: true,
     minify: false,
     dts: options.dts ?? false,
@@ -91,6 +92,33 @@ export function createModConfig(options: ModBuildOptions = {}): UserConfig {
     plugins: [
       {
         name: "lore-mod-shared-modules",
+        // Watch mode can outlive a replaced dist directory. Check each emit.
+        generateBundle(output, bundle) {
+          const dir = resolve(output.dir ?? options.outDir ?? "dist");
+          for (const name of Object.keys(bundle)) {
+            const file = resolve(dir, name);
+            const rel = relative(dir, file);
+            if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) {
+              throw new Error("mod-build: output escapes its directory: " + file);
+            }
+            // The configured output directory may itself sit under a link.
+            // Check ancestors from the filesystem root before inspecting the file.
+            const parents: string[] = [];
+            for (let parent = dirname(file); dirname(parent) !== parent; parent = dirname(parent)) {
+              parents.push(parent);
+            }
+            for (const parent of parents.toReversed()) {
+              const meta = lstatSync(parent, { throwIfNoEntry: false });
+              if (meta && !meta.isDirectory()) {
+                throw new Error("mod-build: invalid output directory: " + parent);
+              }
+            }
+            const stat = lstatSync(file, { throwIfNoEntry: false });
+            if (stat && (!stat.isFile() || stat.nlink !== 1)) {
+              throw new Error("mod-build: refusing to replace linked or non-file output: " + file);
+            }
+          }
+        },
         resolveId(source: string) {
           if (allowedSet.has(source)) {
             return { id: source, external: true };

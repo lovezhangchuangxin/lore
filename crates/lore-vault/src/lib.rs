@@ -12,7 +12,9 @@ mod self_writes;
 mod test_support;
 mod watch;
 
-pub use config::{CONFIG_FILE, VaultRegistration, register_tree_uri, register_vault};
+pub use config::{
+    CONFIG_FILE, VaultRegistration, register_tree_uri, register_vault, valid_tree_uri,
+};
 pub use error::VaultError;
 pub use import::{import_book_from_txt, import_document};
 pub use model::{

@@ -1,6 +1,7 @@
 export { createHostBridge, decodeOpenChapterFrame } from "./bridge";
 export type {
   HostBridge,
+  HostModCatalog,
   HostModEntry,
   ImportSourceKind,
   LocalRecovery,

@@ -1,3 +1,17 @@
+import {
+  mkdirSync,
+  realpathSync,
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  linkSync,
+  unlinkSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { build } from "tsdown";
 import { describe, expect, it } from "vitest";
 
 import { MOD_LOADER_GLOBAL, SHARED_MODULES, createModConfig } from "../index";
@@ -78,3 +92,55 @@ describe("createModConfig", () => {
     expect(patterns.some((pattern) => pattern.test("some-shared/sub"))).toBe(false);
   });
 });
+
+it.skipIf(process.platform === "win32")(
+  "never cleans the output tree or follows a replaced dist or script",
+  async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "lore-build-")));
+    try {
+      const dir = join(root, "dist");
+      const outside = join(root, "outside");
+      mkdirSync(outside);
+      const original = join(outside, "index.js");
+      writeFileSync(original, "only copy");
+      const entry = join(root, "source.ts");
+      writeFileSync(entry, "export default 1;");
+      const config = createModConfig({ id: "sample", entry, outDir: dir });
+      const emit = () => build({ ...config, config: false, logLevel: "silent" });
+      const redirected = join(root, "build");
+      symlinkSync(root, redirected);
+      await expect(
+        build({
+          ...config,
+          outDir: join(redirected, "outside"),
+          config: false,
+          logLevel: "silent",
+        }),
+      ).rejects.toThrow(/output directory/);
+      expect(readFileSync(original, "utf8")).toBe("only copy");
+      unlinkSync(redirected);
+      symlinkSync(outside, dir);
+      await expect(emit()).rejects.toThrow(/output directory/);
+      unlinkSync(dir);
+      mkdirSync(dir);
+      const script = join(dir, "index.js");
+      for (const link of [symlinkSync, linkSync]) {
+        link(original, script);
+        await expect(emit()).rejects.toThrow(/linked/);
+        unlinkSync(script);
+      }
+      const map = script + ".map";
+      symlinkSync(original, map);
+      await expect(emit()).rejects.toThrow(/linked/);
+      unlinkSync(map);
+      const note = join(dir, "unknown.txt");
+      writeFileSync(note, "user data");
+      await emit();
+      expect(readFileSync(script, "utf8")).toContain(MOD_LOADER_GLOBAL);
+      expect(readFileSync(note, "utf8")).toBe("user data");
+      expect(readFileSync(original, "utf8")).toBe("only copy");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

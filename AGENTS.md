@@ -44,7 +44,7 @@ pnpm tauri android dev              # Android 真机 / 模拟器
 LORE_SAF_SPIKE=1 pnpm tauri android build --debug --apk --split-per-abi --target aarch64 --ci  # 独立 SAF 验证包
 node apps/app/scripts/android-saf.mjs inspect  # 核对已授权测试树，先按验证记录设置 SAF_PATH
 (cd apps/app/src-tauri/gen/android && LORE_SAF_SPIKE=1 ./gradlew :app:testArm64DebugUnitTest --tests app.lore.desktop.SafStreamTest)  # SAF 流与超时单测
-pnpm build                          # 前端构建 + 官方 Mod 同步
+pnpm build                          # 前端构建 + 官方 Mod 构建
 pnpm build:mods                     # 仅构建 mods/*
 pnpm check                          # 全量检查（format/lint/deps/typecheck/test/Rust）
 pnpm test                           # 前端单测

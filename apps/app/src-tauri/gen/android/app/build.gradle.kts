@@ -15,6 +15,8 @@ val tauriProperties = Properties().apply {
 }
 
 android {
+    // Old generated copies may remain on disk. Never package or delete them.
+    androidResources.ignoreAssetsPatterns.add("bundled-mods")
     compileSdk = 37
     namespace = "app.lore.desktop"
     defaultConfig {

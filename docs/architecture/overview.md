@@ -98,9 +98,9 @@
 <应用数据目录>/
   index.sqlite                 缓存：章节 / 文档、字数、全文索引、快照索引，可删除重建
   recovery/<书库ID>/            普通文档的未保存恢复日志（按书库 ID 和相对路径隔离）
-  mods/<包名>/<版本>/           已安装的 Mod
+  installed-mods/<包名>/<版本>/ 第三方 Mod 安装包（官方包随应用内嵌）
   modpacks/                    已安装整合包记录
-  config.json                  应用设置
+  config.json                  设备身份与书库注册表
   credentials/                 凭据（系统钥匙串 / 安全存储）
 ```
 

@@ -5,7 +5,7 @@ use lore_core::{md_stem, text::sha256_hex, write_text_new};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::config::{device_identity, timestamp_ms};
+use crate::config::{registered_device, timestamp_ms};
 use crate::error::VaultError;
 use crate::migration::{self, DataPaths, PathMove};
 use crate::ops::FileKind;
@@ -67,6 +67,7 @@ struct Draft {
 }
 
 struct RecoveryTarget {
+    root: PathBuf,
     directory: PathBuf,
     disk_path: PathBuf,
     recovery_root: PathBuf,
@@ -100,6 +101,7 @@ fn resolve_target(
     let kind = paths.file_kind(&parts);
     let (recovery_root, directory) = paths.location(&parts, kind, false)?;
     Ok(RecoveryTarget {
+        root,
         directory,
         disk_path,
         recovery_root,
@@ -183,8 +185,8 @@ pub fn write_recovery(
 ) -> Result<String, VaultError> {
     let _guard = crate::mutation_lock();
     let target = resolve_target(app_data, root, vault_id, rel)?;
+    let (device_id, device_name) = registered_device(app_data, &target.root, vault_id)?;
     fs::create_dir_all(&target.directory)?;
-    let (device_id, device_name) = device_identity(app_data)?;
     let draft = Draft {
         version: RECOVERY_VERSION,
         kind: target.kind.as_str().into(),
@@ -208,6 +210,15 @@ pub fn read_recovery(
     let _guard = crate::mutation_lock();
     let target = resolve_target(app_data, root, vault_id, rel)?;
     let mut result = RecoverySet::default();
+    let local = match registered_device(app_data, &target.root, vault_id) {
+        Ok((id, _)) => Some(id),
+        // Book-local records remain readable without the app registry.
+        Err(error) if target.kind == FileKind::Chapter => {
+            result.warnings.push(error.to_string());
+            None
+        }
+        Err(error) => return Err(error),
+    };
     if let Err(error) = check_old_slot(&target.directory) {
         result.warnings.push(error.to_string());
     }
@@ -216,7 +227,6 @@ pub fn read_recovery(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(result),
         Err(err) => return Err(err.into()),
     };
-    let (local, _) = device_identity(app_data)?;
     let modified = lore_core::mtime_ms(&target.disk_path).ok();
     for entry in entries {
         let path = entry?.path();
@@ -234,7 +244,7 @@ pub fn read_recovery(
         result.records.push(RecoveryEntry {
             token: receipt(vault_id, &target, id, &bytes),
             info: RecoveryInfo {
-                from_other_device: draft.device_id != local,
+                from_other_device: Some(&draft.device_id) != local.as_ref(),
                 stale: modified.is_some_and(|ms| draft.saved_at_ms <= ms),
                 log: RecoveryLog {
                     rel_path: rel.into(),
@@ -269,6 +279,7 @@ pub fn clear_recovery(
 ) -> Result<bool, VaultError> {
     let _guard = crate::mutation_lock();
     let target = resolve_target(app_data, root, vault_id, rel)?;
+    registered_device(app_data, &target.root, vault_id)?;
     clear_record(&target, vault_id, token, || {})
 }
 

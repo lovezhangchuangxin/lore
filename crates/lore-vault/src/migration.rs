@@ -12,7 +12,7 @@ use crate::paths::{CONTENT_DIR, LORE_DIR, check_no_symlink, is_real_dir};
 #[cfg(test)]
 mod tests;
 
-fn validate_vault_id(vault_id: &str) -> Result<(), VaultError> {
+pub(crate) fn validate_vault_id(vault_id: &str) -> Result<(), VaultError> {
     if vault_id.is_empty()
         || vault_id.len() > 128
         || vault_id

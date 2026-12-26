@@ -25,7 +25,7 @@ lore/
 ├── crates/
 │   ├── lore-core/              书库内容模型、md / txt 编解码、导入导出转换、`.lore/` 管理、原子写、快照
 │   ├── lore-vault/             扫描、书籍标记与普通目录识别、章节解析、文件监听、冲突处理
-│   ├── lore-mods/              官方 Mod 同步与修剪、.official.json 注册表、列表与文件读取
+│   ├── lore-mods/              官方 Mod 构建输入、只读列表与入口读取
 │   ├── lore-index/             SQLite FTS5 索引、字数、搜索
 │   ├── lore-automation/        自动化总线、网关、权限、审计、MCP 核心逻辑
 │   └── lore-cli/               `lore` 命令（含 `lore mcp`，与 `lore-automation` 共用逻辑）

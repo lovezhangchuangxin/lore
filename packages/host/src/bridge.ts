@@ -104,12 +104,18 @@ export interface LocalRecovery {
   removeArchive(id: string, backup: ArchiveBackup): Promise<void>;
 }
 
-/** One Mod package discovered under the app data `mods/` directory. */
+/** One bundled or installed Mod. Pin its source when reading the declared entry. */
 export interface HostModEntry {
   id: string;
   version: string;
   official: boolean;
   packageJson: unknown;
+}
+
+export interface HostModCatalog {
+  /** Candidates per ID in descending semver order. Select the first valid manifest. */
+  entries: HostModEntry[];
+  warnings: string[];
 }
 
 export interface HostBridge {
@@ -179,8 +185,13 @@ export interface HostBridge {
     parentRelPath: string | null,
     name: string | null,
   ): Promise<ImportDocumentResult>;
-  listMods(): Promise<HostModEntry[]>;
-  readModFile(modId: string, version: string, relativePath: string): Promise<string>;
+  listMods(): Promise<HostModCatalog>;
+  readModFile(
+    modId: string,
+    version: string,
+    relativePath: string,
+    official: boolean,
+  ): Promise<string>;
   showMainWindow(): Promise<void>;
   /**
    * Listen for native window close requests. The request is kept pending until
@@ -531,11 +542,11 @@ export function createHostBridge(): HostBridge {
     },
 
     listMods() {
-      return call<HostModEntry[]>("list_mods");
+      return call<HostModCatalog>("list_mods");
     },
 
-    readModFile(modId, version, relativePath) {
-      return call<string>("read_mod_file", { modId, version, relativePath });
+    readModFile(modId, version, relativePath, official) {
+      return call<string>("read_mod_file", { modId, version, relativePath, official });
     },
 
     async showMainWindow() {

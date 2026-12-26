@@ -95,27 +95,6 @@ fn label(s: &str, max: usize) -> bool {
     }
     !s.trim().is_empty() && s.len() <= max && !s.chars().any(forbidden)
 }
-pub(super) fn valid_tree(tree: &str) -> bool {
-    let Some((authority, id)) = tree
-        .strip_prefix("content://")
-        .and_then(|s| s.split_once("/tree/"))
-    else {
-        return false;
-    };
-    label(tree, 4096)
-        && !authority.is_empty()
-        && authority
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        && !id.is_empty()
-        && !id.contains(['/', '?', '#', '\\', ' '])
-        && !matches!(id, "." | "..")
-        && id.match_indices('%').all(|(i, _)| {
-            id.as_bytes()
-                .get(i + 1..i + 3)
-                .is_some_and(|b| b.iter().all(u8::is_ascii_hexdigit))
-        })
-}
 pub(super) fn regular(path: &Path, limit: usize) -> Result<File, CommandError> {
     let meta = fs::symlink_metadata(path).map_err(io)?;
     if !meta.is_file() || meta.len() > limit as u64 {
@@ -201,7 +180,7 @@ impl Record {
         Ok(r)
     }
     fn header(&self) -> Result<Vec<u8>, CommandError> {
-        if !valid_tree(&self.tree)
+        if !lore_vault::valid_tree_uri(&self.tree)
             || !label(&self.rel_path, 4096)
             || validate(&self.rel_path).is_err()
             || !matches!(self.kind.as_str(), "document" | "chapter")

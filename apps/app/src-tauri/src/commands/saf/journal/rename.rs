@@ -118,7 +118,7 @@ impl Plan {
             || !center::hash_key(&self.parent_identity)
             || self.creating != (self.parent_identity == self.identity)
             || key(&self.tree) != tree_key
-            || !super::record::valid_tree(&self.tree)
+            || !lore_vault::valid_tree_uri(&self.tree)
             || self.siblings.iter().any(|name| !component(name))
             || self.siblings.contains(leaf(&self.to))
             || self.snapshot.iter().any(|(path, value)| {

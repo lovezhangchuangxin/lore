@@ -84,6 +84,7 @@ const {
 } = useWorkbench();
 
 const runtime = getWorkbenchRuntime();
+const { modWarning } = runtime;
 // Load and apply the device's chapter typography before the editor mounts.
 useChapterTypography();
 const panelEntries = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.panels");
@@ -316,9 +317,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="lore-app">
-    <div v-if="errorMessage" class="lore-error-banner" role="alert">
-      <span>{{ errorMessage }}</span>
-      <button type="button" class="lore-link-button" @click="errorMessage = null">关闭</button>
+    <div v-if="errorMessage || modWarning" class="lore-error-banner" role="alert">
+      <span>{{ errorMessage || modWarning }}</span>
+      <button
+        type="button"
+        class="lore-link-button"
+        @click="errorMessage ? (errorMessage = null) : (modWarning = null)"
+      >
+        关闭
+      </button>
     </div>
 
     <WelcomeView v-if="vaultPath === null" :loading="loading || busy" @choose="chooseVault" />

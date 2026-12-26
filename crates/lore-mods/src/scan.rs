@@ -1,141 +1,169 @@
-use std::cmp::Ordering;
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::{fs, path::Path};
 
-use crate::path::{safe_mod_parts, safe_relative_path};
-use crate::sync::read_official_registry;
-use crate::{ModEntry, ModError};
+use crate::path::{check, io, valid_id, valid_name};
+use crate::{ModCatalog, ModEntry, ModError, OfficialMods};
 
-fn split_semver(version: &str) -> Option<(u64, u64, u64, Option<&str>)> {
-    let core = version.split('+').next().unwrap_or(version);
-    let (core, prerelease) = match core.split_once('-') {
-        Some((core, prerelease)) => (core, Some(prerelease)),
-        None => (core, None),
+const INSTALLED: &str = "installed-mods";
+
+fn present(path: &Path) -> Result<bool, ModError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(io(path, e)),
+    }
+}
+
+fn directories(dir: &Path, warnings: &mut Vec<String>) -> Vec<String> {
+    let mut names = Vec::new();
+    let entries = match check(dir, true).and_then(|()| fs::read_dir(dir).map_err(|e| io(dir, e))) {
+        Ok(entries) => entries,
+        Err(e) => {
+            warnings.push(e.to_string());
+            return names;
+        }
     };
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((major, minor, patch, prerelease))
-}
-
-fn compare_prerelease(left: Option<&str>, right: Option<&str>) -> Ordering {
-    match (left, right) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-        (Some(left), Some(right)) => {
-            let mut left_parts = left.split('.');
-            let mut right_parts = right.split('.');
-            loop {
-                match (left_parts.next(), right_parts.next()) {
-                    (None, None) => return Ordering::Equal,
-                    (None, Some(_)) => return Ordering::Less,
-                    (Some(_), None) => return Ordering::Greater,
-                    (Some(left_part), Some(right_part)) => {
-                        let ordering = match (left_part.parse::<u64>(), right_part.parse::<u64>()) {
-                            (Ok(left_num), Ok(right_num)) => left_num.cmp(&right_num),
-                            (Ok(_), Err(_)) => Ordering::Less,
-                            (Err(_), Ok(_)) => Ordering::Greater,
-                            (Err(_), Err(_)) => left_part.cmp(right_part),
-                        };
-                        if ordering != Ordering::Equal {
-                            return ordering;
-                        }
-                    }
-                }
-            }
+    for entry in entries {
+        match entry {
+            Ok(item) => match item.file_name().into_string() {
+                Ok(name) if item.file_type().is_ok_and(|t| t.is_dir()) => names.push(name),
+                _ => warnings.push(format!("已跳过异常 Mod 路径：{}", item.path().display())),
+            },
+            Err(e) => warnings.push(io(dir, e).to_string()),
         }
     }
+    names.sort();
+    names
 }
 
-pub(crate) fn compare_semver(left: &str, right: &str) -> Ordering {
-    match (split_semver(left), split_semver(right)) {
-        (Some((lmaj, lmin, lpat, lpre)), Some((rmaj, rmin, rpat, rpre))) => (lmaj, lmin, lpat)
-            .cmp(&(rmaj, rmin, rpat))
-            .then_with(|| compare_prerelease(lpre, rpre)),
-        _ => left.cmp(right),
-    }
-}
-
-pub fn collect_mods(mods_root: &Path) -> Result<Vec<ModEntry>, ModError> {
-    if !mods_root.is_dir() {
-        return Ok(Vec::new());
-    }
-    let official_versions = read_official_registry(mods_root);
-    let mut mods: BTreeMap<String, ModEntry> = BTreeMap::new();
-    let mut stack = vec![(mods_root.to_path_buf(), 0usize)];
-    while let Some((dir, depth)) = stack.pop() {
-        if depth > 4 {
-            continue;
-        }
-        let package_json_path = dir.join("package.json");
-        if package_json_path.is_file()
-            && let Ok(raw) = std::fs::read_to_string(&package_json_path)
-            && let Ok(package) = serde_json::from_str::<serde_json::Value>(&raw)
-            && let (Some(id), Some(version)) = (
-                package.get("name").and_then(|value| value.as_str()),
-                package.get("version").and_then(|value| value.as_str()),
-            )
-        {
-            let id = id.to_string();
-            let version = version.to_string();
-            let relative = dir.strip_prefix(mods_root).unwrap_or(&dir);
-            if relative == Path::new(&id).join(&version) {
-                let official = official_versions
-                    .get(&id)
-                    .is_some_and(|expected| expected == &version);
-                let entry = ModEntry {
-                    id: id.clone(),
-                    version: version.clone(),
-                    official,
-                    package_json: package,
-                };
-                let replace = mods.get(&id).is_none_or(|existing| {
-                    compare_semver(existing.version.as_str(), version.as_str()) == Ordering::Less
-                });
-                if replace {
-                    mods.insert(id, entry);
-                }
-                continue;
-            }
-        }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if file_type.is_dir() {
-                stack.push((entry.path(), depth + 1));
-            }
-        }
-    }
-    Ok(mods.into_values().collect())
-}
-
-pub fn read_mod_file(
-    mods_root: &Path,
-    mod_id: &str,
-    version: &str,
-    relative_path: &str,
-) -> Result<String, ModError> {
-    let (id_path, version_path) = safe_mod_parts(mod_id, version)?;
-    let rel_path = safe_relative_path(relative_path)?;
-    let root = std::fs::canonicalize(mods_root)
-        .map_err(|err| ModError::io(format!("cannot open Mods directory: {err}")))?;
-    let candidate = mods_root.join(&id_path).join(&version_path).join(&rel_path);
-    let resolved = std::fs::canonicalize(&candidate)
-        .map_err(|err| ModError::io(format!("cannot read Mod file: {err}")))?;
-    if !resolved.starts_with(&root) {
-        return Err(ModError::invalid_path(format!(
-            "Mod file escapes mods directory: {relative_path}"
+fn installed(dir: &Path, id: &str, version: &str) -> Result<ModEntry, ModError> {
+    let entry = ModEntry::open(dir, false)?;
+    if entry.id != id || entry.version != version {
+        return Err(ModError::invalid_mod(format!(
+            "Mod 清单与目录不符：{}",
+            dir.display()
         )));
     }
-    std::fs::read_to_string(&resolved)
-        .map_err(|err| ModError::io(format!("failed to read Mod file: {err}")))
+    Ok(entry)
+}
+
+fn data_root(data: Option<&Path>) -> Result<&Path, ModError> {
+    data.ok_or_else(|| ModError::io("无法定位应用数据目录，已跳过第三方 Mod"))
+}
+
+/// The embedded catalog is usable even when app data cannot be located or read.
+pub fn collect_mods(data: Option<&Path>, bundled: &OfficialMods) -> ModCatalog {
+    let mut catalog = ModCatalog {
+        entries: bundled.0.values().map(|(entry, _)| entry.clone()).collect(),
+        warnings: Vec::new(),
+    };
+    if let Err(error) = data_root(data).and_then(|data| scan_installed(data, bundled, &mut catalog))
+    {
+        catalog.warnings.push(error.to_string());
+    }
+    catalog
+}
+
+/// Enumerate only the two npm layouts, never arbitrary package data.
+fn scan_installed(
+    data: &Path,
+    bundled: &OfficialMods,
+    catalog: &mut ModCatalog,
+) -> Result<(), ModError> {
+    if !present(data)? {
+        return Ok(());
+    }
+    check(data, true)?;
+    let warnings = &mut catalog.warnings;
+    let old = data.join("mods");
+    match present(&old) {
+        Ok(true) => warnings.push(format!(
+            "旧 Mod 目录已保留，未自动加载。请核对后将需要的第三方包按包名和版本放入 {INSTALLED}/。原目录：{}",
+            old.display()
+        )),
+        Err(error) => warnings.push(error.to_string()),
+        Ok(false) => (),
+    }
+    let root = data.join(INSTALLED);
+    if !present(&root)? {
+        return Ok(());
+    }
+    let mut ids = Vec::new();
+    for name in directories(&root, warnings) {
+        if name.strip_prefix('@').is_some_and(valid_name) {
+            for child in directories(&root.join(&name), warnings) {
+                ids.push(format!("{name}/{child}"));
+            }
+        } else {
+            ids.push(name);
+        }
+    }
+    for id in ids {
+        if !valid_id(&id) || bundled.0.contains_key(&id) {
+            warnings.push(format!("Mod 包名无效或与官方包重名，保留并跳过：{id}"));
+            continue;
+        }
+        let base = root.join(&id);
+        let mut versions = Vec::new();
+        for version in directories(&base, warnings) {
+            let dir = base.join(&version);
+            let Ok(parsed) = semver::Version::parse(&version) else {
+                warnings.push(format!("已保留并跳过未知目录：{}", dir.display()));
+                continue;
+            };
+            match installed(&dir, &id, &version).and_then(|entry| {
+                entry.script(&dir)?;
+                Ok(entry)
+            }) {
+                Ok(entry) => versions.push((parsed, entry)),
+                Err(e) => warnings.push(format!("已跳过 {id}@{version}（{e}）")),
+            }
+        }
+        // The host owns the full manifest schema. Give it candidates in priority
+        // order so malformed metadata cannot hide a working older version.
+        versions.sort_by(|(a, _), (b, _)| b.cmp_precedence(a));
+        catalog
+            .entries
+            .extend(versions.into_iter().map(|(_, entry)| entry));
+    }
+    Ok(())
+}
+
+/// A vanished official package must never resolve to installed JavaScript
+/// between listing and loading (including during a development rebuild).
+pub fn read_mod_file(
+    data: Option<&Path>,
+    bundled: &OfficialMods,
+    id: &str,
+    version: &str,
+    relative: &str,
+    official: bool,
+) -> Result<String, ModError> {
+    let changed = || {
+        ModError::invalid_mod(format!(
+            "Mod 来源、版本或入口已改变，请重新加载：{id}@{version}"
+        ))
+    };
+    if let Some((entry, script)) = bundled.0.get(id) {
+        if !official || entry.version != version || entry.entry()? != relative {
+            return Err(changed());
+        }
+        return Ok(script.clone());
+    }
+    if official || !valid_id(id) || semver::Version::parse(version).is_err() {
+        return Err(changed());
+    }
+    let data = data_root(data)?;
+    check(data, true)?;
+    let mut dir = data.join(INSTALLED);
+    check(&dir, true)?;
+    for part in id.split('/') {
+        dir.push(part);
+        check(&dir, true)?;
+    }
+    dir.push(version);
+    let entry = installed(&dir, id, version)?;
+    if entry.entry()? != relative {
+        return Err(changed());
+    }
+    entry.script(&dir)
 }

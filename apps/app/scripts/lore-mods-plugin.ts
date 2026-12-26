@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -159,7 +158,6 @@ export function loreModsPlugin(): Plugin {
           server.watcher.add(distDir);
         }
       }
-      const syncScript = resolve(repoRoot, "scripts/sync-mod-resources.mjs");
       const timers = new Map<string, ReturnType<typeof setTimeout>>();
       const notify = (file: string): void => {
         // Sourcemaps are written alongside entry scripts; reload once after the
@@ -181,11 +179,6 @@ export function loreModsPlugin(): Plugin {
           changed.id,
           setTimeout(() => {
             timers.delete(changed.id);
-            try {
-              execFileSync(process.execPath, [syncScript], { stdio: "ignore" });
-            } catch (error) {
-              console.error("[lore:mods] failed to sync Mod resources", error);
-            }
             server.ws.send({
               type: "custom",
               event: "lore:mod-updated",

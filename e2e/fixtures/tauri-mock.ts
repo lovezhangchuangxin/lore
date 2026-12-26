@@ -108,6 +108,7 @@ export interface MockVaultTree {
 }
 
 export interface InstallTauriMockOptions {
+  readonly modWarnings?: string[];
   /** Replace the scanned vault tree, for example with a very large book. */
   readonly vaultTree?: MockVaultTree;
   /**
@@ -118,6 +119,7 @@ export interface InstallTauriMockOptions {
 }
 
 interface MockScriptArgs {
+  modWarnings: string[];
   chapters: Readonly<Record<string, MockChapter>>;
   vaultTree: MockVaultTree;
   firstVault: string;
@@ -259,7 +261,7 @@ export async function installTauriMock(
   // the module scope.
   // oxlint-disable unicorn/consistent-function-scoping
   await page.addInitScript(
-    ({ chapters, vaultTree, firstVault, secondVault }: MockScriptArgs) => {
+    ({ chapters, vaultTree, firstVault, secondVault, modWarnings }: MockScriptArgs) => {
       const recoveryStorageKey = "__loreMockRecovery";
       const loadRecovery = (): Record<string, MockRecoveryLog> => {
         try {
@@ -1054,9 +1056,10 @@ export async function installTauriMock(
               if (!response.ok) {
                 throw { code: "io", message: "mods index not found" };
               }
-              return await response.json();
+              return { entries: await response.json(), warnings: modWarnings };
             }
             case "read_mod_file": {
+              if (typeof args.official !== "boolean") throw new Error("missing Mod source");
               const modId = String(args.modId);
               const version = String(args.version);
               const relativePath = String(args.relativePath);
@@ -1076,6 +1079,7 @@ export async function installTauriMock(
         internals;
     },
     {
+      modWarnings: options.modWarnings ?? [],
       chapters: options.chapters ?? DEFAULT_CHAPTERS,
       vaultTree: options.vaultTree ?? DEFAULT_VAULT_TREE,
       firstVault: FIRST_VAULT,

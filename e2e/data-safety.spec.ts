@@ -238,6 +238,7 @@ test("书库注册与启动监听失败时降级打开并提示", async ({ page 
   await expect(page.getByText("示例书", { exact: true })).toBeVisible();
   const banner = page.locator(".lore-error-banner");
   await expect(banner).toContainText("书库注册失败");
+  await expect(banner).toContainText("草稿写入、清理和重命名暂停");
   await expect(banner).toContainText("启动文件监听失败");
   await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
   await expect(page.locator(".cm-content")).toContainText("正文第一行。");

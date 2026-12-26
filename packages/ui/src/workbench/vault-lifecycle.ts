@@ -2,7 +2,7 @@ import type { EditorCore } from "@loreapp/editor-kernel";
 import type { HostBridge, VaultTree } from "@loreapp/host";
 import type { DocumentsService } from "@loreapp/kernel";
 
-import { createDocumentStore, fallbackVaultId } from "./document-store";
+import { createDocumentStore, fallbackVaultId, requiresExplicitOverwrite } from "./document-store";
 import { errorText } from "./format";
 import type { WorkbenchSessions } from "./sessions";
 import type { VaultRefresh } from "./vault-refresh";
@@ -109,9 +109,10 @@ export function createVaultLifecycle(options: LifecycleOptions) {
     } catch (error) {
       console.warn("[lore:workbench] failed to register vault", error);
       id = fallbackVaultId(path);
-      warnings.push(
-        `书库注册失败，已使用本地标识继续打开（普通文档恢复日志可能不可用）：${errorText(error)}`,
-      );
+      const impact = requiresExplicitOverwrite(path)
+        ? "无法建立本机恢复记录时会阻止保存，请到本机恢复中心核对原件。"
+        : "普通文档旧草稿可能不可见，草稿写入、清理和重命名暂停。请核对配置后重新打开书库。";
+      warnings.push("书库注册失败，已使用本地标识继续打开。" + impact + errorText(error));
     }
     if (disposed) return;
 

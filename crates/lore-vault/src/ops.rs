@@ -389,6 +389,7 @@ pub fn rename_entry(
     }
     let entry = PathMove::sibling(source, &name)?;
     let is_book = parts.len() == 1 && file_type.is_dir() && has_book_marker(&entry.from);
+    crate::config::registered_device(app_data_dir, &real_root, vault_id)?;
     let mut moves = crate::recovery::plan_rename(
         app_data_dir,
         &real_root,

@@ -106,6 +106,7 @@ const {
 } = useMobileNavigation();
 
 const runtime = getWorkbenchRuntime();
+const { modWarning } = runtime;
 const panelEntries = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.panels");
 const activePanel = ref<string | null>(null);
 const panelSheetOpen = ref(false);
@@ -411,9 +412,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="lore-mobile">
-    <div v-if="errorMessage" class="lore-error-banner" role="alert">
-      <span>{{ errorMessage }}</span>
-      <button type="button" class="lore-link-button" @click="errorMessage = null">关闭</button>
+    <div v-if="errorMessage || modWarning" class="lore-error-banner" role="alert">
+      <span>{{ errorMessage || modWarning }}</span>
+      <button
+        type="button"
+        class="lore-link-button"
+        @click="errorMessage ? (errorMessage = null) : (modWarning = null)"
+      >
+        关闭
+      </button>
     </div>
 
     <WelcomeView v-if="vaultPath === null" :loading="loading || busy" @choose="chooseVault">

@@ -1,3 +1,4 @@
+import { ref, type Ref } from "vue";
 import { createWorkbenchStore } from "./workbench/workbench-store";
 import { createTypographyStore } from "./workbench/typography-store";
 import { createEditorCore, type EditorCore } from "@loreapp/editor-kernel";
@@ -28,7 +29,9 @@ export interface WorkbenchRuntimeOptions extends SlotRendererOptions {
   /** Start in vanilla mode (official Mods only). */
   readonly vanilla?: boolean;
   /** Official / installed Mod sources; a function may list them asynchronously from the host. */
-  readonly mods?: readonly WorkbenchModSource[] | (() => Promise<readonly WorkbenchModSource[]>);
+  readonly mods?:
+    | readonly WorkbenchModSource[]
+    | ((warn: (message: string) => void) => Promise<readonly WorkbenchModSource[]>);
   /** Override script execution (tests); production uses the WebView Blob script executor. */
   readonly executeModScript?: (script: string, id: string) => Promise<void>;
 }
@@ -41,6 +44,7 @@ export interface WorkbenchRuntime {
   /** The single CodeMirror view; the shell mounts it inside the editor area. */
   readonly editorCore: EditorCore;
   readonly slots: ReturnType<typeof createSlotRenderer>;
+  readonly modWarning: Ref<string | null>;
   readonly errors: KernelErrorReport[];
   readonly slotErrors: SlotRenderError[];
   /** Resolves after the configured Mod list has been loaded (successes and failures). */
@@ -62,11 +66,15 @@ function declarePublicSlots(kernel: Kernel): void {
   }
 }
 
-function loadConfiguredMods(kernel: Kernel, mods: WorkbenchRuntimeOptions["mods"]): Promise<void> {
+function loadConfiguredMods(
+  kernel: Kernel,
+  mods: WorkbenchRuntimeOptions["mods"],
+  warn: (message: string) => void,
+): Promise<void> {
   if (mods === undefined) {
     return Promise.resolve();
   }
-  const pending = typeof mods === "function" ? mods() : Promise.resolve(mods);
+  const pending = typeof mods === "function" ? mods(warn) : Promise.resolve(mods);
   return pending
     .then(async (sources) => {
       for (const mod of sources) {
@@ -76,11 +84,13 @@ function loadConfiguredMods(kernel: Kernel, mods: WorkbenchRuntimeOptions["mods"
             official: mod.official ?? false,
           });
         } catch (error) {
+          warn("Mod 加载失败，已跳过 " + mod.id + (mod.manifest ? "@" + mod.manifest.version : ""));
           console.error(`[lore:ui] failed to load Mod ${mod.id}`, error);
         }
       }
     })
     .catch((error: unknown) => {
+      warn("读取 Mod 列表失败，已跳过加载。" + String(error));
       console.error("[lore:ui] failed to list Mods", error);
     });
 }
@@ -120,7 +130,10 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
     },
   });
 
-  const ready = loadConfiguredMods(kernel, options.mods);
+  const modWarning = ref<string | null>(null);
+  const ready = loadConfiguredMods(kernel, options.mods, (message) => {
+    modWarning.value = modWarning.value ? modWarning.value + "\n" + message : message;
+  });
 
   const typography = createTypographyStore(editorCore);
   let workbench: WorkbenchRuntime["workbench"] | undefined;
@@ -132,6 +145,7 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
     slots,
     errors,
     slotErrors,
+    modWarning,
     ready,
     typography,
     get workbench() {

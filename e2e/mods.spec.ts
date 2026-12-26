@@ -275,3 +275,23 @@ test("对话分色 Mod 通过 ctx.editor 给对话着色，可开关，组字时
   await expect(toggle).toHaveCount(1);
   await expect(marks.first()).toHaveText(/“[^”]*叹[^”]*”/);
 });
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? "移动端" : "桌面端", () => {
+    if (mobile) test.use({ userAgent: "Android 14" });
+    test("提示旧 Mod 目录已保留且仍加载官方包", async ({ page }) => {
+      if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+      const message = "旧 Mod 目录已保留，未自动加载。请核对 installed-mods/。";
+      await installTauriMock(page, { modWarnings: [message] });
+      await page.goto("/");
+      if (mobile) await expect(page.locator(".lore-mobile")).toBeVisible();
+      const banner = page.locator(".lore-error-banner");
+      await expect(banner).toContainText(message);
+      await expect
+        .poll(() => listedMods(page))
+        .toContainEqual(["@loreapp/mod-word-count", "active"]);
+      await banner.getByRole("button", { name: "关闭" }).click();
+      await expect(banner).toHaveCount(0);
+    });
+  });
+}

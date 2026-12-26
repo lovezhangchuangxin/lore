@@ -36,9 +36,22 @@ fn validates_paths_and_keeps_uri_keys_opaque() {
     let same = Journal::new(&data, TREE, REL, FileKind::Chapter).unwrap();
     assert_eq!(same.registration.vault_id, journal.registration.vault_id);
     assert_eq!(same.read().unwrap().unwrap().log.content, "草稿");
+    let config = fs::read(data.join("config.json")).unwrap();
+    for id in ["opaque/id", ".", "..", "%ZZ", "%2", "a%"] {
+        assert!(
+            Journal::new(
+                &data,
+                &format!("content://documents/tree/{id}"),
+                REL,
+                FileKind::Chapter
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(data.join("config.json")).unwrap(), config);
+    }
     let other = Journal::new(
         &data,
-        "content://documents/tree/opaque/id",
+        "content://documents/tree/opaque%252Fid",
         REL,
         FileKind::Chapter,
     )
@@ -314,4 +327,35 @@ fn later_edit_during_save_queue_is_never_classified_as_the_prior_draft() {
         );
         fs::remove_dir_all(data).unwrap();
     }
+}
+
+#[test]
+fn config_damage_never_renumbers_a_tree_or_replaces_a_private_draft() {
+    let (data, journal) = fixture();
+    journal.write("未决草稿").unwrap();
+    let draft = journal.dir.join("draft.lore");
+    let bytes = fs::read(&draft).unwrap();
+    let path = data.join("config.json");
+    let config = fs::read(&path).unwrap();
+    let bad = br#"{"version":"future"}"#;
+    fs::write(&path, bad).unwrap();
+    assert!(Journal::new(&data, TREE, REL, FileKind::Chapter).is_err());
+    assert_eq!(fs::read(&path).unwrap(), bad);
+    fs::remove_file(&path).unwrap();
+    assert!(Journal::new(&data, TREE, REL, FileKind::Chapter).is_err());
+    assert!(!path.exists());
+    assert_eq!(fs::read(&draft).unwrap(), bytes);
+    fs::write(&path, &config).unwrap();
+    let reopened = Journal::new(&data, TREE, REL, FileKind::Chapter).unwrap();
+    assert_eq!(
+        reopened.registration.vault_id,
+        journal.registration.vault_id
+    );
+    assert_eq!(
+        reopened.registration.device_id,
+        journal.registration.device_id
+    );
+    assert_eq!(reopened.read().unwrap().unwrap().log.content, "未决草稿");
+    assert_eq!(fs::read(&path).unwrap(), config);
+    fs::remove_dir_all(data).unwrap();
 }

@@ -1,49 +1,30 @@
-use std::path::{Path, PathBuf};
-
-use lore_mods::ModEntry;
+use super::{CommandError, join_error};
+use lore_mods::{ModCatalog, OfficialMods};
 use tauri::Manager;
 
-use super::{CommandError, join_error};
-
-include!(concat!(env!("OUT_DIR"), "/embedded_mods.rs"));
-
-fn app_mods_dir(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
-    let base = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| CommandError::internal(format!("failed to resolve app data dir: {err}")))?;
-    Ok(base.join("mods"))
+#[cfg(workspace_mods)]
+fn official_mods() -> Result<OfficialMods, CommandError> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../mods");
+    Ok(OfficialMods::from_workspace(&root)?)
 }
 
-/// Official Mod resources bundled with the app. In debug builds the synced
-/// source-tree copy wins so `tauri dev` hot reload reads fresh artifacts without
-/// waiting for a rebuild; release builds only use packaged resources.
-fn bundled_mods_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    #[cfg(debug_assertions)]
-    candidates.push(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("bundled-mods")
-            .to_path_buf(),
-    );
-    if let Ok(resource_dir) = app.path().resource_dir() {
-        candidates.push(resource_dir.join("bundled-mods"));
-        candidates.push(resource_dir.join("resources").join("bundled-mods"));
-    }
-    candidates.into_iter().find(|path| path.is_dir())
+#[cfg(not(workspace_mods))]
+fn official_mods() -> Result<OfficialMods, CommandError> {
+    serde_json::from_slice(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/official-mods.json"
+    )))
+    .map_err(|err| CommandError::internal(format!("无法读取内嵌官方 Mod：{err}")))
 }
 
 #[tauri::command]
-pub async fn list_mods(app: tauri::AppHandle) -> Result<Vec<ModEntry>, CommandError> {
-    let mods_root = app_mods_dir(&app)?;
-    let bundled = bundled_mods_dir(&app);
+pub async fn list_mods(app: tauri::AppHandle) -> Result<ModCatalog, CommandError> {
+    let data = app.path().app_data_dir().ok();
     tauri::async_runtime::spawn_blocking(move || {
-        lore_mods::refresh_bundled_mods(bundled.as_deref(), &mods_root, EMBEDDED_BUNDLED_MODS)?;
-        lore_mods::collect_mods(&mods_root)
+        Ok(lore_mods::collect_mods(data.as_deref(), &official_mods()?))
     })
     .await
     .map_err(join_error)?
-    .map_err(CommandError::from)
 }
 
 #[tauri::command]
@@ -52,16 +33,23 @@ pub async fn read_mod_file(
     mod_id: String,
     version: String,
     relative_path: String,
+    official: bool,
 ) -> Result<String, CommandError> {
-    let mods_root = app_mods_dir(&app)?;
-    let bundled = bundled_mods_dir(&app);
+    let data = if official {
+        None
+    } else {
+        app.path().app_data_dir().ok()
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        // Refresh bundled official Mods before reading so dev hot reload sees the
-        // latest script as soon as the watcher notifies the page.
-        lore_mods::refresh_bundled_mods(bundled.as_deref(), &mods_root, EMBEDDED_BUNDLED_MODS)?;
-        lore_mods::read_mod_file(&mods_root, &mod_id, &version, &relative_path)
+        Ok(lore_mods::read_mod_file(
+            data.as_deref(),
+            &official_mods()?,
+            &mod_id,
+            &version,
+            &relative_path,
+            official,
+        )?)
     })
     .await
     .map_err(join_error)?
-    .map_err(CommandError::from)
 }

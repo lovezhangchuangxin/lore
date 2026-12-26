@@ -147,7 +147,7 @@ describe("useWorkbench store", () => {
   it("drains a just-closed tab's recovery queue and fences late opens until rename completes", async () => {
     const { runtime, kernel } = createRuntime();
     kernels.push(kernel);
-    const host = createBridge({ registerError: new Error("read only") });
+    const host = createBridge();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     host.setPicker("/vault");
     const store = createTrackedWorkbench({ bridge: host.bridge, runtime, shellKind: "desktop" });
@@ -177,7 +177,7 @@ describe("useWorkbench store", () => {
     expect(rename).not.toHaveBeenCalled();
     clear();
     await flushMicrotasks();
-    expect(rename).toHaveBeenCalledWith("/vault", fallbackVaultId("/vault"), "示例书", "新书");
+    expect(rename).toHaveBeenCalledWith("/vault", "vault:/vault", "示例书", "新书");
     await expect(kernel.documents.open(CHAPTER_B)).rejects.toThrow("正在重命名");
     await kernel.documents.open("示例书外/笔记.md");
     finish();
@@ -412,6 +412,7 @@ describe("useWorkbench store", () => {
     expect(calls.started).toEqual(["/vault"]);
     expect(store.errorMessage.value).toContain("书库注册失败");
     expect(store.errorMessage.value).toContain("已使用本地标识继续打开");
+    expect(store.errorMessage.value).toContain("草稿写入、清理和重命名暂停");
     expect(store.errorMessage.value).toContain("启动文件监听失败");
     expect(store.tree.value?.books[0]?.name).toBe("示例书");
     expect(await store.openEntry(CHAPTER_A, "第1章 初入")).toBe(true);
@@ -419,6 +420,7 @@ describe("useWorkbench store", () => {
     runtime.kernel.documents.updateContent(CHAPTER_A, "本地修改");
     await vi.waitFor(() => {
       expect(calls.recoveryWrites).toHaveLength(1);
+      expect(store.activeTab.value?.recoveryError).toContain("config is read-only");
     });
     expect(calls.recoveryWrites[0]).toMatchObject({
       vaultPath: "/vault",

@@ -155,12 +155,7 @@ fn receipts_require_the_original_vault_path_and_record_even_for_identical_conten
             assert!(clear_recovery(data, root, "other", rel, &first).is_err());
             fs::remove_file(root.join("书/.lore/book.json")).unwrap();
         } else {
-            assert!(
-                read_recovery(data, root, "other", rel)
-                    .unwrap()
-                    .records
-                    .is_empty()
-            );
+            assert!(read_recovery(data, root, "other", rel).is_err());
         }
         assert!(clear_recovery(data, root, id, rel, &first).unwrap());
         assert_eq!(
@@ -176,7 +171,7 @@ fn receipts_require_the_original_vault_path_and_record_even_for_identical_conten
 fn rejects_unsafe_paths_and_vault_ids() {
     let data = temp_vault("data");
     let vault = temp_vault("root");
-    let vault_id = String::from("v");
+    let vault_id = register_vault(&data, &vault).unwrap().vault_id;
     fs::write(vault.join("安全.md"), "内容").unwrap();
     for bad in [
         "../逃逸.md",

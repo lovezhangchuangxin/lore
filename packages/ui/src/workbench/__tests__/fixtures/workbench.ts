@@ -178,6 +178,7 @@ export function createBridge(options: BridgeOptions = {}) {
     },
     async writeRecovery(vaultPath: string, vaultId: string, relPath: string) {
       calls.recoveryWrites.push({ vaultPath, vaultId, relPath });
+      if (options.registerError) throw options.registerError;
       return String(calls.recoveryWrites.length);
     },
     async clearRecovery() {
