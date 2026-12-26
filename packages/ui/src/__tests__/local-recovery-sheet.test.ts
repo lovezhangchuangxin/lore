@@ -50,6 +50,10 @@ async function showCenter() {
       },
       { ...draft, version: "prior", content: "", byteCount: 0 },
     ]),
+    checkOperation: vi.fn<LocalRecovery["checkOperation"]>(),
+    pickArchive: vi.fn<LocalRecovery["pickArchive"]>(),
+    keepArchive: vi.fn<LocalRecovery["keepArchive"]>(),
+    releasePreview: vi.fn<LocalRecovery["releasePreview"]>().mockResolvedValue(undefined),
     backupArchive: vi.fn<LocalRecovery["backupArchive"]>(),
     removeArchive: vi.fn<LocalRecovery["removeArchive"]>(),
     exportCopy: vi.fn<LocalRecovery["exportCopy"]>(),
@@ -209,6 +213,91 @@ describe("local recovery without an open vault", () => {
     expect(wrapper.text()).not.toContain("备份完整归档");
     await wrapper.get(".ui-button--primary").trigger("click");
     expect(recovery.exportCopy).toHaveBeenCalledWith(entry.id, "raw");
+    wrapper.unmount();
+  });
+});
+
+describe("portable archives and interrupted operations", () => {
+  it("separates an untrusted preview from the inventory and keeps it after a failed import", async () => {
+    const { wrapper, recovery } = await showCenter();
+    const preview = {
+      ...entry,
+      source: "imported" as const,
+      id: "preview/frozen",
+      integrity: "legacy" as const,
+    };
+    recovery.pickArchive.mockResolvedValueOnce(null).mockResolvedValueOnce(preview);
+    const action = (label: string) =>
+      wrapper
+        .findAll("button")
+        .find((b) => b.text() === label)!
+        .trigger("click");
+    await action("选择完整归档备份");
+    await flushPromises();
+    expect(wrapper.text()).toContain("已取消导入");
+    await action("选择完整归档备份");
+    await flushPromises();
+    expect(wrapper.text()).toContain("旧版仅校验格式");
+    expect(wrapper.get(".ui-button--primary").attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).not.toContain("移除本机归档");
+    expect(wrapper.text()).not.toContain("备份完整归档");
+    expect(recovery.keepArchive).not.toHaveBeenCalled();
+    await action("写前原稿");
+    recovery.exportCopy.mockResolvedValueOnce("独立副本.md");
+    await action("另存此版本");
+    await flushPromises();
+    expect(recovery.exportCopy).toHaveBeenCalledWith(preview.id, "before");
+    recovery.keepArchive.mockRejectedValueOnce(new Error("无空间")).mockResolvedValueOnce(false);
+    await action("加入本机恢复中心");
+    await flushPromises();
+    expect(wrapper.text()).toContain("无空间");
+    expect(wrapper.get("pre").text()).toBe("旧稿");
+    expect(recovery.releasePreview).not.toHaveBeenCalled();
+    await action("加入本机恢复中心");
+    await flushPromises();
+    expect(wrapper.text()).toContain("没有重复保存");
+    expect(recovery.releasePreview).toHaveBeenCalledWith(preview.id);
+    expect(recovery.removeArchive).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+  it("shows damaged plans without actions and rechecks the selected plan without replaying it", async () => {
+    const { wrapper, recovery } = await showCenter();
+    const plan = {
+      id: "plan",
+      tree: entry.tree,
+      from: "原名",
+      to: "新名",
+      kind: "rename" as const,
+      protected: ["原名/稿.md"],
+      publishing: true,
+    };
+    const inventory = {
+      entries: Array.from({ length: 62 }, (_, i) => ({ ...entry, id: String(i) })),
+      totalBytes: 32000,
+      archiveBytes: 32000,
+      unreadable: 0,
+      operations: [plan, { ...plan, kind: "damaged" as const, id: "broken" }],
+    };
+    recovery.list.mockResolvedValue(inventory);
+    await wrapper.get('[aria-label="刷新记录"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll(".recovery-row")).toHaveLength(30);
+    expect(wrapper.text()).toContain("原名/稿.md");
+    expect(wrapper.text()).toContain("计划损坏");
+    expect(wrapper.findAll(".pending-operation button")).toHaveLength(1);
+    recovery.checkOperation
+      .mockRejectedValueOnce(new Error("原位置和目标位置同时存在"))
+      .mockResolvedValueOnce("迁移完成");
+    await wrapper.get(".pending-operation button").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("同时存在");
+    expect(wrapper.emitted("checked")).toBeUndefined();
+    recovery.list.mockResolvedValueOnce({ ...inventory, operations: [] });
+    await wrapper.get(".pending-operation button").trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("checked")).toHaveLength(1);
+    expect(wrapper.text()).toContain("迁移完成");
+    expect(recovery.checkOperation.mock.calls).toEqual([["plan"], ["plan"]]);
     wrapper.unmount();
   });
 });

@@ -58,6 +58,7 @@ const {
   discardNormalizeClose,
   recoveryPrompt,
   localRecovery,
+  rescanVault,
   restoreRecovery,
   discardRecovery,
   dismissRecovery,
@@ -540,6 +541,7 @@ onBeforeUnmount(() => {
       v-if="localRecovery && recoveryOpen"
       ref="recoverySheet"
       :recovery="localRecovery"
+      @checked="rescanVault"
       @close="recoveryOpen = false"
     />
     <WorkbenchDialogs

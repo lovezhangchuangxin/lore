@@ -172,6 +172,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
     },
     chooseVault: lifecycle.chooseVault,
     localRecovery: bridge.localRecovery,
+    rescanVault: refresh.requestRescan,
     onBackButtonPress: bridge.onBackButtonPress,
     onCloseRequested: bridge.onCloseRequested,
     onQuitRequested: bridge.onQuitRequested,

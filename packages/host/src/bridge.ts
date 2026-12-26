@@ -20,7 +20,7 @@ import type { VaultTree as ScannedTree } from "./generated/VaultTree";
 
 /** Only the independent Android build attaches per-path structural actions. */
 export type SafActions = Readonly<Record<string, readonly string[]>>;
-export type VaultTree = ScannedTree & { safActions?: SafActions };
+export type VaultTree = ScannedTree & { safActions?: SafActions; safPending?: boolean };
 
 export interface OpenedDocument {
   meta: OpenChapterMeta & { kind: "chapter" | "document" };
@@ -46,7 +46,8 @@ export interface LocalRecoveryEntry {
   savedAtMs: number | null;
   deviceName: string | null;
   byteCount: number;
-  source: "draft" | "pending" | "archive" | "damaged";
+  source: "draft" | "pending" | "archive" | "damaged" | "imported";
+  integrity?: "checksum" | "legacy" | null;
 }
 
 export interface LocalRecoveryCopy {
@@ -66,12 +67,27 @@ interface ArchiveBackup {
 
 /** Available without an attached vault. Exports the selected bytes, never the displayed text. */
 export interface LocalRecovery {
+  checkOperation(id: string): Promise<string>;
   list(): Promise<{
+    operations?: {
+      id: string;
+      tree: string;
+      kind: "rename" | "document" | "directory" | "damaged";
+      from: string;
+      to: string;
+      protected: string[];
+      publishing: boolean;
+    }[];
     entries: LocalRecoveryEntry[];
     unreadable: number;
     totalBytes: number;
     archiveBytes: number;
+    importedBytes?: number;
+    damagedBytes?: number;
   }>;
+  pickArchive(): Promise<LocalRecoveryEntry | null>;
+  keepArchive(id: string): Promise<boolean>;
+  releasePreview(id: string): Promise<void>;
   inspect(id: string): Promise<LocalRecoveryCopy[]>;
   exportCopy(id: string, version: LocalRecoveryCopy["version"] | "raw"): Promise<string | null>;
   backupArchive(id: string): Promise<ArchiveBackup | null>;
@@ -264,7 +280,11 @@ export function createHostBridge(): HostBridge {
     localRecovery: hasRecovery
       ? {
           list: () => call("list_local_recovery"),
+          checkOperation: (id) => call("check_local_operation", { id }),
           inspect: (id) => call("inspect_local_recovery", { id }),
+          pickArchive: () => call("pick_local_archive"),
+          keepArchive: (id) => call("keep_local_archive", { id }),
+          releasePreview: (id) => call("release_local_preview", { id }),
           backupArchive: (id) => call("backup_local_archive", { id }),
           removeArchive: (id, backup) => call("remove_local_archive", { id, backup }),
           exportCopy: (id, version) => call("export_local_recovery", { id, version }),

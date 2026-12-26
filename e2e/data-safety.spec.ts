@@ -395,6 +395,152 @@ test.describe("移动端前台重扫与恢复提示", () => {
     await expect(page.getByText(/导入|新建章节|新建卷|删除书|重命名|新建目录/)).toHaveCount(0);
   });
 
+  test("未决操作只允许核对，核对成功后重新扫描才恢复文件菜单", async ({ page }) => {
+    await installTauriMock(page, {
+      vaultTree: { ...DEFAULT_VAULT_TREE, safActions: {}, safPending: true },
+    });
+    await page.addInitScript(() => {
+      Object.assign(window, { __LORE_SAF_RECOVERY__: true });
+    });
+    await chooseMockVault(page);
+    await page.evaluate(() => {
+      const host = (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      const invoke = host.invoke.bind(host);
+      let attempts = 0;
+      const plan = {
+        id: "tree/plan",
+        tree: "content://test/tree/old",
+        kind: "rename",
+        from: "旧名.md",
+        to: "新名.md",
+        protected: ["旧名.md · 编辑草稿"],
+        publishing: false,
+      };
+      host.invoke = async (cmd, args) => {
+        if (cmd === "list_local_recovery")
+          return {
+            operations: attempts < 2 ? [plan] : [],
+            entries: [],
+            totalBytes: 0,
+            archiveBytes: 0,
+            unreadable: 0,
+          };
+        if (cmd === "check_local_operation" && args.id === plan.id) {
+          if (++attempts === 1)
+            throw { code: "operation-uncertain", message: "原位置和目标位置同时存在" };
+          return "已完成本机迁移";
+        }
+        const result = await invoke(cmd, args);
+        if (cmd === "scan_vault" && attempts === 2)
+          return { ...(result as object), safPending: false, safActions: { "": ["new-document"] } };
+        return result;
+      };
+    });
+    const create = page.getByRole("button", { name: "新建", exact: true });
+    await expect(create).toHaveCount(0);
+    const banner = page.getByText(/有文件操作待核对/);
+    await banner.click();
+    const dialog = page.getByRole("dialog", { name: "本机恢复中心" });
+    await dialog.getByText(/受保护的记录/).click();
+    await expect(dialog.getByText("旧名.md · 编辑草稿")).toBeVisible();
+    const check = dialog.getByRole("button", { name: "重新核对并继续" });
+    await check.click();
+    await expect(dialog).toContainText("同时存在");
+    await check.click();
+    await expect(dialog).toContainText("已完成本机迁移");
+    await mockEmit(page, "backButton");
+    await expect(banner).toHaveCount(0);
+    await expect(create).toBeVisible();
+  });
+
+  test("未授权时预览旧备份，返回释放预览，再次选择可另存并独立保留", async ({ page }) => {
+    await installTauriMock(page);
+    await page.addInitScript(() => {
+      Object.assign(window, { __LORE_SAF_RECOVERY__: true });
+    });
+    await page.goto("/");
+    await page.evaluate(() => {
+      const internals = (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      const invoke = internals.invoke.bind(internals);
+      let kept = false;
+      let selected = false;
+      const item = {
+        id: "preview/hash",
+        tree: "content://provider/tree/old",
+        relPath: "旧文.md",
+        deviceName: "旧设备",
+        byteCount: 200,
+        savedAtMs: 1234,
+        source: "imported",
+        integrity: "legacy",
+      };
+      internals.invoke = async (cmd, args) => {
+        if (cmd === "list_local_recovery")
+          return {
+            entries: kept ? [{ ...item, id: "import/hash" }] : [],
+            totalBytes: kept ? 200 : 0,
+            archiveBytes: 0,
+            unreadable: 0,
+          };
+        if (cmd === "pick_local_archive") {
+          if (selected) throw Error("预览尚未释放");
+          selected = true;
+          return item;
+        }
+        if (args?.id === item.id && selected) {
+          if (cmd === "release_local_preview") {
+            selected = false;
+            return;
+          }
+          if (cmd === "inspect_local_recovery")
+            return ["draft", "before", "prior"].map((version) => ({
+              version,
+              content: "正文-" + version,
+              encoding: "UTF-8",
+              newline: "LF",
+              byteCount: 11,
+            }));
+          if (cmd === "export_local_recovery" && args.version === "prior") return "独立副本.md";
+          if (cmd === "keep_local_archive") {
+            kept = true;
+            return true;
+          }
+        }
+        return invoke(cmd, args);
+      };
+    });
+    await page.getByRole("button", { name: "本机恢复中心" }).click();
+    const dialog = page.getByRole("dialog", { name: "本机恢复中心" });
+    const pick = dialog.getByRole("button", { name: "选择完整归档备份" });
+    await pick.click();
+    await expect(dialog).toContainText("旧版仅校验格式");
+    await expect(dialog.getByRole("button", { name: "另存此版本" })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "返回恢复列表" })).toBeFocused();
+    await mockEmit(page, "backButton");
+    await expect(pick).toBeFocused();
+    await expect(dialog).toContainText("0 份记录");
+    await pick.click();
+    await dialog.getByRole("button", { name: "较早草稿" }).click();
+    await expect(dialog.locator("pre")).toHaveText("正文-prior");
+    await dialog.getByRole("button", { name: "另存此版本" }).click();
+    await expect(dialog).toContainText("独立副本.md");
+    await dialog.getByRole("button", { name: "加入本机恢复中心" }).click();
+    await expect(dialog).toContainText("1 份记录");
+    await expect(dialog.locator(".recovery-row")).toContainText("导入归档");
+  });
+
   test("完整归档必须经过独立备份和确认，返回只取消移除", async ({ page }) => {
     await installTauriMock(page);
     await page.addInitScript(() => {

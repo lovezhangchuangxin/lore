@@ -84,6 +84,14 @@ function documentAction(document: DocumentSummary): void {
   </MobileTopbar>
 
   <main class="lore-mobile-page">
+    <button
+      v-if="hasLocalRecovery && tree?.safPending"
+      class="lore-link-button"
+      type="button"
+      @click="emit('openLocalRecovery')"
+    >
+      有文件操作待核对，前往本机恢复中心
+    </button>
     <section class="lore-mobile-section">
       <div class="lore-mobile-section-head">
         <h2>书籍</h2>

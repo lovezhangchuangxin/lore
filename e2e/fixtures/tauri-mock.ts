@@ -100,6 +100,7 @@ export interface MockBookSummary {
 }
 
 export interface MockVaultTree {
+  readonly safPending?: boolean;
   readonly safActions?: Record<string, string[]>;
   readonly books: ReadonlyArray<MockBookSummary>;
 }
