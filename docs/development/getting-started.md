@@ -110,6 +110,6 @@ debug 构建（`pnpm dev`、`pnpm test:rust`）把第三方依赖以 opt-level 2
 
 普通文档当前先提供基础原文编辑（不渲染完整 Markdown 表格 / 列表等富文本块），与章节共用自动保存、冲突、编码确认与会话恢复。尚未实现：完整 Markdown 文档 WYSIWYG、Markdown 目录 / 导入为书、导出、全局目标选择器、虚拟列表、SQLite 索引与搜索、快照 / 高亮、冲突合并、默认启用的 SAF 移动端书库访问。
 
-- Android 的 `pick_mobile_vault` 默认打开应用私有书库。SAF 调试包只接受 `LoreSAF-` 开头的专用目录。两种构建共用 APK 输出路径，安装验证包前务必核对包名为 `app.lore.desktop.saf1226`。按[真机验证记录](spikes/2026-12-26-android-saf.md)用系统选择器创建新的空测试树，配置 `SAF_PATH` 后运行脚本。撤权后可从欢迎页的“本机恢复中心”查看记录，另存时用第二个专用测试目录。不要在个人书库上做故障注入。边界见[移动端架构](../architecture/mobile.md)。
+- Android 的 `pick_mobile_vault` 默认打开应用私有书库。SAF 调试包只接受 `LoreSAF-` 开头的专用目录。两种构建共用 APK 输出路径，安装验证包前务必核对包名为 `app.lore.desktop.saf1226`。按[真机验证记录](spikes/2026-12-26-android-saf.md)用系统选择器创建新的空测试树，配置 `SAF_PATH` 后运行脚本。撤权后可从欢迎页的“本机恢复中心”查看记录，另存时用第二个专用测试目录。完整备份回读、新建中断与未决操作核对见[第三阶段验证记录](spikes/2026-12-26-android-saf-recovery.md)。不要在个人书库上做故障注入。边界见[移动端架构](../architecture/mobile.md)。
 
 首轮输入法验证记录在 `docs/development/spikes/2026-12-23-ime.md`；性能预算验证推迟到性能优化完成后进行（[ADR-0010](../adr/0010-tauri2-fixed-and-perf-deferred.md)）。待写文档和计划中的能力不要当成已实现的行为。
