@@ -32,6 +32,23 @@ function modWithEntry(id: string, value: string): Component {
   };
 }
 
+/** A script source for a Mod that registers one `test.list` entry named after its id. */
+function scriptSource(id: string) {
+  return {
+    read: async () =>
+      `globalThis.__LORE_MOD_LOADER__.register({
+        id: ${JSON.stringify(id)},
+        factory: () => ({
+          name: ${JSON.stringify(id)},
+          inject: ["slots"],
+          apply(ctx) {
+            ctx.slots.register({ name: "test.list", id: ${JSON.stringify(id)}, value: ${JSON.stringify(id)} });
+          },
+        }),
+      });`,
+  };
+}
+
 describe("Kernel", () => {
   it("mounts a Mod and removes its slot entries on unload", async () => {
     const { kernel } = setupKernel();
@@ -576,21 +593,8 @@ describe("Kernel", () => {
       },
     });
     kernel.ctx.slots.declare("test.list", "list");
-    const makeSource = (id: string) => ({
-      read: async () =>
-        `globalThis.__LORE_MOD_LOADER__.register({
-          id: ${JSON.stringify(id)},
-          factory: () => ({
-            name: ${JSON.stringify(id)},
-            inject: ["slots"],
-            apply(ctx) {
-              ctx.slots.register({ name: "test.list", id: ${JSON.stringify(id)}, value: ${JSON.stringify(id)} });
-            },
-          }),
-        });`,
-    });
-    const loadingA = kernel.loadModFromScript("slow-script", makeSource("slow-script"));
-    const loadingB = kernel.loadModFromScript("fast-script", makeSource("fast-script"));
+    const loadingA = kernel.loadModFromScript("slow-script", scriptSource("slow-script"));
+    const loadingB = kernel.loadModFromScript("fast-script", scriptSource("fast-script"));
     releaseFirst();
     await Promise.all([loadingA, loadingB]);
     expect("__LORE_MOD_LOADER__" in globalThis).toBe(false);

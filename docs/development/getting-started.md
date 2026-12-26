@@ -46,7 +46,7 @@ pnpm 通过 `pnpm-workspace.yaml` 的 `catalog` 统一版本；`@codemirror/view
 
 `pnpm install` 时根目录 `prepare` 脚本经 simple-git-hooks 安装两个 hook（配置在 `package.json` 的 `simple-git-hooks` 字段）：
 
-- `pre-commit`：经 lint-staged 只检查暂存文件（配置在 `package.json` 的 `lint-staged` 字段）。lint-staged 会先 stash 未暂存改动、在暂存快照上执行任务再恢复，所以部分暂存文件也按即将提交的内容精确检查。任务：JS/TS/Vue 等跑 oxfmt + oxlint `--fix`，json/css/yaml/toml/md 等跑 oxfmt，暂存区含 `.rs` 时跑 `cargo fmt --all -- --check`（失败时先 `pnpm format:rust` 再重新暂存）。typecheck、测试、clippy、depcruise 等全量检查仍走 `pnpm check`，不进 pre-commit。注意 lint-staged 恢复未暂存改动时若与格式化区域重叠可能冲突，改动会保存在 backup stash 中，用 `git stash list` 找回。
+- `pre-commit`：经 lint-staged 只检查暂存文件（配置在 `package.json` 的 `lint-staged` 字段）。lint-staged 会先 stash 未暂存改动、在暂存快照上执行任务再恢复，所以部分暂存文件也按即将提交的内容精确检查。任务：JS/TS/Vue 等跑 oxfmt + oxlint `--fix`（带 `--deny-warnings`，warning 也会让提交失败，见第 4 节），json/css/yaml/toml/md 等跑 oxfmt，暂存区含 `.rs` 时跑 `cargo fmt --all -- --check`（失败时先 `pnpm format:rust` 再重新暂存）。typecheck、测试、clippy、depcruise 等全量检查仍走 `pnpm check`，不进 pre-commit。注意 lint-staged 恢复未暂存改动时若与格式化区域重叠可能冲突，改动会保存在 backup stash 中，用 `git stash list` 找回。
 - `commit-msg`：经 commitlint 校验（配置在 `package.json` 的 `commitlint` 字段，规则直接采用 `@commitlint/config-conventional` 预设）。要点：`<type>(<scope>)<!>: <subject>`，type 限 `build/chore/ci/docs/feat/fix/perf/refactor/revert/style/test`，scope 可选，header / 正文 / 页脚每行不超过 100 字符，正文与页脚前空行仅警告；subject 不得为空、以句号结尾，英文 subject 不得为句首大写式（中文主题不受 case 规则影响）；Merge / Revert / fixup 自动放行（commitlint 默认忽略）。
 
 紧急绕过用 `git commit --no-verify`，不要常态化。
@@ -75,7 +75,7 @@ pnpm tauri android dev     # Android 真机 / 模拟器
 ```bash
 pnpm check          # format:check → lint → lint:deps → check:rust-deps → format:rust:check → test:rust → typecheck → test → lint:rust
 pnpm format         # oxfmt 写入
-pnpm lint           # oxlint
+pnpm lint           # oxlint，有 warning 即失败（--deny-warnings）
 pnpm lint:deps      # dependency-cruiser（host 独占 Tauri；editor-kernel / ui-slots / mod-api / kernel / 官方 Mod 的依赖边界）
 pnpm typecheck      # vue-tsc / tsc（TypeScript 6.0.3，见 ADR-0009）
 pnpm test           # Vitest（packages/*、mods/*、apps/* 下的 src/**/*.test.ts）
@@ -86,6 +86,8 @@ pnpm test:rust      # cargo test --workspace（同时导出 ts-rs 类型）
 pnpm format:rust    # cargo fmt --all
 pnpm lint:rust      # cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+oxlint 的 warning 按失败处理：`pnpm lint` 和 pre-commit 里的 oxlint 都带 `--deny-warnings`。warning 的退出码本来是 0，不挡 `pnpm check` 也不挡提交，会一直攒着。规则不适用时就在该处 `oxlint-disable` 并写明原因，不要把整条规则关掉。
 
 debug 构建（`pnpm dev`、`pnpm test:rust`）把第三方依赖以 opt-level 2 编译，见工作区 `Cargo.toml` 的 `[profile.dev.package."*"]`；本仓库的 crate 仍不优化。所以更新依赖或更换目标后的第一次构建要重编全部依赖，会慢几分钟。
 

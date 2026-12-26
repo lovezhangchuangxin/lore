@@ -251,6 +251,9 @@ export async function installTauriMock(
   page: Page,
   options: InstallTauriMockOptions = {},
 ): Promise<void> {
+  // Playwright serializes this callback into the page, so nothing defined in it can move to
+  // the module scope.
+  // oxlint-disable unicorn/consistent-function-scoping
   await page.addInitScript(
     ({ chapters, vaultTree, firstVault, secondVault }: MockScriptArgs) => {
       const recoveryStorageKey = "__loreMockRecovery";
@@ -971,4 +974,5 @@ export async function installTauriMock(
       secondVault: SECOND_VAULT,
     } satisfies MockScriptArgs,
   );
+  // oxlint-enable unicorn/consistent-function-scoping
 }

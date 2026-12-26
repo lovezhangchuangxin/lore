@@ -148,6 +148,15 @@ function firstBodyPosition(doc: EditorState["doc"]): number {
   return lineNumber <= doc.lines ? doc.line(lineNumber).from : 0;
 }
 
+/** Keep a freshly opened long document at the top with a visible caret. */
+function revealInitialCaret(target: EditorView): void {
+  if (caretVisible(target)) {
+    return;
+  }
+  target.dispatch({ selection: { anchor: firstBodyPosition(target.state.doc) } });
+  target.scrollDOM.scrollTop = 0;
+}
+
 export function createEditorCore(options: EditorCoreOptions): EditorCore {
   const modCompartment = new Compartment();
   const docs = new Map<string, DocEntry>();
@@ -505,15 +514,6 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       entry.scroll = scroll;
     }
     return { state: base, scroll };
-  }
-
-  /** Keep a freshly opened long document at the top with a visible caret. */
-  function revealInitialCaret(target: EditorView): void {
-    if (caretVisible(target)) {
-      return;
-    }
-    target.dispatch({ selection: { anchor: firstBodyPosition(target.state.doc) } });
-    target.scrollDOM.scrollTop = 0;
   }
 
   function mount(parent: HTMLElement): void {

@@ -43,7 +43,7 @@
 ### 4. 目录与命令
 
 - 实际结构、根脚本和命令见 `AGENTS.md` 的“常用命令”与 `docs/development/getting-started.md`。
-- 根检查入口 `pnpm check`：格式检查 → oxlint → 依赖边界 → Rust 依赖边界 → `cargo fmt --check` → `cargo test --workspace` → 类型检查 → 前端单测 → `cargo clippy -D warnings`。
+- 根检查入口 `pnpm check`：格式检查 → oxlint（`--deny-warnings`，2026-12-26 起）→ 依赖边界 → Rust 依赖边界 → `cargo fmt --check` → `cargo test --workspace` → 类型检查 → 前端单测 → `cargo clippy -D warnings`。
 
 ## 理由
 
