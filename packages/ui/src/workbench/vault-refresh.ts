@@ -5,11 +5,15 @@ import type { HostBridge, VaultChangedEvent } from "@loreapp/host";
 import type { DocumentsService, ExternalChange } from "@loreapp/kernel";
 
 import { errorText } from "./format";
+import { pathAffected } from "./tree";
 import type { VaultState } from "./vault-state";
 
 interface RefreshOptions {
   readonly bridge: Pick<HostBridge, "scanVault">;
-  readonly documents: Pick<DocumentsService, "snapshot" | "applyExternalChanges">;
+  readonly documents: Pick<
+    DocumentsService,
+    "snapshot" | "waitForPendingOpens" | "applyExternalChanges"
+  >;
   readonly editorCore: Pick<
     EditorCore,
     "isComposing" | "whenCompositionSettled" | "flushPendingChanges"
@@ -22,6 +26,34 @@ export function createVaultRefresh({ bridge, documents, editorCore, state }: Ref
   let queue = Promise.resolve();
   let paused = false;
   let rescanPending = false;
+  let restoringPath: string | null = null;
+  let deferred: Map<string, ExternalChange> | null = null;
+  let interruptOpenWait: (() => void) | undefined;
+
+  // The host reports the state at the end of each batch. Keep the last
+  // observation per path, including an empty batch for a tree-only check.
+  function defer(batch: readonly ExternalChange[]): void {
+    deferred ??= new Map();
+    for (const change of batch) deferred.set(change.relPath, change);
+  }
+
+  async function refreshTree(path: string, current: () => boolean): Promise<void> {
+    if (state.busy.value) return defer([]);
+    const before = state.tree.value;
+    try {
+      const tree = await bridge.scanVault(path);
+      if (!current() || state.tree.value !== before) return;
+      // The operation may still return an older snapshot. Reconcile once
+      // idle, keeping this earlier notification in order for the documents.
+      if (state.busy.value) return defer([]);
+      state.applyTree(tree);
+    } catch (error) {
+      if (current() && state.tree.value === before) {
+        if (state.busy.value) return defer([]);
+        state.errorMessage.value = `刷新书库失败：${errorText(error)}`;
+      }
+    }
+  }
 
   function enqueue(batch?: readonly ExternalChange[]): void {
     const vault = state.current.value;
@@ -30,17 +62,26 @@ export function createVaultRefresh({ bridge, documents, editorCore, state }: Ref
 
     const run = async (): Promise<void> => {
       if (!current()) return;
-      const before = state.tree.value;
-      try {
-        const tree = await bridge.scanVault(vault.path);
-        // A mutation may already have returned a more recent tree.
-        if (current() && state.tree.value === before) state.applyTree(tree);
-      } catch (error) {
-        if (current() && state.tree.value === before) {
-          state.errorMessage.value = `刷新书库失败：${errorText(error)}`;
-        }
-        // A failed directory scan does not invalidate a file notification.
-      }
+      // A failed directory scan does not invalidate a file notification.
+      await refreshTree(vault.path, current);
+      if (!current()) return;
+      // A manual open can outlive the background restore. A batch applied
+      // before that read publishes its tab would miss the file entirely.
+      if (batch?.length === 0) return;
+      const opened = documents.waitForPendingOpens(
+        (id) =>
+          !batch ||
+          batch.some(({ relPath, kind }) =>
+            kind === "deleted" ? pathAffected(id, relPath) : id === relPath,
+          ),
+      );
+      // A switch cancels pending opens on detach. Only the serial queue's
+      // current wait can be interrupted, never a reload already in the kernel.
+      const interrupted = new Promise<void>((resolve) => {
+        interruptOpenWait = resolve;
+      });
+      await Promise.race([opened, interrupted]);
+      interruptOpenWait = undefined;
       if (!current()) return;
       const changes =
         batch ??
@@ -60,34 +101,49 @@ export function createVaultRefresh({ bridge, documents, editorCore, state }: Ref
     });
   }
 
-  function drainRescan(): void {
-    if (!rescanPending || paused || state.loading.value || state.busy.value) return;
+  function drainDeferred(): void {
+    if (paused || state.loading.value || state.busy.value) return;
+    restoringPath = null;
+    if (rescanPending) enqueue();
+    else if (deferred) enqueue([...deferred.values()]);
     rescanPending = false;
-    enqueue();
+    deferred = null;
   }
 
   // The shell that first mounted the workbench can be replaced by a Mod.
   const scope = effectScope(true);
-  scope.run(() => watch([state.loading, state.busy], drainRescan, { flush: "sync" }));
+  scope.run(() => watch([state.loading, state.busy], drainDeferred, { flush: "sync" }));
 
   return {
+    // Only the new attachment is deferred. The old vault remains live while
+    // the picker is open and during preflight, when loading is also true.
+    beginRestore(path: string) {
+      restoringPath = path;
+    },
     onVaultChanged(event: VaultChangedEvent) {
-      if (event.vaultPath === state.vaultPath.value) enqueue(event.changes);
+      if (event.vaultPath === restoringPath) return defer(event.changes);
+      if (event.vaultPath !== state.vaultPath.value) return;
+      if (state.busy.value) defer(event.changes);
+      else enqueue(event.changes);
     },
     requestRescan() {
       rescanPending = true;
-      drainRescan();
+      drainDeferred();
     },
     pauseAndDrain() {
       paused = true;
+      interruptOpenWait?.();
       return queue;
     },
     resume() {
       paused = false;
-      drainRescan();
+      drainDeferred();
     },
     dispose() {
       paused = true;
+      interruptOpenWait?.();
+      restoringPath = null;
+      deferred = null;
       scope.stop();
     },
   };

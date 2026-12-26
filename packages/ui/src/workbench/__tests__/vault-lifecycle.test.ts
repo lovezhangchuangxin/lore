@@ -56,9 +56,325 @@ function stored() {
   return createSessionStore().get("/a");
 }
 
+function withDocuments(...titles: string[]): VaultTree {
+  const documents = titles.map((title) => ({
+    title,
+    fileName: `${title}.md`,
+    relPath: `${title}.md`,
+  }));
+  return { ...TREE, documents };
+}
+
 describe("workbench vault lifecycle", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
+
+  it.each(["create", "rename"])(
+    "keeps external changes when a stale %s result arrives last",
+    async (operation) => {
+      const { host, store } = setup();
+      await store.chooseVault();
+      await store.openEntry(CHAPTER_A, "甲");
+      const entered = gate();
+      const reply = gate();
+      const mutate = async () => {
+        entered.release();
+        await reply.promise;
+        return { tree: withDocuments("本地"), relPath: "本地.md" };
+      };
+      host.bridge.createDocument = mutate;
+      host.bridge.renameEntry = mutate;
+      const action =
+        operation === "create"
+          ? store.createDocument(null, "本地")
+          : store.renameEntry("原名.md", "本地");
+      await entered.promise;
+      const latest = withDocuments("本地", "外部");
+      const scan = vi.spyOn(host.bridge, "scanVault").mockResolvedValue(latest);
+      host.files.set(CHAPTER_A, "同时改写");
+      host.emitVaultChanged({
+        vaultPath: "/a",
+        changes: [{ relPath: CHAPTER_A, kind: "modified" }],
+      });
+      host.emitVaultChanged({
+        vaultPath: "/a",
+        changes: [{ relPath: "外部.md", kind: "modified" }],
+      });
+      await flushMicrotasks();
+      expect(scan).not.toHaveBeenCalled();
+      reply.release();
+      await expect(action).resolves.toBe(true);
+      await vi.waitFor(() => expect(store.docFor(CHAPTER_A)).toBe("同时改写"));
+      expect(store.tree.value).toEqual(latest);
+      expect(scan).toHaveBeenCalledOnce();
+      if (operation === "rename")
+        expect(store.pathChange.value).toEqual({ from: "原名.md", to: "本地.md" });
+      else expect(store.activeId.value).toBe("本地.md");
+    },
+  );
+
+  it("reconciles a scan already in flight when it finishes inside a mutation", async () => {
+    const { host, store } = setup();
+    await store.chooseVault();
+    const scanning = gate();
+    const reply = gate();
+    const latest = withDocuments("外部");
+    const scan = vi
+      .spyOn(host.bridge, "scanVault")
+      .mockResolvedValue(latest)
+      .mockImplementationOnce(async () => {
+        await scanning.promise;
+        return latest;
+      });
+    host.emitVaultChanged({ vaultPath: "/a", changes: [] });
+    await flushMicrotasks();
+    expect(scan).toHaveBeenCalledOnce();
+    host.bridge.createBook = async () => {
+      await reply.promise;
+      return { tree: TREE, relPath: "示例书" };
+    };
+    const creating = store.createBook("示例书");
+    scanning.release();
+    await flushMicrotasks();
+    reply.release();
+    await expect(creating).resolves.toBe(true);
+    await vi.waitFor(() => expect(store.tree.value).toEqual(latest));
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it("merges notifications even if an import fails immediately after they arrive", async () => {
+    const { host, store } = setup();
+    await store.chooseVault();
+    await store.openEntry(CHAPTER_A, "甲");
+    host.bridge.importDocument = async () => {
+      host.files.set(CHAPTER_A, "替换后的文件");
+      for (const kind of ["deleted", "modified"] as const) {
+        host.emitVaultChanged({ vaultPath: "/a", changes: [{ relPath: CHAPTER_A, kind }] });
+      }
+      throw new Error("import failed");
+    };
+    await expect(store.importDocument("/source/设定.md", null, null)).resolves.toBe(false);
+    await vi.waitFor(() => expect(store.docFor(CHAPTER_A)).toBe("替换后的文件"));
+    expect(store.errorMessage.value).toContain("import failed");
+    expect(host.calls.scans).toEqual(["/a", "/a"]);
+    expect(store.activeTab.value?.conflict).toBe(false);
+  });
+
+  it("watches the first scan and replays notifications received before attachment", async () => {
+    const { host, store } = setup();
+    const latest = withDocuments("外部");
+    const scan = vi
+      .spyOn(host.bridge, "scanVault")
+      .mockResolvedValue(latest)
+      .mockImplementationOnce(async () => {
+        if (host.calls.started.includes("/a")) {
+          host.emitVaultChanged({
+            vaultPath: "/a",
+            changes: [{ relPath: "外部.md", kind: "modified" }],
+          });
+        }
+        return TREE;
+      });
+    await store.chooseVault();
+    await vi.waitFor(() => expect(store.tree.value).toEqual(latest));
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not start watching before subscription, and releases a late subscription on disposal", async () => {
+    const { host, store } = setup();
+    const subscription = gate();
+    const unsubscribe = vi.fn();
+    const listen = vi.spyOn(host.bridge, "onVaultChanged").mockImplementationOnce(async () => {
+      await subscription.promise;
+      return unsubscribe;
+    });
+    const opening = store.chooseVault();
+    await vi.waitFor(() => expect(listen).toHaveBeenCalledOnce());
+    const disposing = store.dispose();
+    subscription.release();
+    await Promise.all([opening, disposing]);
+    expect(host.calls.started).toEqual([]);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(store.tree.value).toBeNull();
+  });
+
+  it("stops the watcher after an initial scan error and drops that attachment's batches", async () => {
+    const { host, store } = setup();
+    vi.spyOn(host.bridge, "scanVault").mockImplementationOnce(async () => {
+      host.emitVaultChanged({ vaultPath: "/a", changes: [] });
+      throw new Error("scan failed");
+    });
+    await store.chooseVault();
+    expect(store.errorMessage.value).toContain("scan failed");
+    expect(host.calls.stopped).toBe(1);
+    expect(host.calls.registrations).toEqual([]);
+    await store.chooseVault();
+    await flushMicrotasks();
+    expect(host.calls.scans).toEqual(["/a"]);
+    expect(host.calls.started).toEqual(["/a", "/a"]);
+  });
+
+  it("rechecks the candidate under the new watcher before restoring its session", async () => {
+    const { host, store } = setup();
+    localStorage.setItem(
+      "lore.sessions",
+      JSON.stringify({ "/b": { tabs: ["新文档.md"], activeId: "新文档.md" } }),
+    );
+    await store.chooseVault();
+    expect(host.calls.scans).toEqual(["/a"]);
+    host.setPicker("/b");
+    const latest = withDocuments("新文档");
+    vi.spyOn(host.bridge, "scanVault").mockImplementation(async () =>
+      host.calls.started.includes("/b") ? latest : TREE,
+    );
+    await store.chooseVault();
+    expect(store.tree.value).toEqual(latest);
+    expect(store.activeId.value).toBe("新文档.md");
+  });
+
+  it("replays changes to a restoring tab after its stale read and respects composition", async () => {
+    const { host, store, runtime } = setup();
+    remember("/a");
+    const read = gate();
+    const original = host.bridge.openFile;
+    vi.spyOn(host.bridge, "openFile").mockImplementationOnce(async (...args) => {
+      const initial = await original(...args);
+      await read.promise;
+      return initial;
+    });
+    const opening = store.chooseVault();
+    await vi.waitFor(() => expect(store.tabs.value).toHaveLength(1));
+    expect(host.calls.started).toEqual(["/a"]);
+    host.files.set(CHAPTER_A, "恢复时更新");
+    host.emitVaultChanged({ vaultPath: "/a", changes: [{ relPath: CHAPTER_A, kind: "modified" }] });
+    await flushMicrotasks();
+    expect(host.calls.scans).toEqual(["/a"]);
+    runtime.startComposition();
+    read.release();
+    await opening;
+    await flushMicrotasks();
+    expect(store.docFor(CHAPTER_A)).toBe(`内容：${CHAPTER_A}`);
+    runtime.endComposition();
+    await vi.waitFor(() => expect(store.docFor(CHAPTER_A)).toBe("恢复时更新"));
+    expect(host.calls.opened).toBe(3);
+  });
+
+  it("checks a manual open still reading when the rest of the session has recovered", async () => {
+    const { host, store } = setup();
+    remember("/a");
+    const restore = gate();
+    const manual = gate();
+    const original = host.bridge.openFile;
+    vi.spyOn(host.bridge, "openFile").mockImplementationOnce(async (...args) => {
+      await restore.promise;
+      return original(...args);
+    });
+    const opening = store.chooseVault();
+    await vi.waitFor(() => expect(store.tabs.value).toHaveLength(1));
+    const path = "笔记.md";
+    vi.mocked(host.bridge.openFile).mockImplementationOnce(async (...args) => {
+      const initial = await original(...args);
+      await manual.promise;
+      return initial;
+    });
+    const reading = store.openEntry(path, "笔记");
+    host.files.set(path, "手动打开时改写");
+    host.emitVaultChanged({ vaultPath: "/a", changes: [{ relPath: path, kind: "modified" }] });
+    restore.release();
+    await opening;
+    await vi.waitFor(() => expect(host.calls.scans).toEqual(["/a", "/a"]));
+    manual.release();
+    await reading;
+    await vi.waitFor(() => expect(store.docFor(path)).toBe("手动打开时改写"));
+    expect(store.activeId.value).toBe(path);
+  });
+
+  it("waits for retired saves and recovery clears and fences deleted paths through host completion", async () => {
+    const { host, store, documents } = setup();
+    await store.chooseVault();
+    const saving = gate();
+    const clearing = gate();
+    const deleting = gate();
+    vi.spyOn(host.bridge, "clearRecovery").mockImplementationOnce(async () => {
+      await clearing.promise;
+      return true;
+    });
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "清理日志");
+    await documents.close(CHAPTER_A);
+    await documents.open(CHAPTER_B);
+    documents.updateContent(CHAPTER_B, "保存中");
+    const write = vi.spyOn(host.bridge, "saveFile").mockImplementationOnce(async () => {
+      await saving.promise;
+      return { hash: "saved", mtimeMs: 1 };
+    });
+    const saved = documents.save(CHAPTER_B);
+    await flushMicrotasks();
+    expect(write).toHaveBeenCalledOnce();
+    documents.closeAll();
+    host.bridge.deleteEntry = vi.fn(async () => {
+      await deleting.promise;
+      return { tree: { ...TREE, books: [] } };
+    });
+    const guard = vi.spyOn(documents, "withClosedPaths");
+    const action = store.deleteEntry("示例书");
+    await vi.waitFor(() => expect(guard).toHaveBeenCalledOnce());
+    expect(host.bridge.deleteEntry).not.toHaveBeenCalled();
+    await expect(documents.open("示例书")).rejects.toThrow("删除");
+    saving.release();
+    await saved;
+    await flushMicrotasks();
+    expect(host.bridge.deleteEntry).not.toHaveBeenCalled();
+    clearing.release();
+    await vi.waitFor(() => expect(host.bridge.deleteEntry).toHaveBeenCalledOnce());
+    await expect(store.openEntry(CHAPTER_A, "甲")).resolves.toBe(false);
+    await expect(documents.open(CHAPTER_B)).rejects.toThrow("删除");
+    await documents.open("示例书外/笔记.md");
+    deleting.release();
+    await expect(action).resolves.toBe(true);
+    expect(documents.session().tabs).toEqual(["示例书外/笔记.md"]);
+    expect(store.pathChange.value).toEqual({ from: "示例书", to: null });
+  });
+
+  it("releases the path before restoring the active tab after a failed deletion", async () => {
+    const { host, store, documents } = setup();
+    await store.chooseVault();
+    await store.openEntry(CHAPTER_A, "甲");
+    const before = stored();
+    const deleting = gate();
+    host.bridge.deleteEntry = vi.fn(async () => {
+      await deleting.promise;
+      throw new Error("read only");
+    });
+    const action = store.deleteEntry(CHAPTER_A);
+    await vi.waitFor(() => expect(host.bridge.deleteEntry).toHaveBeenCalledOnce());
+    await expect(documents.open(CHAPTER_A)).rejects.toThrow("删除");
+    deleting.release();
+    await expect(action).resolves.toBe(false);
+    expect(store.errorMessage.value).toContain("read only");
+    expect(store.activeId.value).toBe(CHAPTER_A);
+    expect(stored()).toEqual(before);
+  });
+
+  it("cancels a deletion on disposal while waiting for the closed tab's recovery clear", async () => {
+    const { host, store, documents } = setup();
+    await store.chooseVault();
+    await store.openEntry(CHAPTER_A, "甲");
+    const clearing = gate();
+    const clear = vi.spyOn(host.bridge, "clearRecovery").mockImplementationOnce(async () => {
+      await clearing.promise;
+      return true;
+    });
+    host.bridge.deleteEntry = vi.fn(async () => ({ tree: TREE }));
+    documents.updateContent(CHAPTER_A, "待保存");
+    const deleting = store.deleteEntry(CHAPTER_A);
+    await vi.waitFor(() => expect(clear).toHaveBeenCalledOnce());
+    await store.dispose();
+    clearing.release();
+    await expect(deleting).resolves.toBe(false);
+    expect(host.bridge.deleteEntry).not.toHaveBeenCalled();
+    expect(store.tree.value).toBeNull();
+  });
 
   it("waits for the previous runtime even for a manual pick and reads the final session once", async () => {
     const previous = gate();
@@ -236,7 +552,8 @@ describe("workbench vault lifecycle", () => {
     expect(host.calls.stopped).toBe(0);
     refresh.release();
     await reopening;
-    expect(scans).toHaveBeenCalledTimes(2);
+    // The third scan is the new attachment's baseline under its own watcher.
+    expect(scans).toHaveBeenCalledTimes(3);
     expect(applying).not.toHaveBeenCalled();
     expect(store.errorMessage.value).toBeNull();
     expect(store.activeTab.value).toMatchObject({ id: CHAPTER_A, conflict: false });
@@ -244,7 +561,7 @@ describe("workbench vault lifecycle", () => {
   });
 
   it("does not let a late open navigate to another instance of the same document", async () => {
-    const { host, store } = setup();
+    const { host, store, documents } = setup();
     await store.chooseVault();
     const read = gate();
     const open = host.bridge.openFile;
@@ -253,11 +570,19 @@ describe("workbench vault lifecycle", () => {
       return open(...args);
     });
     const first = store.openEntry(CHAPTER_A, "甲");
-    await store.chooseVault();
+    const waiting = vi.spyOn(documents, "waitForPendingOpens");
+    host.emitVaultChanged({ vaultPath: "/a", changes: [{ relPath: CHAPTER_A, kind: "deleted" }] });
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalledOnce());
+    // A pending open can be cancelled by detach. A refresh waiting on that
+    // open must not keep the switch from reaching detach in the first place.
+    const switching = store.chooseVault();
+    await vi.waitFor(() => expect(store.loading.value).toBe(false));
+    await switching;
     await expect(store.openEntry(CHAPTER_A, "新甲")).resolves.toBe(true);
     read.release();
     await expect(first).resolves.toBe(false);
     expect(store.activeTab.value?.title).toBe("新甲");
+    expect(store.activeTab.value?.conflict).toBe(false);
   });
 
   it("persists neither an incomplete restore nor a temporary close during rename", async () => {

@@ -10,6 +10,7 @@ import {
 import {
   calledCommands,
   chooseMockVault,
+  externalEdit,
   mockState,
   setChapterDeleted,
   setConflictNext,
@@ -179,7 +180,7 @@ test("连续点开几个章节时每个都打开成标签，最后点的是当�
   await expect(page.locator(".cm-chapter-title")).toHaveText("第5章 长夜");
 });
 
-test("恢复上次标签期间点开的章节不会被抢走", async ({ page }) => {
+test("恢复上次标签时能收到外部改稿，期间点开的章节不会被抢走", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
   await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
@@ -196,6 +197,16 @@ test("恢复上次标签期间点开的章节不会被抢走", async ({ page }) 
   await page.getByRole("button", { name: "第3章 输入法测试", exact: true }).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("输入法测试");
 
+  // The first read captured the old file. Only the notification can correct it.
+  expect((await mockState(page)).watchedVaultPath).toBe(FIRST_VAULT);
+  await setOpenDelays(page, {});
+  await externalEdit(
+    page,
+    FIRST_VAULT,
+    CHAPTER_PATHS.first,
+    "# 第1章 初入\n\n恢复期间的外部改稿。",
+  );
+
   // The stored tabs come back in their stored order, behind the chosen one;
   // the stored active tab (第5章) does not take over when it arrives.
   await expect(page.locator(".lore-tab-title")).toHaveText(
@@ -204,6 +215,9 @@ test("恢复上次标签期间点开的章节不会被抢走", async ({ page }) 
   );
   await expect(page.locator(".lore-tab.active")).toContainText("第3章 输入法测试");
   await expect(page.locator(".cm-chapter-title")).toHaveText("输入法测试");
+  await tab(page, "第1章 初入").click();
+  await expect(page.locator(".cm-content")).toContainText("恢复期间的外部改稿。");
+  expect((await mockState(page)).saved).toHaveLength(0);
 });
 
 test("非 UTF-8 章节修改后可以不保存并关闭", async ({ page }) => {

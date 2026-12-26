@@ -130,7 +130,7 @@ export function createBridge(options: BridgeOptions = {}) {
         throw options.stopWatchingError;
       }
     },
-    onVaultChanged(next: (event: VaultChangedEvent) => void) {
+    async onVaultChanged(next: (event: VaultChangedEvent) => void) {
       calls.listenerCount += 1;
       calls.activeListeners += 1;
       handler = next;

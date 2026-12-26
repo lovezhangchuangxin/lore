@@ -11,20 +11,17 @@ export function createVaultWatcher(
 ) {
   let unlisten: (() => void) | null = null;
   let watching = false;
+  let disposed = false;
   let queue = Promise.resolve();
 
   function onVisibilityChange(): void {
     if (document.visibilityState === "visible") refresh.requestRescan();
   }
 
-  function listen(): void {
-    if (unlisten) return;
-    if (shell === "mobile") {
-      document.addEventListener("visibilitychange", onVisibilityChange);
-      unlisten = () => document.removeEventListener("visibilitychange", onVisibilityChange);
-    } else {
-      unlisten = bridge.onVaultChanged(refresh.onVaultChanged);
-    }
+  function listenForForeground(): void {
+    if (unlisten || shell !== "mobile") return;
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    unlisten = () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }
 
   function schedule(operation: () => Promise<void>): Promise<void> {
@@ -32,13 +29,19 @@ export function createVaultWatcher(
     return queue;
   }
 
-  function start(path: string): Promise<void> {
-    if (shell === "mobile") return Promise.resolve();
-    return schedule(async () => {
-      if (!unlisten) return;
+  async function start(path: string): Promise<boolean> {
+    if (shell === "mobile") return false;
+    await schedule(async () => {
+      if (disposed) return;
+      if (!unlisten) {
+        const unsubscribe = await bridge.onVaultChanged(refresh.onVaultChanged);
+        if (disposed) return unsubscribe();
+        unlisten = unsubscribe;
+      }
       await bridge.startWatching(path);
       watching = true;
     });
+    return watching;
   }
 
   function stop(): Promise<void> {
@@ -52,6 +55,7 @@ export function createVaultWatcher(
   }
 
   function dispose(): Promise<void> {
+    disposed = true;
     unlisten?.();
     unlisten = null;
     return stop().catch((error: unknown) => {
@@ -59,7 +63,7 @@ export function createVaultWatcher(
     });
   }
 
-  return { listen, start, stop, dispose };
+  return { listenForForeground, start, stop, dispose };
 }
 
 export type VaultWatcher = ReturnType<typeof createVaultWatcher>;

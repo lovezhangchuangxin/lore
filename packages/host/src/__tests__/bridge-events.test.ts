@@ -171,8 +171,7 @@ describe("createHostBridge window close and quit", () => {
     );
     const handler = vi.fn();
     const bridge = createHostBridge();
-    const dispose = bridge.onVaultChanged(handler);
-    await flushMicrotasks();
+    const dispose = await bridge.onVaultChanged(handler);
     expect(registered).toBeTypeOf("function");
 
     const payload = {
@@ -195,6 +194,11 @@ describe("createHostBridge window close and quit", () => {
     expect(unlisten).toHaveBeenCalledTimes(1);
     registered?.({ payload });
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed vault subscription to the watcher owner", async () => {
+    mocks.listen.mockRejectedValueOnce(new Error("subscription failed"));
+    await expect(createHostBridge().onVaultChanged(vi.fn())).rejects.toThrow("subscription failed");
   });
 
   it("warns without throwing when listener registration fails", async () => {

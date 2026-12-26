@@ -835,6 +835,35 @@ describe("DocumentsService", () => {
     await kernel.dispose();
   });
 
+  it("cancels a deletion waiting on a retired save without fencing another vault", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/old", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "旧稿");
+    const finish = gate();
+    const save = store.save;
+    store.save = async (input) => {
+      await finish.wait;
+      return save(input);
+    };
+    const writing = documents.save(CHAPTER_A);
+    await Promise.resolve();
+    documents.closeAll();
+    const remove = vi.fn(async () => undefined);
+    const deleting = documents.withClosedPaths((id) => id === CHAPTER_A, remove, "删除");
+    await expect(documents.open(CHAPTER_A)).rejects.toThrow("删除");
+    documents.detachVault();
+    documents.attachVault("/new", createStore({ [CHAPTER_A]: { content: "新书库" } }));
+    const opening = documents.open(CHAPTER_A);
+    finish.release();
+    await expect(deleting).rejects.toThrow("书库已变更");
+    await Promise.all([opening, writing]);
+    expect(remove).not.toHaveBeenCalled();
+    expect(documents.getText(CHAPTER_A)).toBe("新书库");
+    await kernel.dispose();
+  });
+
   it("treats the deletion of a folder above an open document as deleting the document", async () => {
     const { kernel, documents } = setup();
     const store = createStore({ [CHAPTER_A]: { content: "原文" } });

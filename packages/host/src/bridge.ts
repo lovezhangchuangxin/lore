@@ -63,8 +63,8 @@ export interface HostBridge {
   /** Start (or replace) the desktop vault watcher. */
   startWatching(vaultPath: string): Promise<void>;
   stopWatching(): Promise<void>;
-  /** Listen for debounced external changes from the Rust vault watcher. */
-  onVaultChanged(handler: (event: VaultChangedEvent) => void): () => void;
+  /** Resolves once the event listener is ready, before starting the Rust watcher. */
+  onVaultChanged(handler: (event: VaultChangedEvent) => void): Promise<() => void>;
   createBook(vaultPath: string, name: string): Promise<CreateResult>;
   createVolume(vaultPath: string, bookRelPath: string, name: string): Promise<CreateResult>;
   createChapter(
@@ -305,36 +305,17 @@ export function createHostBridge(): HostBridge {
       return call<void>("stop_watching");
     },
 
-    onVaultChanged(handler) {
+    async onVaultChanged(handler) {
       let disposed = false;
-      let unlisten: (() => void) | null = null;
-      void (async () => {
-        try {
-          const dispose = await listen<VaultChangedEvent>("lore://vault-changed", (event) => {
-            if (disposed) {
-              return;
-            }
-            const payload = parseVaultChangedEvent(event.payload);
-            if (payload !== null) {
-              handler(payload);
-            }
-          });
-          if (disposed) {
-            runDisposer(dispose);
-            return;
-          }
-          unlisten = dispose;
-        } catch (error) {
-          console.warn("[lore:host] vault-changed listener unavailable", error);
-        }
-      })();
+      const unlisten = await listen<VaultChangedEvent>("lore://vault-changed", (event) => {
+        if (disposed) return;
+        const payload = parseVaultChangedEvent(event.payload);
+        if (payload !== null) handler(payload);
+      });
       return () => {
+        if (disposed) return;
         disposed = true;
-        const dispose = unlisten;
-        unlisten = null;
-        if (dispose !== null) {
-          runDisposer(dispose);
-        }
+        runDisposer(unlisten);
       };
     },
 

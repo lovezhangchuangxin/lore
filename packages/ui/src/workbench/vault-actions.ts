@@ -167,6 +167,23 @@ export function createVaultActions(deps: VaultActionsDeps) {
     });
   }
 
+  function changePath(
+    operation: "重命名" | "删除",
+    target: string,
+    change: (vault: AttachedVault) => Promise<ChangedEntry>,
+  ): Promise<boolean> {
+    return changeEntry(operation, target, (vault) =>
+      documents.withClosedPaths(
+        (id) => pathAffected(id, target),
+        () => {
+          if (current.value !== vault) throw new Error(`书库已变更，已取消${operation}。`);
+          return change(vault);
+        },
+        operation,
+      ),
+    );
+  }
+
   async function pickImportFile(kind: "book" | "document"): Promise<string | null> {
     const vault = current.value;
     if (!vault) return null;
@@ -239,14 +256,8 @@ export function createVaultActions(deps: VaultActionsDeps) {
       );
     },
     renameEntry(relPath: string, newName: string) {
-      return changeEntry("重命名", relPath, (vault) =>
-        documents.withClosedPaths(
-          (id) => pathAffected(id, relPath),
-          () => {
-            if (current.value !== vault) throw new Error("书库已变更，已取消重命名。");
-            return bridge.renameEntry(vault.path, vault.id, relPath, newName);
-          },
-        ),
+      return changePath("重命名", relPath, (vault) =>
+        bridge.renameEntry(vault.path, vault.id, relPath, newName),
       );
     },
     renameChapterTitle(relPath: string, title: string) {
@@ -255,7 +266,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
       );
     },
     deleteEntry(relPath: string) {
-      return changeEntry("删除", relPath, async ({ path }) => ({
+      return changePath("删除", relPath, async ({ path }) => ({
         ...(await bridge.deleteEntry(path, relPath)),
         relPath: null,
       }));

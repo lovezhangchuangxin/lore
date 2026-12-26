@@ -1,5 +1,5 @@
 import type { EditorCore } from "@loreapp/editor-kernel";
-import type { HostBridge } from "@loreapp/host";
+import type { HostBridge, VaultTree } from "@loreapp/host";
 import type { DocumentsService } from "@loreapp/kernel";
 
 import { createDocumentStore, fallbackVaultId } from "./document-store";
@@ -55,18 +55,51 @@ export function createVaultLifecycle(options: LifecycleOptions) {
     }
   }
 
-  async function switchVault(path: string): Promise<void> {
-    // Preflight while the old vault is still fully usable.
-    const tree = await bridge.scanVault(path);
-    if (disposed) return;
-    if (!(await leaveCurrentVault()) || disposed) return;
-
-    const warnings: string[] = [];
+  async function stopWatcher(warnings: string[]): Promise<void> {
     try {
       await watcher.stop();
     } catch (error) {
       console.warn("[lore:workbench] failed to stop file watcher", error);
       warnings.push(`停止文件监听失败：${errorText(error)}`);
+    }
+  }
+
+  async function switchVault(path: string): Promise<void> {
+    const warnings: string[] = [];
+    // Only a switch needs a preflight: keep the old vault live until it succeeds.
+    let tree: VaultTree | undefined;
+    if (state.current.value) {
+      tree = await bridge.scanVault(path);
+      if (disposed) return;
+      if (!(await leaveCurrentVault()) || disposed) return;
+    }
+    await stopWatcher(warnings);
+    if (disposed) return;
+
+    refresh.beginRestore(path);
+    let watching = false;
+    try {
+      watching = await watcher.start(path);
+    } catch (error) {
+      console.warn("[lore:workbench] file watcher unavailable", error);
+      warnings.push(
+        `自动刷新不可用：启动文件监听失败（${errorText(error)}）。外部修改可能不会立即提示。`,
+      );
+    }
+    if (disposed) return;
+
+    // A preflight predates the new watcher and may even predate a long flush.
+    // Restore from a covered scan, falling back to the preflight on failure.
+    if (!tree || watching) {
+      try {
+        tree = await bridge.scanVault(path);
+      } catch (error) {
+        if (!tree) {
+          await stopWatcher(warnings);
+          throw error;
+        }
+        warnings.push(`刷新书库失败，已沿用切换前的目录：${errorText(error)}`);
+      }
     }
     if (disposed) return;
 
@@ -86,16 +119,6 @@ export function createVaultLifecycle(options: LifecycleOptions) {
     state.current.value = { path, id };
     state.applyTree(tree);
     await sessions.restore(tree);
-    if (disposed) return;
-
-    try {
-      await watcher.start(path);
-    } catch (error) {
-      console.warn("[lore:workbench] file watcher unavailable", error);
-      warnings.push(
-        `自动刷新不可用：启动文件监听失败（${errorText(error)}）。外部修改可能不会立即提示。`,
-      );
-    }
     if (!disposed && warnings.length) state.errorMessage.value = warnings.join(" ");
   }
 
@@ -107,7 +130,7 @@ export function createVaultLifecycle(options: LifecycleOptions) {
     try {
       if (ready) await ready;
       if (disposed) return;
-      watcher.listen();
+      watcher.listenForForeground();
       let path: string | null;
       if (source === "picker") {
         try {
