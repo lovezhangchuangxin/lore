@@ -2,6 +2,8 @@
 
 给 Lore 写 Mod、发布 Mod、制作整合包。教程会在 API 定稿后补齐；现在可以先看 [ADR-0002](../adr/0002-use-cordis.md)、[ADR-0003](../adr/0003-full-trust-mods.md)、[ADR-0004](../adr/0004-mod-naming-and-modpacks.md)、[ADR-0011](../adr/0011-mod-module-system.md) 和 [术语表](../product/glossary.md)。
 
+当前 Mod API、构建产物和整合包格式都处于开发期。请使用同一版本的宿主、类型与构建工具，升级时按当前契约调整并重新构建。详见 [ADR-0015](../adr/0015-pre-release-compatibility.md)。
+
 ## 30 秒了解
 
 - **Mod 是什么**：一个 npm 包。作者写标准 TypeScript / ESM，用 `@loreapp/mod-build` 编译为注册脚本 + CJS 工厂（`globalThis.__LORE_MOD_LOADER__.register(...)`）；共享模块（`vue`、`@loreapp/mod-api` 等）通过 `require(...)` 使用宿主提供的唯一实例，其余依赖打入产物。Mod 运行在应用内，可扩展功能、界面、编辑器或主题。

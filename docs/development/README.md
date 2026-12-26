@@ -4,31 +4,32 @@
 
 ## 当前状态（2026-12-26）
 
-Phase 1：Mod 运行时与界面骨架。
+Phase 1：Mod 运行时与界面骨架。全项目遵循 [ADR-0015](../adr/0015-pre-release-compatibility.md)，首次对外发布前允许直接修改格式和接口。变更步骤见[开发约定](conventions.md#开发期变更)。
 
 - 基础：Tauri 2 + Vue 3 + Vite 壳、`@loreapp/host`、`@loreapp/editor-kernel`、`@loreapp/ui`、`crates/lore-core`、`crates/lore-vault`、`crates/lore-mods`；支持扫描书库、打开章节、所见即所得编辑、2 秒自动保存、编码转换提示。输入法首轮验证通过，技术栈固定 Tauri 2（[ADR-0010](../adr/0010-tauri2-fixed-and-perf-deferred.md)）；性能预算验证推迟到优化完成后。
 - 界面与 Mod：PC 三栏与移动端书架 / 书页面 / 章节页两套外壳（共用 Runtime 持有的工作台和内核文档快照，职责见[前端架构](../architecture/frontend.md#51-工作台的状态所有权)）；`@loreapp/kernel` 提供 Cordis 封装、错误上报、共享模块表、注册脚本加载、热重载、原版模式、`slots`、`commands`、`documents`、`editor` 与隔离事件分发；`@loreapp/mod-api` 提供 `defineEvents` / 命令契约并保留薄 API、`@loreapp/ui-slots`、`@loreapp/ui-renderer-vue`、`@loreapp/mod-build` 就绪。官方 Mod `@loreapp/mod-word-count` 以构建产物动态加载（状态栏 + 面板）；Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/`，官方身份记录在 `mods/.official.json`；CSP `script-src 'self' blob:`。验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。
 - 文档与编辑器服务（[ADR-0012](../adr/0012-kernel-document-editor-services.md)）：打开文档的状态在内核 `documents` 服务里，编辑器是单 `EditorView` + 每文档 `EditorState`，切标签保留撤销记录和滚动位置；保存冲突可选“覆盖磁盘 / 加载磁盘版本”；恢复上次打开的标签；移动端可关标签。官方 Mod `@loreapp/mod-dialogue`（对话分色）经 `ctx.editor` 加装饰、经 `ctx.documents` 读状态，是首个从共享模块表取 `@codemirror/view` 的 Mod。关闭窗口、桌面退出菜单 / 快捷键（macOS / Windows）与 Android 根页返回退出前先 flush，失败时留在应用并提示；验证见 [spikes/2026-12-23-editor-services.md](spikes/2026-12-23-editor-services.md) 与 [spikes/2026-12-23-exit-flush.md](spikes/2026-12-23-exit-flush.md)。文档状态模型已重构为每文档一个实例、派生状态与读版本（ADR-0012 第 2 节），验证见 [spikes/2026-12-26-document-state-model.md](spikes/2026-12-26-document-state-model.md)。
 - 基础文件操作与普通文档（[library.md](../product/features/library.md)、[documents.md](../product/features/documents.md)）：Rust 侧可新建书 / 卷 / 章 / 普通目录 / 普通文档、重命名、删除、导入 TXT 为书（拆卷拆章、编码探测、兜底与前言处理）、导入 TXT / Markdown 为普通文档；路径校验、防覆盖与暂存目录覆盖常规失败路径的清理（不含进程被强杀后的恢复）。扫描返回普通目录 / 文档树；Host、`documents` 与 `EditorCore` 贯通 `kind`，普通文档先提供基础原文编辑、自动保存、重命名 / 删除时的标签保存关闭重开与移动端目录 / 文档页面。桌面和移动端均有新建 / 导入 / 更多操作入口。验证见 [spikes/2026-12-24-files-import-documents.md](spikes/2026-12-24-files-import-documents.md)。
-- 文档身份与重命名（[ADR-0014](../adr/0014-document-identity-and-rename.md)）沿用书库相对路径，书、卷、章节文件和普通目录 / 文档改名时迁移恢复日志，兼容旧版日志。
+- 文档身份与重命名（[ADR-0014](../adr/0014-document-identity-and-rename.md)）沿用书库相对路径，书、卷、章节文件和普通目录 / 文档改名时按归属迁移恢复日志。
 - 数据安全三件套（[ADR-0013](../adr/0013-data-safety-recovery-watch-conflict.md)）：应用配置与书库 ID、章节 / 普通文档恢复日志、mtime + 哈希冲突检测、桌面 `notify` 监听与移动端前台重扫、恢复 / 冲突界面及失败降级。行为见 [rust-core.md](../architecture/rust-core.md)、[mobile.md](../architecture/mobile.md)、[frontend.md](../architecture/frontend.md)；验证见 [spikes/2026-12-24-data-safety.md](spikes/2026-12-24-data-safety.md)（单测 245 / Rust 81 / e2e 57 与 Android 目标检查通过；真机回归通过，后续 SAF 验证见下文）。
-- [Android SAF 真机验证](spikes/2026-12-26-android-saf.md)已在独立调试包完成。系统选树与持久授权、扫描、编辑、自动保存、前台重扫、冲突、权限失效、截断后强停恢复、无原库授权查看和另存草稿与原稿均经过本机 provider 验证。默认 Android 构建仍使用私有书库。
+- Android SAF 独立调试包已通过本机 provider 的三轮验证，涵盖[授权、读写与中断恢复](spikes/2026-12-26-android-saf.md)、[归档管理与可中断改名](spikes/2026-12-26-android-saf-management.md)、[归档回读与未决操作核对](spikes/2026-12-26-android-saf-recovery.md)。默认 Android 构建仍使用私有书库。
 - macOS 原生全屏过渡：进入 / 退出全屏的动画里页面错位、结束才跳回，根因是过渡瞬间过期的 `contentLayoutRect` 被 WebKit 读到；过渡期间窗口只在 AppKit 的值与目标不一致时报告目标布局矩形，原生动画与窗口外观不变。行为见 [rust-core.md](../architecture/rust-core.md)，验证见 [spikes/2026-12-24-macos-fullscreen.md](spikes/2026-12-24-macos-fullscreen.md)（dev app 与纯 tao 复现的录屏验证通过；手动走查与输入法回归待补）。
 - 下一步：
   1. 内核高亮（先内存，再 `.lore/highlights/` 持久化），并补测 IME-11 的高亮部分；
   2. 普通文档完整 Markdown 文档视图与高亮；Markdown 目录 / 导入为书、导出与全局目标选择器；
   3. 数据安全后续：冲突合并、启动时孤立恢复日志扫描、快照；索引 / 搜索（`lore-index`）接入同一监听 / 重扫接口；现有删除是递归删除，不迁移尚未实现的快照 / 高亮路径数据；
-  4. Android 原生能力：SAF 归档保留和清理策略、可中断的改名与日志迁移、目录与章节操作、跨 provider 验证和多书库切换、导入的真实文件选择回归、接收分享的 TXT、朗读（按需）；
+  4. Android 原生能力：先做 [SAF 第四阶段审查与恢复格式重构](android-saf-refactor.md)，再评估书、卷、章操作、跨 provider 验证、多书库切换、导入的真实文件选择回归、接收分享的 TXT、朗读（按需）；
   5. 性能优化与统一测量（虚拟列表、Rust 索引 / 字数等），恢复性能门禁。
 
 已确定：许可证 MIT；npm 组织 `@loreapp` 已注册；工具链见 ADR-0009。
 
 ## 文档
 
-| 文档                                     | 内容                                                                                                          |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| [conventions.md](conventions.md)         | 目录结构、测试与 fixture 约定、当前布局                                                                       |
-| [getting-started.md](getting-started.md) | 环境要求（Node、pnpm、Rust、Tauri 前置、macOS 和 Android 工具链）、安装依赖、运行应用和移动端、当前脚手架说明 |
+| 文档                                               | 内容                                                                                                          |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| [conventions.md](conventions.md)                   | 开发期变更、目录结构、测试与 fixture 约定、当前布局                                                           |
+| [android-saf-refactor.md](android-saf-refactor.md) | Android SAF 第四阶段的审查范围、真机安全边界与验收条件                                                        |
+| [getting-started.md](getting-started.md)           | 环境要求（Node、pnpm、Rust、Tauri 前置、macOS 和 Android 工具链）、安装依赖、运行应用和移动端、当前脚手架说明 |
 
 计划中的文档：
 
@@ -55,6 +56,8 @@ Phase 1：Mod 运行时与界面骨架。
 | [spikes/2026-12-26-document-state-model.md](spikes/2026-12-26-document-state-model.md)     | 文档状态模型重构：每文档一个实例、派生状态、读版本、有界保存、恢复日志单写者    | 单测 306 / Rust 157 / e2e 69 通过；真机走查待补                                                                                          |
 | [spikes/2026-12-26-workbench.md](spikes/2026-12-26-workbench.md)                           | Workbench 书库生命周期、刷新、会话与日志迁移                                    | 单测 324 / Rust 165 / e2e 72 通过，Android 真机抽查及双端导入焦点复测通过                                                                |
 | [spikes/2026-12-26-android-saf.md](spikes/2026-12-26-android-saf.md)                       | 独立验证包的 Android SAF 书库、写入中断与无授权恢复                             | 真机本机 provider 通过，未默认启用                                                                                                       |
+| [spikes/2026-12-26-android-saf-management.md](spikes/2026-12-26-android-saf-management.md) | Android SAF 归档管理与可中断改名                                                | 本机 provider 验证归档备份、异常导出与改名强停恢复                                                                                       |
+| [spikes/2026-12-26-android-saf-recovery.md](spikes/2026-12-26-android-saf-recovery.md)     | Android SAF 归档回读与未决操作                                                  | 本机 provider 两轮备份回读、强停与撤权核对通过。删除仍关闭                                                                               |
 
 ## 现在就要遵守的流程
 
@@ -82,7 +85,7 @@ Phase 1：Mod 运行时与界面骨架。
 **脚手架之后**
 
 4. **Mod 流程**：状态栏 slot 与侧栏 / 面板已由 `@loreapp/mod-word-count` 以构建产物动态加载打通；Kernel 单测与 e2e 覆盖共享模块表、热重载换 revision 无残留、原版模式挂起 / 恢复第三方 Mod；macOS 与 Android 模拟器验证见 [spikes/2026-12-23-mod-loader.md](spikes/2026-12-23-mod-loader.md)。`ctx.editor` 装饰扩展和 `ctx.documents` 已由 `@loreapp/mod-dialogue` 打通，e2e 覆盖了在着色对话内组字（[spikes/2026-12-23-editor-services.md](spikes/2026-12-23-editor-services.md)）；真机回归已通过 IME-12、切标签路径（IME-08 / 09 / 10 / 15）与 EP-25，结果见该记录末尾。
-5. **移动端原生功能**：完善 SAF 归档管理与不同 provider 的回归、接收分享的 TXT、朗读（按需）。
+5. **移动端原生功能**：按[第四阶段验收条件](android-saf-refactor.md)验证 SAF，再扩大 provider 与设备覆盖范围。
 
 每次验证写成 `docs/development/spikes/YYYY-MM-DD-<name>.md`：假设、步骤、环境（系统 / WebView / 输入法版本）、结果、结论和后续事项。
 

@@ -17,6 +17,7 @@ Lore：开源、本地优先、Mod 驱动的小说创作、阅读与 Markdown �
 7. Vue 仅通过 `EditorKernel`（纯 TS，不依赖 Vue）操作 CM6；`EditorView` / `EditorState` 不进 `reactive` / `ref`；章节与文档均所见即所得，不设 Markdown 预览。
 8. 改动涉及编辑器、快捷键、焦点、窗口、菜单、Mod 装饰时，按 `docs/design/ime-matrix.md` 回归中文输入法。
 9. 源码与测试按 `docs/development/conventions.md`：`src/` 只放生产代码，单测进 `__tests__/`，小包保持扁平；Rust 单元测试用 `#[cfg(test)] mod tests`（测试多时可拆 `tests.rs`），集成测试放 crate 根 `tests/`。
+10. 首次对外发布前，全项目允许破坏性变更，不承诺兼容历史开发版。直接更新契约和调用方，无实际需求不留兼容层。遇到无法识别的持久化数据，保留原件并提示，禁止静默覆盖或删除。见 [ADR-0015](docs/adr/0015-pre-release-compatibility.md)。
 
 ## 文档
 

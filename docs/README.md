@@ -22,6 +22,7 @@
 
 ## 约定
 
+- 全项目遵循[开发期兼容约定](adr/0015-pre-release-compatibility.md)。首次对外发布前可以直接调整自有格式与接口，已有数据仍须保护。具体改法见[开发约定](development/conventions.md#开发期变更)。
 - 文档开头不写状态、日期等元数据；需要时只记在所在目录的索引表里（如 ADR 索引）。
 - 新增文档必须在所在目录的 `README.md` 登记。
 - 调研文档带日期，会过时；结论写进 ADR 或 architecture。

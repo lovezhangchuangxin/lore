@@ -6,6 +6,8 @@ Lore 的内核负责小说结构与章节写作、普通 Markdown 文档和阅�
 
 _当前阶段：Phase 1，Mod 运行时与界面骨架（pre-alpha）：Tauri 2 + Vue 3 + EditorKernel 的最小流程已跑通，首轮中文输入法真机验证无阻断问题；已建立 Mod 运行时与 slot 基础包，打开文档的状态和编辑器访问已抽成内核服务（`ctx.documents` / `ctx.editor`），界面分 PC 三栏与移动端页面栈两套外壳。性能验证推迟到性能优化后统一测量。_
 
+开发版的自有数据格式和接口可能随时调整。试用时请保留独立的书稿备份。详见[开发期兼容约定](docs/adr/0015-pre-release-compatibility.md)。
+
 ## 特点
 
 - **数据属于作者**：书库就是本地文件夹，内容只存 Markdown 和 TXT。SQLite 索引只是可重建的缓存；TXT 导入为书时自动拆分卷 / 章并生成 `.md`，导入为普通文档时作为单个文档，原 TXT 不受影响（规则见 [data-model.md](docs/architecture/data-model.md)）。
