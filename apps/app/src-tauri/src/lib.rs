@@ -151,6 +151,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::saf::android::pick_mobile_vault,
             commands::saf::android::saf_probe,
+            commands::saf::android::pick_local_archive,
+            commands::saf::android::keep_local_archive,
+            commands::saf::android::release_local_preview,
             commands::saf::android::list_local_recovery,
             commands::saf::android::inspect_local_recovery,
             commands::saf::android::export_local_recovery,
@@ -166,7 +169,7 @@ pub fn run() {
             commands::saf::android::create_directory,
             commands::saf::android::create_document,
             commands::saf::android::rename_entry,
-            commands::saf::android::delete_entry,
+            commands::saf::android::check_local_operation,
             commands::mods::list_mods,
             commands::mods::read_mod_file
         ]);

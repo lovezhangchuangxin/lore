@@ -1,15 +1,17 @@
 //! Never touch a provider stream until both sides of the write are in private storage.
 pub(super) mod center;
+pub(super) mod portable;
 pub(super) mod rename;
 
 use super::CommandError;
-use lore_core::{SaveResult, md_stem, text::sha256_hex, write_text_atomic};
+use lore_core::{SaveResult, md_stem, text::sha256_hex};
 use lore_vault::{
     FileKind, RecoveryInfo, RecoveryLog, VaultRegistration, register_tree_uri, validate_rel,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -31,8 +33,72 @@ fn now() -> std::time::Duration {
         .unwrap_or_default()
 }
 
+// Stream the decimal byte array directly into a private temporary file. A large
+// original can otherwise require several simultaneous copies of its JSON encoding.
+fn publish_private(
+    path: &Path,
+    replace: bool,
+    write: impl FnOnce(&mut BufWriter<fs::File>) -> Result<(), CommandError>,
+    verify: impl FnOnce(&Path) -> Result<(), CommandError>,
+) -> Result<(), CommandError> {
+    let dir = path.parent().ok_or_else(|| io("无效的记录位置"))?;
+    if !center::regular_dir(dir) {
+        return Err(io("恢复目录不可用"));
+    }
+    let tmp = dir.join(format!(
+        ".saf-{}-{}.tmp",
+        std::process::id(),
+        now().as_nanos()
+    ));
+    let mut writer = BufWriter::with_capacity(65536, fs::File::create_new(&tmp).map_err(io)?);
+    let publish = || {
+        write(&mut writer)?;
+        writer.flush().map_err(io)?;
+        writer.get_ref().sync_all().map_err(io)?;
+        drop(writer);
+        verify(&tmp)?;
+        if replace {
+            fs::rename(&tmp, path).map_err(io)?;
+        } else {
+            #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+            {
+                use rustix::fs::{CWD, RenameFlags, renameat_with};
+                renameat_with(CWD, &tmp, CWD, path, RenameFlags::NOREPLACE).map_err(io)?;
+            }
+            #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
+            fs::hard_link(&tmp, path).map_err(io)?;
+        }
+        #[cfg(unix)]
+        fs::File::open(dir)
+            .and_then(|file| file.sync_all())
+            .map_err(io)?;
+        Ok(())
+    };
+    let result = publish();
+    let _ = fs::remove_file(tmp);
+    result
+}
+
+fn publish_copy(path: &Path, raw: &[u8]) -> Result<(), CommandError> {
+    publish_bytes(path, raw, false)
+}
+
+fn publish_bytes(path: &Path, raw: &[u8], replace: bool) -> Result<(), CommandError> {
+    publish_private(
+        path,
+        replace,
+        |writer| writer.write_all(raw).map_err(io),
+        |tmp| {
+            if center::read_raw(tmp)? != raw {
+                return Err(io("本机副本回读不一致"));
+            }
+            Ok(())
+        },
+    )
+}
+
 #[derive(Serialize, Deserialize)]
-struct Record {
+pub(super) struct Record {
     tree: String,
     log: RecoveryLog,
     // Preserve the original bytes, including a BOM or non-UTF-8 encoding.
@@ -111,8 +177,12 @@ impl Journal {
             before,
             prior_draft,
         };
-        let json = serde_json::to_string(&record).map_err(io)?;
-        write_text_atomic(&self.dir.join(name), &json, None)?;
+        publish_private(
+            &self.dir.join(name),
+            true,
+            |writer| serde_json::to_writer(writer, &record).map_err(io),
+            |_| Ok(()),
+        )?;
         Ok(record.log)
     }
 
@@ -199,12 +269,7 @@ impl Journal {
             .dir
             .join(format!("interrupted-{}.json", sha256_hex(&raw)));
         if !path.try_exists().map_err(io)? {
-            // Keep even non-canonical JSON byte-for-byte, including CRLF.
-            let text = std::str::from_utf8(&raw).map_err(io)?;
-            if text.contains('\r') {
-                return Err(io("无法原样归档，请先另存"));
-            }
-            write_text_atomic(&path, text, None)?;
+            publish_copy(&path, &raw)?;
         }
         if center::read_raw(&path)? != raw {
             return Err(io("中断归档冲突，已保留未完成记录"));
@@ -341,6 +406,39 @@ mod tests {
             assert_eq!(err.code, "conflict");
         }
         assert!(!journal.dir.exists());
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn failed_private_writes_and_failed_verification_do_not_publish_a_prefix() {
+        let (data, journal) = fixture();
+        journal.write("完整草稿").unwrap();
+        let path = journal.dir.join("draft.json");
+        let before = fs::read(&path).unwrap();
+        let failed = publish_private(
+            &path,
+            true,
+            |out| {
+                out.write_all(b"partial").map_err(io)?;
+                out.flush().map_err(io)?;
+                Err(io("模拟写到一半空间不足"))
+            },
+            |_| panic!("incomplete write"),
+        );
+        assert!(failed.is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let copy = journal.dir.join("pending.json");
+        assert!(
+            publish_private(
+                &copy,
+                false,
+                |out| out.write_all(b"invalid").map_err(io),
+                |_| Err(io("回读不符"))
+            )
+            .is_err()
+        );
+        assert!(!copy.exists());
+        assert_eq!(fs::read_dir(journal.dir).unwrap().count(), 1);
         fs::remove_dir_all(data).unwrap();
     }
 

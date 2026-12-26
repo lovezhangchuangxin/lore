@@ -1,13 +1,24 @@
 package app.lore.desktop
 
-import android.provider.DocumentsContract as DC
-
 // Only in the isolated debug source set. Mutations target newly created fixtures.
 internal fun SafTree.probe(op: String, rel: String, text: String): Any {
   when (op) {
     "inspectExport" -> {
       require('/' !in rel && rel.startsWith("恢复-") && (rel.endsWith(".bin") || rel.endsWith(".json")))
       return mapOf("data" to bytes(find(rel)))
+    }
+    "stress" -> {
+      // Bounded, create-only fixtures. A retry must not reuse a partially built set.
+      val book = create(root, "SAF压力样本")
+      val content = create(book.uri, "正文")
+      for (i in 1..120) create(content.uri, "第${i}章.md", "# 测试$i\n小节。\n")
+      val lore = create(book.uri, ".lore")
+      create(lore.uri, "book.json", """{"version":1,"title":"压力样本"}""")
+      var current = create(root, "SAF深层样本")
+      repeat(24) { current = create(current.uri, "层$it") }
+      create(current.uri, "文档.md", "深层正文")
+      create(root, "SAF大文件.md", "# 大文件\n" + "大段正文\n".repeat(81920))
+      return list(content.uri).size
     }
     "bulk" -> {
       val count = text.toInt()
@@ -37,26 +48,6 @@ internal fun SafTree.probe(op: String, rel: String, text: String): Any {
       if (op == "external") write(entry, text.toByteArray())
       val current = find(rel)
       return mapOf("data" to bytes(current), "mtime" to current.modified, "flags" to current.flags)
-    }
-    "crud" -> {
-      val dir = create(root, "操作试验")
-      val first = create(dir.uri, "甲.md", "甲")
-      val second = create(dir.uri, "乙.md", "乙")
-      check(list(root)["空目录"] == null)
-      val collision = runCatching { DC.renameDocument(resolver, first.uri, second.name) }
-      val after = list(dir.uri)
-      check(String(bytes(after.getValue(second.name))) == "乙")
-      val original = after.values.single { String(bytes(it)) == "甲" }
-      val renamed = requireNotNull(DC.renameDocument(resolver, original.uri, "丙.md"))
-      val files = list(dir.uri)
-      check(files.size == 2 && files.getValue("丙.md").uri == renamed && String(bytes(files.getValue("丙.md"))) == "甲")
-      check(DC.deleteDocument(resolver, renamed) && DC.deleteDocument(resolver, second.uri))
-      check(list(dir.uri).isEmpty())
-      val next = requireNotNull(DC.renameDocument(resolver, dir.uri, "空目录"))
-      check(DC.deleteDocument(resolver, next) && next !in list(root).values.map { it.uri })
-      return mapOf("collision" to (collision.exceptionOrNull()?.javaClass?.simpleName ?: after.keys.toList()),
-        "fileUriChanged" to (renamed != original.uri), "dirUriChanged" to (next != dir.uri),
-        "dirFlags" to dir.flags, "fileFlags" to first.flags)
     }
     else -> error("未知测试操作")
   }

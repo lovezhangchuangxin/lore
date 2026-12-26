@@ -47,6 +47,25 @@ class SafPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   @Command
+  fun pickArchive(invoke: Invoke) {
+    // DocumentsUI may report exported JSON as application/octet-stream.
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+      .setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    startActivityForResult(invoke, intent, "archivePicked")
+  }
+
+  @ActivityCallback
+  fun archivePicked(invoke: Invoke, result: ActivityResult) {
+    if (result.resultCode == Activity.RESULT_CANCELED) return invoke.resolve()
+    run(invoke) {
+      val uri = requireNotNull(result.data?.data)
+      check(result.resultCode == Activity.RESULT_OK && uri.scheme == "content")
+      val raw = resolver.readComplete(uri, invoke.getArgs().getInt("limit"))
+      Base64.encodeToString(raw, Base64.NO_WRAP)
+    }
+  }
+
+  @Command
   fun exportCopy(invoke: Invoke) {
     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(flags or
       Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
@@ -90,15 +109,24 @@ class SafPlugin(private val activity: Activity) : Plugin(activity) {
   fun access(invoke: Invoke) = run(invoke) {
     val args = invoke.getArgs()
     val rel = args.optString("rel")
+    if (args.getString("op") == "importSpace") {
+      check(android.os.StatFs(activity.applicationInfo.dataDir).availableBytes >= args.getLong("minimum")) {
+        "本机空间不足，请保留外部备份。"
+      }
+      return@run true
+    }
     val uri = Uri.parse(args.getString("tree"))
     if (args.getString("op") == "verifyBackup") {
       require(rel.startsWith("恢复-完整归档-") && rel.endsWith(".json") && '/' !in rel)
       val target = SafTree(resolver, uri, requirePersisted = false)
-      return@run Base64.encodeToString(target.bytes(target.find(rel)), Base64.NO_WRAP)
+      return@run Base64.encodeToString(resolver.readComplete(target.find(rel).uri, args.getInt("limit")), Base64.NO_WRAP)
     }
     val tree = SafTree(resolver, uri)
     when (val op = args.getString("op")) {
-      "scan" -> tree.scan()
+      "scan" -> {
+        val blocked = args.getJSONArray("blocked")
+        tree.scan((0 until blocked.length()).map { blocked.getString(it) }.toSet())
+      }
       "read" -> mapOf("data" to tree.bytes(tree.find(rel)),
         "book" to (rel.contains('/') && tree.hasMarker(rel)))
       "replace" -> {
@@ -119,6 +147,11 @@ class SafPlugin(private val activity: Activity) : Plugin(activity) {
         faults[tree.tree to rel] = op
         true
       }
+      "partialQuery", "timeoutQuery" -> {
+        require(rel in listOf("资料", "随笔.md"))
+        faults[tree.tree to rel] = op
+        true
+      }
       "pauseRename", "failQuery" -> {
         require(rel in listOf("资料", "资料/笔记.md", "随笔.md"))
         faults[tree.tree to rel] = op
@@ -126,16 +159,24 @@ class SafPlugin(private val activity: Activity) : Plugin(activity) {
       }
       "snapshot" -> tree.snapshot(tree.find(rel))
       "observe" -> {
-        if (faults[tree.tree to rel] == "observe") {
-          faults.remove(tree.tree to rel)
-          throw java.io.IOException("模拟改名后查询失败")
+        val key = tree.tree to rel
+        when (faults[key]) {
+          "observe" -> { faults.remove(key); throw java.io.IOException("模拟改名后查询失败") }
+          "partialQuery" -> { faults.remove(key); throw java.io.IOException("模拟目录仅返回部分条目") }
+          "timeoutQuery" -> { faults.remove(key); throw android.os.OperationCanceledException("模拟提供方查询超时") }
         }
-        tree.observe(rel, args.getString("name"))
+        tree.observe(rel, args.getString("target"))
       }
-      "document", "directory", "rename", "delete" -> {
+      "pauseCreate" -> {
+        require(rel == "C7-interrupt.md" || rel == "C7-folder")
+        faults[tree.tree to rel] = op
+        true
+      }
+      "document", "directory", "rename" -> {
         val snapshot = args.optJSONObject("snapshot")
         val expected = snapshot?.keys()?.asSequence()?.associateWith { snapshot.getString(it) } ?: emptyMap()
-        val fault = if (op == "rename") faults.remove(tree.tree to rel) else null
+        val fault = if (op == "rename") faults.remove(tree.tree to rel)
+          else faults.remove(tree.tree to args.getString("name"))
         if (fault == "failQuery") faults[tree.tree to rel] = "observe"
         tree.change(op, rel, args.getString("name"), expected, fault)
       }

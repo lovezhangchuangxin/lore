@@ -1,10 +1,10 @@
 //! One durable intent per tree. Recovery observes the provider, never replays a mutation.
 use super::{CommandError, Record, center, io, validate};
-use lore_core::{text::sha256_hex, write_text_atomic};
+use lore_core::text::sha256_hex;
 use lore_vault::validate_rel;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -14,6 +14,7 @@ use std::{
 pub type Snapshot = BTreeMap<String, String>;
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Transfer {
     from: String,
     to: String,
@@ -23,8 +24,14 @@ struct Transfer {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
-    tree: String,
+    // Absent on plans from the second spike. A creation has no source.
+    #[serde(default)]
+    siblings: Option<BTreeSet<String>>,
+    #[serde(default)]
+    pub creating: bool,
+    pub tree: String,
     pub from: String,
     pub to: String,
     snapshot: Snapshot,
@@ -35,7 +42,7 @@ pub struct Plan {
 pub fn uncertain() -> CommandError {
     CommandError::new(
         "operation-uncertain",
-        "改名尚未核实。请重新扫描并核对新旧位置，勿重复操作。本机恢复中心可另存稿件。",
+        "文件操作未核实。请在本机恢复中心核对位置，勿重复操作。",
     )
 }
 fn key(s: &str) -> String {
@@ -63,13 +70,23 @@ fn directory(path: &Path) -> Result<(), CommandError> {
     Ok(())
 }
 fn incoming(raw: &[u8], to: &str) -> Result<String, CommandError> {
-    // Preserve unknown fields as well as pre-truncate bytes, timestamps and device IDs.
-    let mut r: serde_json::Value = serde_json::from_slice(raw).map_err(io)?;
-    r["log"]["relPath"] = to.into();
-    if r.get("prior_draft").is_some_and(|v| !v.is_null()) {
-        r["prior_draft"]["relPath"] = to.into();
+    // Keep the already validated byte array borrowed. Expanding each byte into a
+    // Value could require hundreds of MiB for a single large pending record.
+    use serde_json::value::RawValue;
+    let mut fields: BTreeMap<String, &RawValue> = serde_json::from_slice(raw).map_err(io)?;
+    let mut changed = BTreeMap::new();
+    for name in ["log", "prior_draft"] {
+        if let Some(value) = fields.get(name).filter(|v| v.get() != "null") {
+            let mut log: BTreeMap<String, serde_json::Value> =
+                serde_json::from_str(value.get()).map_err(io)?;
+            log.insert("relPath".into(), to.into());
+            changed.insert(name, serde_json::value::to_raw_value(&log).map_err(io)?);
+        }
     }
-    serde_json::to_string(&r).map_err(io)
+    for (name, value) in &changed {
+        fields.insert((*name).into(), value);
+    }
+    serde_json::to_string(&fields).map_err(io)
 }
 
 // Private directories are keyed by hashes, so a prefix search must inspect closed files too.
@@ -108,32 +125,60 @@ fn visit_active(
 }
 
 pub fn load(data: &Path, tree: &str) -> Result<Option<Plan>, CommandError> {
+    directory(&data.join("saf-rename"))?;
     let path = intent(data, tree);
     if !path.try_exists().map_err(io)? {
         return Ok(None);
     }
-    let (digest, json): (String, String) =
-        serde_json::from_slice(&center::read_raw(&path)?).map_err(io)?;
+    decode_plan(&center::read_raw(&path)?, &key(tree)).map(Some)
+}
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+fn decode_plan(raw: &[u8], tree_key: &str) -> Result<Plan, CommandError> {
+    let (digest, json): (String, String) = serde_json::from_slice(raw).map_err(io)?;
     if key(&json) != digest {
         return Err(uncertain());
     }
     let plan: Plan = serde_json::from_str(&json).map_err(io)?;
-    if plan.tree != tree
+    validate_rel(&plan.to)?;
+    if !plan.creating {
+        validate_rel(&plan.from)?;
+    }
+    if key(&plan.tree) != tree_key
+        || !plan.tree.starts_with("content://")
+        || !plan.snapshot.contains_key("")
+        || plan
+            .snapshot
+            .values()
+            .any(|v| v != "dir" && !center::hash_key(v))
+        || (plan.creating
+            && (!plan.from.is_empty()
+                || plan.publishing
+                || !plan.transfers.is_empty()
+                || plan.siblings.is_none()
+                || plan.snapshot.len() != 1
+                || !(plan.snapshot[""] == "dir" || plan.snapshot[""] == key(""))))
+        || (!plan.creating && parent(&plan.from) != parent(&plan.to))
         || plan.from == plan.to
         || plan.transfers.iter().any(|t| {
             !active(&t.name)
+                || validate(&t.from).is_err()
+                || validate(&t.to).is_err()
+                || !center::hash_key(&t.migrated)
+                || !center::hash_key(&t.original)
                 || !under(&t.from, &plan.from)
                 || t.to != format!("{}{}", plan.to, &t.from[plan.from.len()..])
         })
     {
         return Err(uncertain());
     }
-    Ok(Some(plan))
+    Ok(plan)
 }
 
 pub fn guard(data: &Path, tree: &str, rel: &str) -> Result<(), CommandError> {
-    if let Some(p) = load(data, tree)?
-        && (under(rel, &p.from) || under(rel, &p.to))
+    if let Some(p) = load(data, tree).map_err(|_| uncertain())?
+        && p.affects(rel)
     {
         return Err(uncertain());
     }
@@ -145,24 +190,32 @@ impl Plan {
         let path = intent(data, &self.tree);
         fs::create_dir_all(path.parent().unwrap()).map_err(io)?;
         let json = serde_json::to_string(self).map_err(io)?;
-        write_text_atomic(
-            &path,
-            &serde_json::to_string(&(key(&json), json)).map_err(io)?,
-            None,
-        )?;
-        Ok(())
+        let bytes = serde_json::to_vec(&(key(&json), json)).map_err(io)?;
+        // Only the transition to publishing may replace an existing plan.
+        super::publish_bytes(&path, &bytes, self.publishing)
     }
 
-    pub fn prepare(
+    #[cfg(test)]
+    fn prepare(
         data: &Path,
         tree: &str,
         from: &str,
         to: &str,
         snapshot: Snapshot,
     ) -> Result<Self, CommandError> {
+        Self::rename(data, tree, from, to, snapshot, None)
+    }
+    pub fn rename(
+        data: &Path,
+        tree: &str,
+        from: &str,
+        to: &str,
+        snapshot: Snapshot,
+        siblings: Option<BTreeSet<String>>,
+    ) -> Result<Self, CommandError> {
         validate_rel(from)?;
         validate_rel(to)?;
-        let parent = |p: &str| p.rsplit_once('/').map(|(d, _)| d.to_owned());
+
         if from == to
             || parent(from) != parent(to)
             || load(data, tree)?.is_some()
@@ -171,6 +224,8 @@ impl Plan {
             return Err(uncertain());
         }
         let mut plan = Self {
+            siblings,
+            creating: false,
             tree: tree.into(),
             from: from.into(),
             to: to.into(),
@@ -214,13 +269,92 @@ impl Plan {
         Ok(plan)
     }
 
+    pub fn create(
+        data: &Path,
+        tree: &str,
+        to: &str,
+        dir: bool,
+        siblings: BTreeSet<String>,
+    ) -> Result<Self, CommandError> {
+        validate_rel(to)?;
+        if !dir {
+            validate(to)?;
+        }
+        if load(data, tree)?.is_some() || siblings.contains(to.rsplit('/').next().unwrap()) {
+            return Err(uncertain());
+        }
+        let plan = Self {
+            from: String::new(),
+            to: to.into(),
+            tree: tree.into(),
+            publishing: false,
+            transfers: vec![],
+            creating: true,
+            siblings: Some(siblings),
+            snapshot: Snapshot::from([(String::new(), if dir { "dir".into() } else { key("") })]),
+        };
+        plan.check_unmoved(data)?;
+        plan.persist(data)?;
+        Ok(plan)
+    }
+
+    fn check_unmoved(&self, data: &Path) -> Result<(), CommandError> {
+        let mut remaining = self.transfers.len();
+        visit_active(data, &self.tree, |r, name, raw| {
+            let path = &r.log.rel_path;
+            if under(path, &self.to) {
+                return Err(uncertain());
+            }
+            if !self.creating && under(path, &self.from) {
+                if !self
+                    .transfers
+                    .iter()
+                    .any(|t| &t.from == path && t.name == name && t.original == sha256_hex(raw))
+                {
+                    return Err(uncertain());
+                }
+                remaining = remaining.checked_sub(1).ok_or_else(uncertain)?;
+            }
+            Ok(())
+        })?;
+        if remaining != 0 {
+            return Err(uncertain());
+        }
+        Ok(())
+    }
+
+    fn affects(&self, rel: &str) -> bool {
+        if under(rel, &self.to) || (!self.creating && under(rel, &self.from)) {
+            return true;
+        }
+        let dir = parent(&self.to);
+        let child = if dir.is_empty() {
+            rel
+        } else if let Some(s) = rel.strip_prefix(dir).and_then(|s| s.strip_prefix('/')) {
+            s
+        } else {
+            return false;
+        };
+        self.siblings
+            .as_ref()
+            .is_some_and(|before| !before.contains(child.split('/').next().unwrap()))
+    }
+
     // Do not discard the intent on a timeout, partial listing, auto-suffix or content change.
     pub fn reconcile(
-        mut self,
+        &mut self,
         data: &Path,
         old: Option<&Snapshot>,
         new: Option<&Snapshot>,
     ) -> Result<bool, CommandError> {
+        if self.creating {
+            if old.is_some() || new.is_some_and(|n| n != &self.snapshot) {
+                return Err(uncertain());
+            }
+            self.check_unmoved(data)?;
+            fs::remove_file(intent(data, &self.tree)).map_err(io)?;
+            return Ok(new.is_some());
+        }
         let moved = match (old, new) {
             (Some(original), None) if !self.publishing && original == &self.snapshot => false,
             (None, Some(actual)) if actual == &self.snapshot => true,
@@ -232,6 +366,8 @@ impl Plan {
                 self.persist(data)?;
             }
             self.publish(data)?;
+        } else {
+            self.check_unmoved(data)?;
         }
         fs::remove_file(intent(data, &self.tree)).map_err(io)?;
         Ok(moved)
@@ -274,7 +410,7 @@ impl Plan {
                 }
                 if !to.try_exists().map_err(io)? {
                     fs::create_dir_all(&dst).map_err(io)?;
-                    write_text_atomic(&to, &json, None)?;
+                    super::publish_copy(&to, json.as_bytes())?;
                 }
                 originals.push((from, to.clone(), t));
             }
@@ -297,6 +433,166 @@ impl Plan {
     }
 }
 
+// Rechecking can only finish private work. No provider mutation is accepted here.
+#[derive(Deserialize, PartialEq)]
+pub struct Observed {
+    pub old: Option<Snapshot>,
+    pub new: Option<Snapshot>,
+    pub names: BTreeSet<String>,
+}
+
+#[derive(Serialize)]
+pub struct Pending {
+    id: String,
+    tree: String,
+    kind: &'static str,
+    from: String,
+    to: String,
+    protected: Vec<String>,
+    publishing: bool,
+}
+
+pub fn pending(data: &Path) -> Result<Vec<Pending>, CommandError> {
+    let dir = data.join("saf-rename");
+    directory(&dir)?;
+    if !dir.try_exists().map_err(io)? {
+        return Ok(vec![]);
+    }
+    let mut result = Vec::new();
+    for item in fs::read_dir(dir).map_err(io)? {
+        let item = item.map_err(io)?;
+        let name = item.file_name();
+        let Some(key) = name
+            .to_str()
+            .and_then(|s| s.strip_suffix(".json"))
+            .filter(|s| center::hash_key(s))
+        else {
+            continue;
+        };
+        let record = center::read_raw(&item.path()).and_then(|raw| {
+            let p = decode_plan(&raw, key)?;
+            let protected = p
+                .transfers
+                .iter()
+                .map(|t| {
+                    format!(
+                        "{} · {}",
+                        t.from,
+                        if t.name == "draft.json" {
+                            "编辑草稿"
+                        } else {
+                            "未完成写入"
+                        }
+                    )
+                })
+                .collect();
+            Ok(Pending {
+                id: format!("{key}/{}", sha256_hex(&raw)),
+                tree: p.tree,
+                kind: if !p.creating {
+                    "rename"
+                } else if p.snapshot[""] == "dir" {
+                    "directory"
+                } else {
+                    "document"
+                },
+                from: p.from,
+                to: p.to,
+                protected,
+                publishing: p.publishing,
+            })
+        });
+        result.push(record.unwrap_or_else(|_| Pending {
+            id: key.into(),
+            tree: format!("书库标识 {}", &key[..12]),
+            kind: "damaged",
+            from: String::new(),
+            to: String::new(),
+            protected: vec![],
+            publishing: false,
+        }));
+    }
+    Ok(result)
+}
+
+pub fn selected(data: &Path, id: &str) -> Result<Plan, CommandError> {
+    let (key, digest) = id
+        .split_once('/')
+        .filter(|(k, d)| center::hash_key(k) && center::hash_key(d))
+        .ok_or_else(uncertain)?;
+    let dir = data.join("saf-rename");
+    directory(&dir)?;
+    let bytes = center::read_raw(&dir.join(format!("{key}.json")))?;
+    if sha256_hex(&bytes) != digest {
+        return Err(CommandError::new("stale", "计划已经变化，请刷新记录。"));
+    }
+    decode_plan(&bytes, key)
+}
+
+impl Plan {
+    pub fn review(&mut self, data: &Path, actual: &Observed) -> Result<bool, CommandError> {
+        let describe = |item: &Option<Snapshot>| match item {
+            None => "未找到",
+            Some(s) if s == &self.snapshot => "内容符合计划",
+            Some(_) => "内容或类型不同",
+        };
+        let status = if self.creating {
+            format!("目标位置{}。", describe(&actual.new))
+        } else {
+            format!(
+                "原位置{}，目标位置{}。",
+                describe(&actual.old),
+                describe(&actual.new)
+            )
+        };
+        // Reject incomplete listings even if one of the snapshots happens to match.
+        let source = self.from.rsplit('/').next().unwrap();
+        let target = self.to.rsplit('/').next().unwrap();
+        if actual.names.contains(target) != actual.new.is_some()
+            || actual.names.contains(source) != actual.old.is_some()
+            || self.siblings.as_ref().is_some_and(|known| {
+                known
+                    .iter()
+                    .any(|entry| entry != source && !actual.names.contains(entry))
+            })
+        {
+            return Err(CommandError::new(
+                "operation-uncertain",
+                format!("{status}目录枚举不完整或同级条目已变化。已保留计划。"),
+            ));
+        }
+        let extra = actual
+            .names
+            .iter()
+            .filter(|n| {
+                self.siblings
+                    .as_ref()
+                    .is_some_and(|known| !known.contains(*n))
+                    && Some(n.as_str()) != self.to.rsplit('/').next()
+            })
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !extra.is_empty() {
+            return Err(CommandError::new(
+                "operation-uncertain",
+                format!(
+                    "{status}同级新增了「{}」，可能是自动改名。请核对，已保留计划。",
+                    extra.join("」「")
+                ),
+            ));
+        }
+        self.reconcile(data, actual.old.as_ref(), actual.new.as_ref())
+            .map_err(|err| {
+                let reason = if err.code == "operation-uncertain" {
+                    "位置、内容或本机恢复记录与计划不符。请保留文件并先另存稿件。"
+                } else {
+                    &err.message
+                };
+                CommandError::new("operation-uncertain", format!("{status}{reason}"))
+            })
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::super::{Journal, tests::fixture};
@@ -433,6 +729,123 @@ mod tests {
         assert!(restart(&data).reconcile(&data, None, Some(&snap)).unwrap());
         assert!(old.read().unwrap().is_none());
         assert_eq!(new.read().unwrap().unwrap().log.content, "text");
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn unchanged_source_still_requires_every_planned_log_and_complete_listing() {
+        let (data, _) = fixture();
+        let old = entry(&data, "a.md");
+        old.write("早稿").unwrap();
+        let original = Snapshot::from([("".into(), key("a"))]);
+        let names = BTreeSet::from(["a.md".into(), "邻居.md".into()]);
+        Plan::rename(
+            &data,
+            URI,
+            "a.md",
+            "b.md",
+            original.clone(),
+            Some(names.clone()),
+        )
+        .unwrap();
+        let mut actual = Observed {
+            old: Some(original),
+            new: None,
+            names: BTreeSet::from(["a.md".into()]),
+        };
+        assert!(restart(&data).review(&data, &actual).is_err());
+        actual.names = names;
+        let file = old.dir.join("draft.json");
+        let saved = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        assert!(restart(&data).review(&data, &actual).is_err());
+        fs::write(&file, saved).unwrap();
+        assert!(!restart(&data).review(&data, &actual).unwrap());
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn previous_plan_with_decimal_bytes_keeps_its_migrated_digest() {
+        let (data, _) = fixture();
+        let old = entry(&data, "a.md");
+        let prior = old.write("上一版").unwrap();
+        old.persist(
+            "pending.json",
+            "本次",
+            Some((0..=255).collect()),
+            Some(prior),
+        )
+        .unwrap();
+        let raw = fs::read(old.dir.join("pending.json")).unwrap();
+        let mut previous: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        previous["log"]["relPath"] = "b.md".into();
+        previous["prior_draft"]["relPath"] = "b.md".into();
+        assert_eq!(incoming(&raw, "b.md").unwrap(), previous.to_string());
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn interrupted_creation_checks_only_empty_targets_and_isolates_new_siblings() {
+        for (name, dir) in [("稿/新.md", false), ("稿/新", true)] {
+            let (data, _) = fixture();
+            let known = BTreeSet::from(["邻居.md".into()]);
+            Plan::create(&data, URI, name, dir, known.clone()).unwrap();
+            assert!(guard(&data, URI, name).is_err());
+            guard(&data, URI, "稿/邻居.md").unwrap();
+            guard(&data, URI, "别处/新.md").unwrap();
+            assert!(guard(&data, URI, "稿/自动改名.md").is_err());
+            let id = pending(&data).unwrap().pop().unwrap().id;
+            let mut plan = selected(&data, &id).unwrap();
+            let mut actual = Observed {
+                names: BTreeSet::from(["自动改名.md".into(), "邻居.md".into()]),
+                old: None,
+                new: None,
+            };
+            assert!(
+                plan.review(&data, &actual)
+                    .unwrap_err()
+                    .message
+                    .contains("自动改名")
+            );
+            actual.names = known.clone();
+            actual.names.insert(name.rsplit('/').next().unwrap().into());
+            actual.new = Some(Snapshot::from([(String::new(), key("外部正文"))]));
+            assert!(plan.review(&data, &actual).is_err());
+            actual.new = Some(plan.snapshot.clone());
+            assert!(plan.review(&data, &actual).unwrap());
+            assert!(selected(&data, &id).is_err());
+            Plan::create(&data, URI, name, dir, known.clone()).unwrap();
+            assert!(
+                !restart(&data)
+                    .review(
+                        &data,
+                        &Observed {
+                            names: known,
+                            old: None,
+                            new: None
+                        }
+                    )
+                    .unwrap()
+            );
+            assert!(pending(&data).unwrap().is_empty());
+            fs::remove_dir_all(data).unwrap();
+        }
+    }
+    #[test]
+    fn pending_details_do_not_trust_broken_plans_or_replace_late_drafts() {
+        let (data, _) = fixture();
+        let target = entry(&data, "新/一.md");
+        Plan::create(&data, URI, "新", true, BTreeSet::new()).unwrap();
+        target.write("新稿").unwrap();
+        assert!(restart(&data).reconcile(&data, None, None).is_err());
+        let id = pending(&data).unwrap().pop().unwrap().id;
+        fs::write(intent(&data, URI), "损坏").unwrap();
+        assert!(selected(&data, &id).is_err());
+        assert_eq!(pending(&data).unwrap()[0].kind, "damaged");
+        assert!(guard(&data, URI, "邻居.md").is_err());
+        assert!(guard(&data, "content://provider/tree/other", "邻居.md").is_ok());
+        assert_eq!(target.read().unwrap().unwrap().log.content, "新稿");
+        assert_eq!(fs::read_to_string(intent(&data, URI)).unwrap(), "损坏");
         fs::remove_dir_all(data).unwrap();
     }
 }

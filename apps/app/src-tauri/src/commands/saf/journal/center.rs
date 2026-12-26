@@ -1,5 +1,5 @@
 //! Read private recovery records independently of the vault, session and config registry.
-use super::{CommandError, Record, io, validate};
+use super::{CommandError, Record, io, portable, validate};
 use lore_core::text::{decode_text, sha256_hex};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,15 +11,19 @@ use std::{
 #[serde(rename_all = "camelCase")]
 pub struct Inventory {
     entries: Vec<Entry>,
+    operations: Vec<super::rename::Pending>,
     unreadable: usize,
     total_bytes: u64,
     archive_bytes: u64,
+    imported_bytes: u64,
+    damaged_bytes: u64,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Entry {
-    id: String,
+pub struct Entry {
+    integrity: Option<&'static str>,
+    pub(super) id: String,
     tree: String,
     rel_path: String,
     saved_at_ms: Option<i64>,
@@ -53,8 +57,17 @@ pub(super) fn hash_key(key: &str) -> bool {
     key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+// A kill between create_new and rename can leave the only copy of an edit.
+// Do not parse or promote a staging file, even if it happens to be valid JSON.
+fn temporary(name: &str) -> bool {
+    name.strip_prefix(".saf-")
+        .and_then(|n| n.strip_suffix(".tmp"))
+        .and_then(|n| n.split_once('-'))
+        .is_some_and(|(pid, stamp)| pid.parse::<u32>().is_ok() && stamp.parse::<u128>().is_ok())
+}
 fn source(name: &str) -> Option<&'static str> {
     match name {
+        _ if temporary(name) => Some("damaged"),
         "draft.json" => Some("draft"),
         "pending.json" => Some("pending"),
         _ if name
@@ -72,7 +85,7 @@ fn source(name: &str) -> Option<&'static str> {
     }
 }
 
-fn regular_dir(path: &Path) -> bool {
+pub(super) fn regular_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }
 
@@ -89,11 +102,13 @@ pub(super) fn decode(
     doc: &str,
     name: &str,
 ) -> Result<Record, CommandError> {
+    if source(name) == Some("damaged") {
+        return Err(io("保留异常原件"));
+    }
     let record: Record = serde_json::from_slice(bytes).map_err(io)?;
     let log = &record.log;
     validate(&log.rel_path)?;
-    if source(name) == Some("damaged")
-        || !record.valid_for(name)
+    if !record.valid_for(name)
         || !matches!(log.kind.as_str(), "chapter" | "document")
         || !record.tree.starts_with("content://")
         || !record.tree.contains("/tree/")
@@ -139,6 +154,7 @@ fn collect(dir: &Path, keys: &[&str], result: &mut Inventory) -> Result<(), Comm
                         result.archive_bytes += byte_count as u64;
                     }
                     result.entries.push(Entry {
+                        integrity: None,
                         id,
                         byte_count,
                         tree: record.tree,
@@ -150,6 +166,7 @@ fn collect(dir: &Path, keys: &[&str], result: &mut Inventory) -> Result<(), Comm
                 }
                 // Never trust a path, title, date or preview from an invalid record.
                 Err(_) => result.entries.push(Entry {
+                    integrity: None,
                     id,
                     byte_count,
                     tree: format!("书库标识 {} · 文档标识 {}", &tree[..12], &doc[..12]),
@@ -170,12 +187,127 @@ fn collect(dir: &Path, keys: &[&str], result: &mut Inventory) -> Result<(), Comm
     Ok(())
 }
 
+pub(super) fn import_entry(id: String, byte_count: usize, archive: portable::Archive) -> Entry {
+    let log = archive.record.log;
+    Entry {
+        id,
+        byte_count,
+        source: "imported",
+        tree: archive.record.tree,
+        rel_path: log.rel_path,
+        device_name: Some(log.device_name),
+        saved_at_ms: Some(log.saved_at_ms),
+        integrity: Some(if archive.checked {
+            "checksum"
+        } else {
+            "legacy"
+        }),
+    }
+}
+fn imported(raw: &[u8], digest: &str) -> Result<portable::Archive, CommandError> {
+    let archive = portable::parse(raw)?;
+    if archive.digest != digest {
+        return Err(io("导入副本与本机摘要不符"));
+    }
+    Ok(archive)
+}
+fn collect_extra(data: &Path, folder: &str, result: &mut Inventory) -> Result<(), CommandError> {
+    let dir = data.join(folder);
+    if !dir.try_exists().map_err(io)? {
+        return Ok(());
+    }
+    if !regular_dir(&dir) {
+        return Err(io("本机目录不可读"));
+    }
+    for file in fs::read_dir(dir).map_err(io)? {
+        let Ok(file) = file else {
+            result.unreadable += 1;
+            continue;
+        };
+        let name = file.file_name();
+        if let Some(name) = name.to_str().filter(|s| temporary(s)) {
+            let Ok(raw) = read_raw(&file.path()) else {
+                result.unreadable += 1;
+                continue;
+            };
+            result.total_bytes += raw.len() as u64;
+            result.entries.push(Entry {
+                id: format!("{folder}/{name}/{}", sha256_hex(&raw)),
+                byte_count: raw.len(),
+                tree: if folder == "saf-imports" {
+                    "导入暂存"
+                } else {
+                    "操作计划暂存"
+                }
+                .into(),
+                rel_path: format!("尚未确认写完 · {name}"),
+                saved_at_ms: None,
+                device_name: None,
+                source: "damaged",
+                integrity: None,
+            });
+            continue;
+        }
+        if folder != "saf-imports" {
+            continue;
+        }
+        let Some(digest) = name
+            .to_str()
+            .and_then(|s| s.strip_suffix(".json"))
+            .filter(|s| hash_key(s))
+        else {
+            continue;
+        };
+        let Ok(raw) = portable::saved(data, digest) else {
+            result.unreadable += 1;
+            continue;
+        };
+        let id = format!("import/{digest}/{}", sha256_hex(&raw));
+        let byte_count = raw.len();
+        result.total_bytes += byte_count as u64;
+        let entry = match imported(&raw, digest) {
+            Ok(archive) => {
+                result.imported_bytes += byte_count as u64;
+                import_entry(id, byte_count, archive)
+            }
+            Err(_) => Entry {
+                id,
+                byte_count,
+                tree: "独立导入副本".into(),
+                rel_path: format!("副本校验失败 · {}", &digest[..12]),
+                source: "damaged",
+                device_name: None,
+                saved_at_ms: None,
+                integrity: None,
+            },
+        };
+        result.entries.push(entry);
+    }
+    Ok(())
+}
+
 pub fn list(data: &Path) -> Result<Inventory, CommandError> {
     let root = data.join("saf");
     let mut result = Inventory::default();
-    if root.try_exists().map_err(io)? {
-        collect(&root, &[], &mut result)?;
+    // An unreadable journal tree must not hide the separate import or plan directories.
+    if root.try_exists().unwrap_or(true) && collect(&root, &[], &mut result).is_err() {
+        result.unreadable += 1;
     }
+    for folder in ["saf-imports", "saf-rename"] {
+        if collect_extra(data, folder, &mut result).is_err() {
+            result.unreadable += 1;
+        }
+    }
+    match super::rename::pending(data) {
+        Ok(plans) => result.operations = plans,
+        Err(_) => result.unreadable += 1,
+    }
+    result.damaged_bytes = result
+        .entries
+        .iter()
+        .filter(|e| e.source == "damaged")
+        .map(|e| e.byte_count as u64)
+        .sum();
     result
         .entries
         .sort_by_key(|entry| std::cmp::Reverse(entry.saved_at_ms));
@@ -191,6 +323,33 @@ struct Selection {
 fn selected(data: &Path, id: &str) -> Result<Selection, CommandError> {
     let changed = || CommandError::new("stale", "记录已变化，请刷新列表后重新选择。");
     let parts: Vec<_> = id.split('/').collect();
+    if let [folder @ ("saf-imports" | "saf-rename"), name, digest] = parts.as_slice() {
+        let dir = data.join(folder);
+        if !temporary(name) || !regular_dir(&dir) {
+            return Err(changed());
+        }
+        let path = dir.join(name);
+        let raw = read_raw(&path).map_err(|_| changed())?;
+        if sha256_hex(&raw) != *digest {
+            return Err(changed());
+        }
+        return Ok(Selection {
+            path,
+            raw,
+            record: Err(io("未确认写完的暂存记录")),
+        });
+    }
+    if let ["import", key, digest] = parts.as_slice() {
+        let raw = portable::saved(data, key).map_err(|_| changed())?;
+        if sha256_hex(&raw) != *digest {
+            return Err(changed());
+        }
+        return Ok(Selection {
+            record: imported(&raw, key).map(|a| a.record),
+            path: portable::root(data).join(format!("{key}.json")),
+            raw,
+        });
+    }
     let [tree, doc, name, digest] = parts.as_slice() else {
         return Err(changed());
     };
@@ -227,10 +386,13 @@ fn bytes(record: &Record, version: Version) -> Option<&[u8]> {
 
 pub fn read(data: &Path, id: &str) -> Result<Vec<CopyInfo>, CommandError> {
     let record = selected(data, id)?.record?;
-    Ok([Version::Draft, Version::Before, Version::Prior]
+    Ok(copies(&record))
+}
+pub fn copies(record: &Record) -> Vec<CopyInfo> {
+    [Version::Draft, Version::Before, Version::Prior]
         .into_iter()
         .filter_map(|version| {
-            let raw = bytes(&record, version)?;
+            let raw = bytes(record, version)?;
             let decoded = decode_text(raw, 0);
             Some(CopyInfo {
                 version,
@@ -242,7 +404,7 @@ pub fn read(data: &Path, id: &str) -> Result<Vec<CopyInfo>, CommandError> {
                 lossy: decoded.lossy,
             })
         })
-        .collect())
+        .collect()
 }
 
 pub fn export(data: &Path, id: &str, version: Version) -> Result<(String, Vec<u8>), CommandError> {
@@ -254,13 +416,26 @@ pub fn export(data: &Path, id: &str, version: Version) -> Result<(String, Vec<u8
         ));
     }
     let record = selection.record?;
-    let raw = bytes(&record, version).ok_or_else(|| io("记录中没有这个版本"))?;
+    export_version(&record, version, id.starts_with("import/"))
+}
+pub fn export_version(
+    record: &Record,
+    version: Version,
+    external: bool,
+) -> Result<(String, Vec<u8>), CommandError> {
+    let raw = bytes(record, version).ok_or_else(|| io("记录中没有这个版本"))?;
     let label = match version {
         Version::Raw => unreachable!(),
         Version::Draft => "草稿",
         Version::Before => "原稿",
         Version::Prior => "早期草稿",
     };
+    if external {
+        return Ok((
+            format!("恢复-导入-{label}-{}", &sha256_hex(raw)[..8]),
+            raw.to_vec(),
+        ));
+    }
     let file = record
         .log
         .rel_path
@@ -281,12 +456,13 @@ pub fn export(data: &Path, id: &str, version: Version) -> Result<(String, Vec<u8
 
 fn archive(data: &Path, id: &str) -> Result<Selection, CommandError> {
     let item = selected(data, id)?;
-    if item
-        .path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .and_then(source)
-        != Some("archive")
+    if !id.starts_with("import/")
+        && item
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(source)
+            != Some("archive")
         || item.record.is_err()
     {
         return Err(io("只允许移除已备份的完整中断归档"));
@@ -295,7 +471,12 @@ fn archive(data: &Path, id: &str) -> Result<Selection, CommandError> {
 }
 
 pub fn backup(data: &Path, id: &str) -> Result<Vec<u8>, CommandError> {
-    Ok(archive(data, id)?.raw)
+    let raw = archive(data, id)?.raw;
+    if id.starts_with("import/") {
+        Ok(raw)
+    } else {
+        portable::wrap(&raw)
+    }
 }
 
 // Called under the same lock as save / archive_pending, after explicit confirmation.
@@ -306,7 +487,12 @@ pub fn remove_archive(
 ) -> Result<(), CommandError> {
     let copy = reread()?;
     let item = archive(data, id)?;
-    if item.raw != copy {
+    let expected = if id.starts_with("import/") {
+        item.raw
+    } else {
+        portable::wrap(&item.raw)?
+    };
+    if expected != copy {
         return Err(io("完整备份已变化，未移除本机归档"));
     }
     fs::remove_file(item.path).map_err(io)
@@ -316,6 +502,79 @@ pub fn remove_archive(
 mod tests {
     use super::super::tests::fixture;
     use super::*;
+
+    #[test]
+    fn inventory_for_many_archives_returns_metadata_only_and_does_not_prune() {
+        let (data, journal) = fixture();
+        let body = "不应出现在列表里的正文".repeat(100);
+        journal
+            .persist("pending.json", &body, Some(vec![1; 512]), None)
+            .unwrap();
+        let raw = fs::read(journal.dir.join("pending.json")).unwrap();
+        for i in 0..320 {
+            fs::write(journal.dir.join(format!("interrupted-{i}.json")), &raw).unwrap();
+        }
+        let inventory = list(&data).unwrap();
+        assert_eq!(inventory.entries.len(), 321);
+        assert_eq!(inventory.archive_bytes, 320 * raw.len() as u64);
+        assert!(
+            !serde_json::to_string(&inventory)
+                .unwrap()
+                .contains("列表里的正文")
+        );
+        assert_eq!(fs::read_dir(journal.dir).unwrap().count(), 321);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn large_archive_cannot_be_removed_when_the_complete_envelope_exceeds_the_limit() {
+        let (data, journal) = fixture();
+        let before = vec![255; portable::LIMIT / 4];
+        let prior = journal.write("上一稿").unwrap();
+        journal
+            .persist("pending.json", "新版本", Some(before.clone()), Some(prior))
+            .unwrap();
+        journal.clear().unwrap();
+        let items = list(&data).unwrap();
+        assert!(items.archive_bytes > portable::LIMIT as u64);
+        let id = &items.entries[0].id;
+        assert!(backup(&data, id).is_err());
+        assert!(remove_archive(&data, id, || Ok(vec![])).is_err());
+        assert_eq!(export(&data, id, Version::Before).unwrap().1, before);
+        assert_eq!(
+            export(&data, id, Version::Prior).unwrap().1,
+            "上一稿".as_bytes()
+        );
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn interrupted_publication_exposes_only_raw_bytes_and_never_replaces_a_record() {
+        let (data, journal) = fixture();
+        journal.write("保留").unwrap();
+        let path = journal.dir.join("draft.json");
+        let original = fs::read(&path).unwrap();
+        assert!(super::super::publish_copy(&path, b"different").is_err());
+        for dir in [
+            journal.dir.clone(),
+            portable::root(&data),
+            data.join("saf-rename"),
+        ] {
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(".saf-13-124.tmp"), &original).unwrap();
+            fs::write(dir.join(".other.tmp"), "not a journal").unwrap();
+        }
+        let records = list(&data).unwrap();
+        assert_eq!(records.total_bytes, original.len() as u64 * 4);
+        assert_eq!(records.damaged_bytes, original.len() as u64 * 3);
+        for item in records.entries.iter().filter(|e| e.source == "damaged") {
+            assert!(read(&data, &item.id).is_err());
+            assert_eq!(export(&data, &item.id, Version::Raw).unwrap().1, original);
+            assert!(backup(&data, &item.id).is_err());
+        }
+        assert_eq!(fs::read(path).unwrap(), original);
+        fs::remove_dir_all(data).unwrap();
+    }
 
     #[test]
     fn offline_archive_exports_exact_bytes_without_registry_or_source() {
@@ -485,7 +744,11 @@ mod tests {
             .unwrap()
             .id;
         let path = selected(&data, id).unwrap().path;
-        assert_eq!(backup(&data, id).unwrap(), original);
+        let complete = backup(&data, id).unwrap();
+        assert_eq!(
+            portable::parse(&complete).unwrap().digest,
+            sha256_hex(&original)
+        );
         assert!(remove_archive(&data, id, || Err(io("revoked"))).is_err());
         assert!(remove_archive(&data, id, || Ok(b"new".to_vec())).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
@@ -498,7 +761,7 @@ mod tests {
         assert!(j.clear().is_err());
         assert_eq!(fs::read(&path).unwrap(), b"concurrent");
         fs::write(&path, &original).unwrap();
-        remove_archive(&data, id, || Ok(original.clone())).unwrap();
+        remove_archive(&data, id, || Ok(complete)).unwrap();
         assert!(!path.exists());
         assert_eq!(fs::read(j.dir.join("pending.json")).unwrap(), original);
         assert_eq!(list(&data).unwrap().entries.len(), 2);

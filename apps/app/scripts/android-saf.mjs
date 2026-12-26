@@ -11,7 +11,7 @@ assert.match(
   vaultPath ?? "",
   /^content:\/\/com\.android\.externalstorage\.documents\/tree\/primary%3ALoreSAF-[a-zA-Z0-9-]+$/,
 );
-assert.ok(["inspect", "seed", "external", "short", "pause", "crud", "revoke"].includes(op));
+assert.ok(["inspect", "seed", "external", "short", "pause", "revoke"].includes(op));
 if (op === "external") assert.ok(text, "请指定外部版本的测试正文");
 
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", timeout: 10000 }).trim();

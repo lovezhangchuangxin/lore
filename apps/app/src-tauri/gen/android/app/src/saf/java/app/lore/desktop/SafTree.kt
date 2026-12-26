@@ -2,11 +2,59 @@ package app.lore.desktop
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.os.CancellationSignal
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import android.provider.DocumentsContract as DC
 import android.provider.DocumentsContract.Document as Doc
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
+
+private const val DOCUMENT_LIMIT = 16 * 1024 * 1024
+private val deadlines = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+
+// Cancellation is cooperative. Never retry a mutation on a query timeout.
+private fun ContentResolver.queryComplete(uri: Uri, columns: Array<String>): android.database.Cursor {
+  val signal = CancellationSignal()
+  val alarm = deadlines.schedule({ signal.cancel() }, 10, TimeUnit.SECONDS)
+  try {
+    val cursor = query(uri, columns, null, null, null, signal) ?: throw IOException("查询无结果")
+    if (signal.isCanceled) {
+      cursor.close()
+      throw IOException("提供方查询超时，请稍后再试")
+    }
+    return cursor
+  } finally {
+    alarm.cancel(false)
+  }
+}
+
+// A provider may omit or misreport the size. Enforce the limit on the stream itself.
+private fun ContentResolver.reportedSize(uri: Uri): Long? =
+  queryComplete(uri, arrayOf(Doc.COLUMN_SIZE)).use {
+    check(it.moveToFirst() && it.count == 1 && !it.extras.getBoolean(DC.EXTRA_LOADING) &&
+      !it.extras.containsKey(DC.EXTRA_ERROR)) { "文件信息不完整" }
+    if (it.isNull(0)) null else it.getLong(0).takeIf { n -> n >= 0 }
+  }
+
+internal fun ContentResolver.readComplete(uri: Uri, limit: Int): ByteArray {
+  require(limit in 1..DOCUMENT_LIMIT)
+  val size = reportedSize(uri)
+  check(size == null || size <= limit) { "文件过大，超过验证版读取限制" }
+  val out = java.io.ByteArrayOutputStream()
+  val buffer = ByteArray(65536)
+  (openInputStream(uri) ?: throw IOException("无法打开文件")).use { stream ->
+    while (true) {
+      val n = stream.read(buffer, 0, minOf(buffer.size, limit - out.size() + 1))
+      if (n < 0) break
+      check(n > 0 && n <= limit - out.size()) { "文件过大或读取中断" }
+      out.write(buffer, 0, n)
+    }
+  }
+  check(size == null || out.size().toLong() == size) { "文件长度变化或读取不完整" }
+  return out.toByteArray()
+}
 
 /** A fresh lookup for each operation. Never derive a child ID from a display name. */
 internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePersisted: Boolean = true) {
@@ -20,10 +68,11 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
       throw SecurityException("请重新选择书库目录并允许读写")
     }
     // This debug APK only accepts dedicated test libraries.
-    val (name, flags) = resolver.query(root, arrayOf(Doc.COLUMN_DISPLAY_NAME, Doc.COLUMN_FLAGS), null, null, null)?.use {
-      check(it.moveToFirst())
+    val (name, flags) = resolver.queryComplete(root, arrayOf(Doc.COLUMN_DISPLAY_NAME, Doc.COLUMN_FLAGS)).use {
+      check(it.moveToFirst() && it.count == 1 && !it.extras.getBoolean(DC.EXTRA_LOADING) &&
+        !it.extras.containsKey(DC.EXTRA_ERROR)) { "目录属性不完整" }
       it.getString(0) to it.getInt(1)
-    } ?: throw IOException("无法读取目录属性")
+    }
     rootFlags = flags
     check(name?.matches(Regex("LoreSAF-[a-zA-Z0-9-]+")) == true) { "验证版仅打开 LoreSAF- 开头的测试目录" }
   }
@@ -33,16 +82,18 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
     val columns = arrayOf(Doc.COLUMN_DOCUMENT_ID, Doc.COLUMN_DISPLAY_NAME, Doc.COLUMN_MIME_TYPE,
       Doc.COLUMN_FLAGS, Doc.COLUMN_LAST_MODIFIED)
     val entries = linkedMapOf<String, Entry>()
-    val cursor = resolver.query(children, columns, null, null, null) ?: throw IOException("目录暂时不可用")
+    val cursor = resolver.queryComplete(children, columns)
+    val ids = mutableSetOf(parent, root)
     cursor.use {
       while (it.moveToNext()) {
         val name = it.getString(1) ?: throw IOException("缺少显示名")
         check(name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\\' !in name)
         val entry = Entry(DC.buildDocumentUriUsingTree(tree, it.getString(0)), name,
           it.getString(2) == Doc.MIME_TYPE_DIR, it.getInt(3), if (it.isNull(4)) null else it.getLong(4))
+        check(!it.isNull(0) && !it.isNull(2) && ids.add(entry.uri)) { "目录项缺失或重复" }
         check(entries.put(name, entry) == null) { "同名条目无法安全定位" }
       }
-      if (it.extras.getBoolean(DC.EXTRA_LOADING) || it.extras.containsKey(DC.EXTRA_ERROR)) {
+      if (entries.size != it.count || it.extras.getBoolean(DC.EXTRA_LOADING) || it.extras.containsKey(DC.EXTRA_ERROR)) {
         throw IOException("目录尚未完整加载")
       }
     }
@@ -70,12 +121,23 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
   private fun input(uri: Uri) = resolver.openInputStream(uri) ?: throw IOException("无法读取文档")
   fun bytes(entry: Entry): ByteArray {
     require(!entry.directory)
-    return input(entry.uri).use { it.readBytes() }
+    return resolver.readComplete(entry.uri, DOCUMENT_LIMIT)
   }
 
   fun canCreate(dir: Entry?) = (dir?.flags ?: rootFlags) and Doc.FLAG_DIR_SUPPORTS_CREATE != 0
 
-  fun scan(): Map<String, Any> {
+  // Bound even a single-line novel. A long first line falls back to the filename.
+  private fun title(uri: Uri): String? = input(uri).bufferedReader().use { reader ->
+    val line = StringBuilder()
+    while (line.length <= 4096) {
+      val c = reader.read()
+      if (c < 0 || c == 10 || c == 13) return@use line.toString()
+      line.append(c.toChar())
+    }
+    null
+  }
+
+  fun scan(blocked: Set<String>): Map<String, Any> {
     val actions = mutableMapOf<String, List<String>>()
     val create = listOf("new-document", "new-directory")
     if (canCreate(null)) actions[""] = create
@@ -90,6 +152,7 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
         val ordinary = !inBook || path.substringAfter('/').substringBefore('/') != "正文"
         when {
           e.name.startsWith('.') -> null
+          path in blocked -> Listing(e.name, if (e.directory) emptyList() else null, null, null)
           e.directory -> {
             check(seen.add(e.uri)) { "目录重复或循环" }
             val items = list(e.uri)
@@ -104,9 +167,8 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
           e.name.endsWith(".md", ignoreCase = true) -> {
             if (ordinary) actions[path] = buildList {
               if (e.flags and Doc.FLAG_SUPPORTS_RENAME != 0) add("rename")
-              if (e.flags and Doc.FLAG_SUPPORTS_DELETE != 0) add("delete")
             }
-            val first = if (dense && ordinary) null else input(e.uri).bufferedReader().use { it.readLine() }
+            val first = if (dense && ordinary) null else title(e.uri)
             Listing(e.name, null, null, first)
           }
           else -> null
@@ -118,6 +180,7 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
   }
 
   fun write(file: Entry, data: ByteArray, afterTruncate: () -> Unit = {}) {
+    check(data.size <= DOCUMENT_LIMIT) { "超过 16 MiB，无法回读，未写入" }
     check(!file.directory && file.flags and Doc.FLAG_SUPPORTS_WRITE != 0) { "文档不支持写入" }
     val stream = resolver.openOutputStream(file.uri, "wt") ?: throw IOException("无法打开写入流")
     stream.use {
@@ -145,16 +208,17 @@ internal fun SafTree.create(parent: Uri, name: String, text: String? = null) =
   createEntry(parent, name, text?.toByteArray())
 
 private fun SafTree.createEntry(parent: Uri, name: String, data: ByteArray?): SafTree.Entry {
+  check(data == null || data.size <= DOCUMENT_LIMIT) { "副本过大，未新建" }
   val before = list(parent)
   check(before.keys.none { it.equals(name, ignoreCase = true) }) { "同名条目已存在" }
-  val mime = if (data == null) Doc.MIME_TYPE_DIR else "application/octet-stream"
+  val mime = if (data == null) Doc.MIME_TYPE_DIR else if (name.endsWith(".json")) "application/json" else "application/octet-stream"
   val uri = requireNotNull(DC.createDocument(resolver, parent, mime, name))
   check(before.values.none { it.uri == uri }) { "未获得新文档，请检查目录" }
   val actual = list(parent).values.single { it.uri == uri }
   check(actual.name == name && actual.directory == (data == null)) { "无法确认新建条目，请检查目录" }
   if (data != null) {
     check(bytes(actual).isEmpty()) { "新建文档已有内容，已停止写入，请检查目录" }
-    write(actual, data)
+    if (data.isNotEmpty()) write(actual, data)
     val saved = list(parent)[name]
     check(saved != null && saved.uri == uri && bytes(saved).contentEquals(data)) {
       "副本回读不一致，请检查目录"
@@ -189,15 +253,20 @@ internal fun SafTree.snapshot(entry: SafTree.Entry): Map<String, String> {
       for (child in children.values) visit(child, if (path.isEmpty()) child.name else "$path/" + child.name, depth + 1)
     } else {
       val digest = MessageDigest.getInstance("SHA-256")
+      val expected = resolver.reportedSize(item.uri)
+      var count = 0L
       val stream = resolver.openInputStream(item.uri) ?: throw IOException("无法核对文件")
       stream.use {
         val buffer = ByteArray(65536)
         while (true) {
           val n = it.read(buffer)
           if (n < 0) break
+          check(n > 0) { "核对流中断" }
+          count += n
           digest.update(buffer, 0, n)
         }
       }
+      check(expected == null || count == expected) { "核对文件长度不符" }
       result[path] = digest.digest().joinToString("") { "%02x".format(it) }
     }
   }
@@ -205,12 +274,14 @@ internal fun SafTree.snapshot(entry: SafTree.Entry): Map<String, String> {
   return result
 }
 
-internal fun SafTree.observe(rel: String, name: String): Map<String, Map<String, String>> {
-  val dir = rel.substringBeforeLast('/', "")
+internal fun SafTree.observe(rel: String, target: String): Map<String, Any> {
+  val dir = target.substringBeforeLast('/', "")
   val entries = list(if (dir.isEmpty()) root else find(dir).uri)
   val old = rel.substringAfterLast('/')
-  check(entries.keys.none { (it.equals(name, true) && it != name) || (it.equals(old, true) && it != old) })
+  val name = target.substringAfterLast('/')
+  check(entries.keys.none { (it.equals(name, true) && it != name) || (it.equals(old, true) && it != old) }) { "存在大小写相近的名字，请核对目录" }
   return buildMap {
+    put("names", entries.keys.toList())
     entries[old]?.let { put("old", snapshot(it)) }
     entries[name]?.let { put("new", snapshot(it)) }
   }
@@ -242,26 +313,24 @@ internal fun SafTree.change(op: String, rel: String, name: String, expected: Map
     check(canCreate(folder)) { "目录不支持新建" }
     check(list(parent).keys.none { it.equals(name, true) }) { "同名条目已存在" }
     attempted { create(parent, name, if (op == "document") "" else null) }
+    if (fault == "pauseCreate") {
+      android.util.Log.i("LoreSAF", "paused after provider create")
+      Thread.sleep(30000)
+      throw IOException("模拟新建回调丢失")
+    }
     return true
   }
   val entry = find(rel)
-  if (op == "rename") {
-    check(entry.directory || entry.name.endsWith(".md", true))
-    check(entry.flags and Doc.FLAG_SUPPORTS_RENAME != 0) { "不支持改名" }
-    check(snapshot(entry) == expected) { "改名前内容已变化" }
-    check(list(parent).keys.none { it.equals(name, true) }) { "同名条目已存在" }
-    DC.renameDocument(resolver, entry.uri, name)
-    if (fault == "pauseRename") {
-      android.util.Log.i("LoreSAF", "paused after provider rename")
-      Thread.sleep(30000)
-    }
-    if (fault != null) throw IOException("模拟改名回调丢失")
-  } else {
-    check(!entry.directory && entry.name.endsWith(".md", true)) { "仅支持删除普通文档" }
-    check(op == "delete" && entry.flags and Doc.FLAG_SUPPORTS_DELETE != 0) { "不支持删除" }
-    attempted {
-      check(DC.deleteDocument(resolver, entry.uri) && entry.name !in list(parent)) { "删除结果未确认" }
-    }
+  require(op == "rename")
+  check(entry.directory || entry.name.endsWith(".md", true))
+  check(entry.flags and Doc.FLAG_SUPPORTS_RENAME != 0) { "不支持改名" }
+  check(snapshot(entry) == expected) { "改名前内容已变化" }
+  check(list(parent).keys.none { it.equals(name, true) }) { "同名条目已存在" }
+  DC.renameDocument(resolver, entry.uri, name)
+  if (fault == "pauseRename") {
+    android.util.Log.i("LoreSAF", "paused after provider rename")
+    Thread.sleep(30000)
   }
+  if (fault != null) throw IOException("模拟改名回调丢失")
   return true
 }
