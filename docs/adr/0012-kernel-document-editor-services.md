@@ -13,7 +13,7 @@
 
 - `@loreapp/kernel` 提供 `DocumentsService`，与 `slots` / `commands` 一样挂在根上下文。它持有标签会话；每个打开的文档是一个 `OpenDocument` 实例，持有正文、磁盘基线、定时器、保存失败、待用户决定的事项和恢复日志。两者都不依赖 Vue 和 DOM。
 - 文件读写通过注入的 `DocumentStore`（`open` / `save`，以及可选的恢复日志 `readRecovery` / `writeRecovery` / `clearRecovery`）完成，由界面层用 `@loreapp/host` 适配；kernel 不引用 host。`save` 同时携带 `expectedMtimeMs` 与 `expectedHash`，`null` 表示不核对磁盘修改并覆盖写入。
-- 对外发布**不可变快照**（标签状态数组、当前标签、版本号），标签状态含恢复提示；界面的 `useWorkbench` 只保留书库级状态，并对快照做 Vue 绑定。
+- 对外发布**不可变快照**（标签状态数组、当前标签、版本号），标签状态含恢复提示；界面的 `WorkbenchStore` 把快照绑定到 Vue，并装配书库级模块。状态所有权与切换顺序见[前端架构](../architecture/frontend.md#51-工作台的状态所有权)。
 - Mod 面向 `DocumentsApi`：`events`、`snapshot()`、`getText()`、`getKind()`、`getActiveId()`、`open()`、`activate()`、`close()`、`save(id, { overwrite? })`、`retry()`、`reload()`、`acceptNormalization()`、`discardAndClose()`、`cancelPending()`、`restoreRecovery()`、`discardRecovery()`、`dismissRecovery()`、`applyExternalChanges()`。事件为 `open` / `activate` / `change`（打字触发的状态同步按 150 ms 节流，保存和重载后立即发出，带状态）/ `save` / `close` / `reload`，经 Service 属性 `ctx.documents.events` 暴露，监听器归属调用方 Mod 的 fiber。离开书库时对每个文档发 `close`、最后发 `activate(null)`，编辑器后端和 Mod 据此丢弃每文档状态；后端收到的 `open` 总是指刚从磁盘读入的内容。
 - `open()` 的并发语义：不同路径各开一个标签，标签按请求顺序排列，与文件读回的先后无关；只有“哪个标签在前”取最后一次要求激活的请求，失败的请求不算。同一路径还在读取时的重复调用与它合并。`activate: false` 在后台打开；会话恢复用它并行打开，结束时才激活上次的当前标签，恢复期间用户点开了别的就保留用户的选择。
 - 需要用户决定的事（编码转换确认、放弃未保存修改）是文档状态上的 `pending`，由两个外壳渲染并回调 `acceptNormalization` / `discardAndClose` / `cancelPending`；界面不再自己保存这些状态。两种确认里都有“不保存并关闭”：此时磁盘上的文件没有被写过，关闭只丢掉内存里的修改，所以按钮放在一边并写明后果。同意转换对当前读到的这份文件持续有效（写入失败后重试不再询问），重新读取文件后重置。

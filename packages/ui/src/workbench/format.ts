@@ -1,5 +1,9 @@
 import type { DocumentStatus } from "@loreapp/mod-api";
 
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function newlineLabel(newline: DocumentStatus["newline"]): string {
   switch (newline) {
     case "crlf":

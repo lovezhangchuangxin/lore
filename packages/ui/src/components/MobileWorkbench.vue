@@ -221,9 +221,13 @@ async function importDocumentInto(parentRelPath: string | null): Promise<void> {
   rootMenuOpen.value = false;
   const source = await pickImportFile("document");
   if (source === null) return;
-  const ok = await importDocument(source, parentRelPath, null);
-  if (ok) openCreatedDocument();
+  await importDocument(source, parentRelPath, null);
 }
+
+// Mount the document page in the same render as the report, before the sheet takes focus.
+watch(importReport, (report) => {
+  if (report && !report.isBook) openCreatedDocument();
+});
 
 function continueSelectedBook(): void {
   if (selectedBook.value) void continueBook(selectedBook.value);

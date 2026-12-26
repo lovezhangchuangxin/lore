@@ -1,11 +1,10 @@
-import { ref } from "vue";
-
 import { describe, expect, it, vi } from "vitest";
 
 import type { HostBridge, VaultTree } from "@loreapp/host";
 import type { DocumentId, DocumentStatus } from "@loreapp/mod-api";
 
-import { createVaultActions, type PathChange, type VaultActionsDeps } from "../vault-actions";
+import { createVaultActions, type VaultActionsDeps } from "../vault-actions";
+import { createVaultState } from "../vault-state";
 
 function tab(id: string, overrides: Partial<DocumentStatus> = {}): DocumentStatus {
   return {
@@ -36,7 +35,6 @@ function setup(initialTabs: DocumentStatus[]) {
     waitForPendingOpens: vi.fn(async () => undefined),
     withClosedPaths: (_affected: unknown, rename: () => Promise<unknown>) => rename(),
     snapshot: vi.fn(() => ({ tabs: [...tabs], activeId, revision: 0 })),
-    getActiveId: vi.fn(() => activeId),
     save: vi.fn(async () => true),
     close: vi.fn(async (id: DocumentId) => {
       tabs = tabs.filter((entry) => entry.id !== id);
@@ -60,32 +58,30 @@ function setup(initialTabs: DocumentStatus[]) {
     })),
     deleteEntry: vi.fn(async () => ({ tree: {} as VaultTree })),
   } as unknown as HostBridge;
-  const errorMessage = ref<string | null>(null);
-  const pathChange = ref<PathChange | null>(null);
+  const state = createVaultState();
+  state.current.value = { path: "/vault", id: "local-vault" };
+  const deferred = vi.fn();
   const deps: VaultActionsDeps = {
     bridge,
     documents: documents as unknown as VaultActionsDeps["documents"],
-    editorCore: {
-      flushPendingChanges: vi.fn(async () => undefined),
-    } as unknown as VaultActionsDeps["editorCore"],
-    vaultPath: ref<string | null>("/vault"),
-    vaultId: ref("local-vault"),
-    busy: ref(false),
-    loading: ref(false),
-    tree: ref<VaultTree | null>(null),
-    expandedBooks: ref<Record<string, boolean>>({}),
-    expandedVolumes: ref<Record<string, boolean>>({}),
-    errorMessage,
-    pathChange,
-    lastCreatedPath: ref<string | null>(null),
-    importReport: ref(null),
-    applyTree: vi.fn(),
+    editorCore: { flushPendingChanges: vi.fn(async () => undefined) },
+    state,
+    sessions: {
+      deferPersistence(action) {
+        deferred();
+        return action();
+      },
+    },
     openEntry: vi.fn(async () => true),
-    persistSession: vi.fn(),
-    suspendSession: vi.fn(),
-    resumeSession: vi.fn(),
   };
-  return { deps, bridge, documents, errorMessage, pathChange };
+  return {
+    deps,
+    bridge,
+    documents,
+    deferred,
+    errorMessage: state.errorMessage,
+    pathChange: state.pathChange,
+  };
 }
 
 describe("createVaultActions", () => {
@@ -98,7 +94,7 @@ describe("createVaultActions", () => {
 
     expect(context.bridge.deleteEntry).not.toHaveBeenCalled();
     expect(context.documents.close).not.toHaveBeenCalled();
-    expect(context.deps.suspendSession).not.toHaveBeenCalled();
+    expect(context.deferred).not.toHaveBeenCalled();
     expect(context.errorMessage.value).toContain("未能保存");
   });
 
@@ -110,13 +106,11 @@ describe("createVaultActions", () => {
     await expect(actions.deleteEntry("notes/a.md")).resolves.toBe(false);
 
     expect(context.bridge.deleteEntry).not.toHaveBeenCalled();
-    expect(context.deps.suspendSession).toHaveBeenCalledTimes(1);
-    expect(context.deps.resumeSession).toHaveBeenCalledTimes(1);
+    expect(context.deferred).toHaveBeenCalledTimes(1);
     expect(context.documents.open).toHaveBeenCalledWith(
       "notes/a.md",
       expect.objectContaining({ activate: false }),
     );
-    expect(context.deps.persistSession).toHaveBeenCalledTimes(1);
     expect(context.errorMessage.value).toBe("有标签未能关闭，已取消操作。");
   });
 
@@ -128,13 +122,11 @@ describe("createVaultActions", () => {
     await expect(actions.renameEntry("notes/a.md", "renamed.md")).resolves.toBe(false);
 
     expect(context.pathChange.value).toBeNull();
-    expect(context.deps.suspendSession).toHaveBeenCalledTimes(1);
-    expect(context.deps.resumeSession).toHaveBeenCalledTimes(1);
+    expect(context.deferred).toHaveBeenCalledTimes(1);
     expect(context.documents.open).toHaveBeenCalledWith(
       "notes/a.md",
       expect.objectContaining({ activate: false }),
     );
-    expect(context.deps.persistSession).toHaveBeenCalledTimes(1);
     expect(context.errorMessage.value).toBe("重命名失败：disk full");
   });
 });

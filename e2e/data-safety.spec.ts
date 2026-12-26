@@ -365,10 +365,49 @@ test("外部修改冲突时关闭窗口会留在应用内并保留本地内容�
   });
 });
 
-test.describe("移动端恢复提示", () => {
+test.describe("移动端前台重扫与恢复提示", () => {
   test.use({
     userAgent:
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36",
+  });
+
+  test("前台重扫更新干净的章节，组字时等待提交并保留冲突草稿", async ({ page }) => {
+    await installTauriMock(page);
+    await chooseMockVault(page);
+    await page.locator(".lore-mobile-book-card").click();
+    await page.getByRole("button", { name: "继续写作" }).click();
+    const content = page.locator(".cm-content");
+    await expect(content).toContainText("正文第一行。");
+    expect((await mockState(page)).calls).not.toContain("start_watching");
+
+    // Android has no desktop file notifications. Only the visibility event triggers a read.
+    const foreground = () =>
+      page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await externalEdit(page, FIRST_VAULT, CHAPTER_PATHS.first, "# 第1章 初入\n\n风起。", false);
+    await foreground();
+    await expect(content).toContainText("风起。");
+    const scans = async () =>
+      (await mockState(page)).calls.filter((name) => name === "scan_vault").length;
+    const before = await scans();
+    await page.locator(".cm-line").filter({ hasText: "风起。" }).click();
+    await page.keyboard.press("End");
+    const client = await page.context().newCDPSession(page);
+    await client.send("Input.imeSetComposition", {
+      text: "yu",
+      selectionStart: 2,
+      selectionEnd: 2,
+    });
+    await externalEdit(page, FIRST_VAULT, CHAPTER_PATHS.first, "# 第1章 初入\n\n外部改稿", false);
+    await foreground();
+    await expect.poll(scans).toBeGreaterThan(before);
+    await expect(content).not.toContainText("外部改稿");
+    await client.send("Input.insertText", { text: "雨" });
+    await client.detach();
+    await expect(content).toContainText("风起。雨");
+    await expect(page.locator(".lore-mobile-save-error-text")).toContainText("外部修改");
+    await expect
+      .poll(async () => Object.values(await storedRecoveryLogs(page)).map((log) => log.content))
+      .toContain("# 第1章 初入\n\n风起。雨");
   });
 
   test("移动端底部 sheet 展示恢复日志并可由用户丢弃", async ({ page }) => {

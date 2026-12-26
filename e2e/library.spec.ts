@@ -20,6 +20,19 @@ async function openEmptyVault(page: Page): Promise<void> {
   await page.getByRole("button", { name: "选择书库文件夹" }).click();
 }
 
+async function confirmDocumentImport(page: Page): Promise<void> {
+  const report = page.getByRole("dialog", { name: "导入完成" });
+  await expect(report).toContainText("已作为普通文档导入");
+  const editor = page.locator(".cm-content");
+  await expect(editor).toContainText("导入正文");
+  await expect(report.getByRole("button", { name: "知道了" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(report).toBeHidden();
+  await expect(editor).toBeFocused();
+  await expect(editor.locator(".cm-line")).toHaveText(["**导入正文**", ""]);
+  expect((await mockState(page)).saved).toHaveLength(0);
+}
+
 async function fillPrompt(
   page: Page,
   dialogName: string,
@@ -162,22 +175,21 @@ test("桌面端：导入 TXT 拆书、导入普通文档并编辑", async ({ pag
 
   await queueDialogPaths(page, ["/mock/设定.md"]);
   await chooseSidebarMenu(page, "导入", "导入文档");
-  const docReport = page.getByRole("dialog", { name: "导入完成" });
-  await expect(docReport).toContainText("已作为普通文档导入");
-  await docReport.getByRole("button", { name: "知道了" }).click();
+  await confirmDocumentImport(page);
   await expect(page.locator(".lore-tab-title")).toHaveText("设定");
-  await expect(page.locator(".cm-content")).toContainText("导入正文");
   await expect(page.locator(".cm-chapter-title")).toHaveCount(0);
   await expect(page.locator(".cm-strong")).toHaveCount(0);
 
-  await page.locator(".cm-content").click();
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+End" : "Control+End");
-  await page.keyboard.type("桌面编辑");
+  await page.keyboard.press(DOCUMENT_END_KEY);
+  const ime = await page.context().newCDPSession(page);
+  await ime.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
+  await ime.send("Input.insertText", { text: "你好" });
+  await ime.detach();
   await expect(page.locator(".lore-status-save")).toHaveText("未保存");
   await expect(page.locator(".lore-status-save")).toHaveText("已保存", { timeout: 6000 });
-  const saved = (await mockState(page)).saved.at(-1);
-  expect(saved).toMatchObject({ relPath: "设定.md" });
-  expect(saved?.content).toContain("桌面编辑");
+  expect((await mockState(page)).saved).toMatchObject([
+    { relPath: "设定.md", content: "**导入正文**\n你好" },
+  ]);
 });
 
 test("桌面端：普通目录与文档新建、重命名、删除，取消导入不留内容", async ({ page }) => {
@@ -307,10 +319,7 @@ test.describe("移动端文件操作", () => {
       .getByRole("dialog", { name: "新建或导入" })
       .getByRole("button", { name: "导入 TXT / Markdown 为文档" })
       .click();
-    const report = page.getByRole("dialog", { name: "导入完成" });
-    await expect(report).toBeVisible();
-    await report.getByRole("button", { name: "知道了" }).click();
-    await expect(page.locator(".lore-mobile .cm-content")).toContainText("导入正文");
+    await confirmDocumentImport(page);
     await expect(page.locator(".lore-mobile-topbar-title")).toHaveText("手机笔记");
 
     await page.locator(".lore-mobile .cm-content").click();
