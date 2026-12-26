@@ -60,6 +60,8 @@ pnpm dev:web               # 仅浏览器 Vite（没有 Tauri IPC，只能看界
 pnpm dev:mods              # 另开终端：tsdown watch 重建 mods/*/dist，Vite 监听到后发 lore:mod-updated 热重载页面
 pnpm build:mods            # 仅构建 mods/* 下的官方 Mod
 pnpm tauri android dev     # Android 真机 / 模拟器
+LORE_SAF_SPIKE=1 pnpm tauri android build --debug --apk --split-per-abi --target aarch64 --ci  # 独立 SAF 验证包
+node apps/app/scripts/android-saf.mjs inspect  # 核对已授权测试树，先按验证记录设置 SAF_PATH
 ```
 
 `dev:web` / `build:web` 先运行 `build:mods`，再原子同步官方 Mod 到 `apps/app/src-tauri/bundled-mods/`（生成物不提交，`.gitkeep` 除外）。`build:web` 只在 `apps/app` 里，根目录用 `pnpm --filter @loreapp/app build:web`。WebView 通过 Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/<包名>/<版本>/`；官方 Mod 首次同步时写入 `mods/.official.json`，清理旧版本，同一 id 只保留最高 semver。官方与第三方共用加载路径（ADR-0011）。macOS 数据目录为 `~/Library/Application Support/app.lore.desktop/mods/`，Android 为应用私有数据目录下的 `mods/`。
@@ -106,8 +108,8 @@ debug 构建（`pnpm dev`、`pnpm test:rust`）把第三方依赖以 opt-level 2
 - `mods/dialogue`：官方 Mod `@loreapp/mod-dialogue`（对话分色），经 `ctx.editor` 注册装饰来源和主题扩展，带一条切换命令。
 - `scripts/gen-fixtures.mjs`：生成开发 / 性能测试书库；`scripts/sync-mod-resources.mjs`：原子同步官方 Mod 到 `apps/app/src-tauri/bundled-mods/` 并清理过期文件。
 
-普通文档当前先提供基础原文编辑（不渲染完整 Markdown 表格 / 列表等富文本块），与章节共用自动保存、冲突、编码确认与会话恢复。尚未实现：完整 Markdown 文档 WYSIWYG、Markdown 目录 / 导入为书、导出、全局目标选择器、虚拟列表、SQLite 索引与搜索、快照 / 高亮、冲突合并、SAF 移动端书库访问。
+普通文档当前先提供基础原文编辑（不渲染完整 Markdown 表格 / 列表等富文本块），与章节共用自动保存、冲突、编码确认与会话恢复。尚未实现：完整 Markdown 文档 WYSIWYG、Markdown 目录 / 导入为书、导出、全局目标选择器、虚拟列表、SQLite 索引与搜索、快照 / 高亮、冲突合并、默认启用的 SAF 移动端书库访问。
 
-- Android 文件夹选择（开发期临时方案）：`tauri-plugin-dialog` 移动端不支持目录选择，`HostBridge` 捕获 `Folder picker is not implemented on mobile` 后改用 `dev_vault_dir` 返回的应用私有目录 `/data/user/0/app.lore.desktop/vault`。调试 APK 可用 `adb shell "run-as app.lore.desktop sh -c '...'"` 写入测试书库；正式方案是 SAF，见 [移动端架构](../architecture/mobile.md)。
+- Android 的 `pick_mobile_vault` 默认打开应用私有书库。SAF 调试包只接受 `LoreSAF-` 开头的专用目录。两种构建共用 APK 输出路径，安装验证包前务必核对包名为 `app.lore.desktop.saf1226`。按[真机验证记录](spikes/2026-12-26-android-saf.md)用系统选择器创建新的空测试树，配置 `SAF_PATH` 后运行脚本。撤权后可从欢迎页的“本机恢复中心”查看记录，另存时用第二个专用测试目录。不要在个人书库上做故障注入。边界见[移动端架构](../architecture/mobile.md)。
 
 首轮输入法验证记录在 `docs/development/spikes/2026-12-23-ime.md`；性能预算验证推迟到性能优化完成后进行（[ADR-0010](../adr/0010-tauri2-fixed-and-perf-deferred.md)）。待写文档和计划中的能力不要当成已实现的行为。

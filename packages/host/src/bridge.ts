@@ -35,6 +35,31 @@ export interface SaveFileInput {
 
 export type ImportSourceKind = "book" | "document";
 
+export interface LocalRecoveryEntry {
+  id: string;
+  tree: string;
+  relPath: string;
+  savedAtMs: number;
+  source: "draft" | "pending" | "archive";
+}
+
+export interface LocalRecoveryCopy {
+  version: "draft" | "before" | "prior";
+  content: string;
+  byteCount: number;
+  encoding: string;
+  bom: boolean;
+  newline: string;
+  lossy: boolean;
+}
+
+/** Available without an attached vault. Exports the selected bytes, never the displayed text. */
+export interface LocalRecovery {
+  list(): Promise<{ entries: LocalRecoveryEntry[]; unreadable: number }>;
+  inspect(id: string): Promise<LocalRecoveryCopy[]>;
+  exportCopy(id: string, version: LocalRecoveryCopy["version"]): Promise<string | null>;
+}
+
 /** One Mod package discovered under the app data `mods/` directory. */
 export interface HostModEntry {
   id: string;
@@ -44,6 +69,7 @@ export interface HostModEntry {
 }
 
 export interface HostBridge {
+  readonly localRecovery?: LocalRecovery;
   /** Open the native folder picker. Returns `null` when cancelled. */
   pickVaultFolder(): Promise<string | null>;
   scanVault(vaultPath: string): Promise<VaultTree>;
@@ -215,8 +241,19 @@ function parseVaultChangedEvent(payload: unknown): VaultChangedEvent | null {
 }
 
 export function createHostBridge(): HostBridge {
+  const hasRecovery = (globalThis as { __LORE_SAF_RECOVERY__?: boolean }).__LORE_SAF_RECOVERY__;
   return {
+    localRecovery: hasRecovery
+      ? {
+          list: () => call("list_local_recovery"),
+          inspect: (id) => call("inspect_local_recovery", { id }),
+          exportCopy: (id, version) => call("export_local_recovery", { id, version }),
+        }
+      : undefined,
     async pickVaultFolder() {
+      if (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent)) {
+        return call<string | null>("pick_mobile_vault");
+      }
       try {
         const selected = await open({
           directory: true,
@@ -226,11 +263,9 @@ export function createHostBridge(): HostBridge {
         return typeof selected === "string" ? selected : null;
       } catch (error) {
         const hostError = toHostError(error);
-        // Phase-0 Android fallback: tauri-plugin-dialog has no folder picker on
-        // mobile yet. Use the app-private dev vault until SAF is implemented
-        // (docs/architecture/mobile.md).
+        // Other mobile WebViews may also lack a directory picker.
         if (hostError.message.includes("Folder picker is not implemented on mobile")) {
-          return await call<string>("dev_vault_dir");
+          return await call<string | null>("pick_mobile_vault");
         }
         throw hostError;
       }

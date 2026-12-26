@@ -3,6 +3,9 @@ export type {
   HostBridge,
   HostModEntry,
   ImportSourceKind,
+  LocalRecovery,
+  LocalRecoveryEntry,
+  LocalRecoveryCopy,
   OpenedDocument,
   SaveFileInput,
 } from "./bridge";

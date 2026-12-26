@@ -102,7 +102,7 @@ pub fn mtime_ms(path: &Path) -> Result<i64, std::io::Error> {
     Ok(system_time_ms(modified))
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     let digest = hasher.finalize();
@@ -127,10 +127,15 @@ pub fn read_text_file(path: &Path) -> Result<TextFile, crate::CoreError> {
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.read_to_end(&mut bytes)
         .map_err(|e| crate::CoreError::Io(e).with_path(path))?;
-    let decoded = decode_bytes(&bytes);
+    Ok(decode_text(&bytes, modified))
+}
+
+/// Decode provider bytes with the same encoding and newline rules as local files.
+pub fn decode_text(bytes: &[u8], modified: i64) -> TextFile {
+    let decoded = decode_bytes(bytes);
     let (text, newline) = normalize_newlines(&decoded.text);
     let hash = sha256_hex(text.as_bytes());
-    Ok(TextFile {
+    TextFile {
         text,
         encoding: decoded.encoding,
         newline,
@@ -138,5 +143,5 @@ pub fn read_text_file(path: &Path) -> Result<TextFile, crate::CoreError> {
         lossy: decoded.lossy,
         mtime_ms: modified,
         hash,
-    })
+    }
 }

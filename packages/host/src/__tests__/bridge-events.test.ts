@@ -252,3 +252,49 @@ describe("createHostBridge window close and quit", () => {
     expect(mocks.exitApp).toHaveBeenCalledWith(0);
   });
 });
+
+describe("native vault directory selection", () => {
+  it("only exposes local recovery when the native plugin advertises it", async () => {
+    expect(createHostBridge().localRecovery).toBeUndefined();
+    vi.stubGlobal("__LORE_SAF_RECOVERY__", true);
+    try {
+      const recovery = createHostBridge().localRecovery;
+      expect(recovery).toBeDefined();
+      mocks.invoke
+        .mockResolvedValueOnce({ entries: [], unreadable: 1 })
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(null);
+      expect(await recovery?.list()).toEqual({ entries: [], unreadable: 1 });
+      expect(await recovery?.inspect("record")).toEqual([]);
+      expect(await recovery?.exportCopy("record", "before")).toBeNull();
+      expect(mocks.invoke).toHaveBeenCalledWith("list_local_recovery", undefined);
+      expect(mocks.invoke).toHaveBeenCalledWith("inspect_local_recovery", { id: "record" });
+      expect(mocks.invoke).toHaveBeenCalledWith("export_local_recovery", {
+        id: "record",
+        version: "before",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("passes the opaque Android tree URI through and does not replace a cancellation", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Android 14" });
+    try {
+      const uri = "content://provider/tree/primary%3Abooks%2Fdemo";
+      mocks.invoke.mockResolvedValueOnce(uri).mockResolvedValueOnce(null);
+      const bridge = createHostBridge();
+      expect(await bridge.pickVaultFolder()).toBe(uri);
+      expect(await bridge.pickVaultFolder()).toBeNull();
+      expect(mocks.invoke).toHaveBeenCalledWith("pick_mobile_vault", undefined);
+      expect(mocks.open).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("keeps the desktop folder dialog", async () => {
+    mocks.open.mockResolvedValueOnce("/vault");
+    expect(await createHostBridge().pickVaultFolder()).toBe("/vault");
+    expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({ directory: true }));
+  });
+});

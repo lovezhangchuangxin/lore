@@ -17,6 +17,10 @@ export function fallbackVaultId(vaultPath: string): string {
   return `local-${(a >>> 0).toString(16)}-${(b >>> 0).toString(16)}`;
 }
 
+export function requiresExplicitOverwrite(vaultPath: string | null): boolean {
+  return vaultPath?.startsWith("content://") ?? false;
+}
+
 /** Adapt the host bridge's file and recovery commands for one vault. */
 export function createDocumentStore(
   bridge: HostBridge,
@@ -24,6 +28,7 @@ export function createDocumentStore(
   vaultId: string,
 ): DocumentStore {
   return {
+    requiresExplicitOverwrite: requiresExplicitOverwrite(vaultPath),
     async open(relPath) {
       const opened = await bridge.openFile(vaultPath, relPath);
       const meta = opened.meta;

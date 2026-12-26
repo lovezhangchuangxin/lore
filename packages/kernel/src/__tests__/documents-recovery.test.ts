@@ -554,6 +554,53 @@ describe("DocumentsService recovery logs and external changes", () => {
     await kernel.dispose();
   });
 
+  it("waits for an explicit overwrite when restoring from a non-atomic store", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore(
+      { [CHAPTER_A]: { content: "外部版本" } },
+      { [CHAPTER_A]: recoveryOf() },
+    );
+    documents.attachVault("content://provider/tree/1", {
+      ...store,
+      requiresExplicitOverwrite: true,
+    });
+    await documents.open(CHAPTER_A);
+    documents.restoreRecovery(CHAPTER_A);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await documents.retry(CHAPTER_A)).toBe(false);
+    expect((await documents.flushAll()).ok).toBe(false);
+    expect(store.saved).toEqual([]);
+    expect(store.logs[CHAPTER_A]?.content).toBe("恢复的正文");
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).conflict).toBe(true);
+    expect(await documents.save(CHAPTER_A, { overwrite: true })).toBe(true);
+    expect(store.files[CHAPTER_A]?.content).toBe("恢复的正文");
+    await kernel.dispose();
+  });
+
+  it("does not claim the disk is intact after an unverified write", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原稿" } });
+    store.save = async () => {
+      throw { code: "write-uncertain", message: "可能只写入了一部分" };
+    };
+    documents.attachVault("content://provider/tree/1", {
+      ...store,
+      requiresExplicitOverwrite: true,
+    });
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "保留这份草稿");
+    expect(await documents.save(CHAPTER_A)).toBe(false);
+    await flushMicrotasks();
+    await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      conflict: true,
+      saveError: "可能只写入了一部分",
+    });
+    expect(store.logs[CHAPTER_A]?.content).toBe("保留这份草稿");
+    await kernel.dispose();
+  });
+
   it("prompts for a differing recovery log and restores through the normal save flow", async () => {
     vi.useFakeTimers();
     const { kernel, documents } = setup();

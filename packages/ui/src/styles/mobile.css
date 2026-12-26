@@ -14,6 +14,21 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+.lore-mobile > .lore-error-banner {
+  padding: calc(8px + var(--lore-safe-top)) calc(16px + var(--lore-safe-right)) 8px
+    calc(16px + var(--lore-safe-left));
+  overflow-wrap: anywhere;
+}
+
+.lore-mobile > .lore-error-banner .lore-link-button {
+  flex: none;
+}
+
+/* The banner above the page already includes the status bar inset. */
+.lore-mobile > .lore-error-banner + * {
+  --lore-safe-top: 0px;
+}
+
 .lore-mobile .lore-welcome {
   padding: calc(20px + var(--lore-safe-top)) calc(20px + var(--lore-safe-right))
     calc(20px + var(--lore-safe-bottom)) calc(20px + var(--lore-safe-left));

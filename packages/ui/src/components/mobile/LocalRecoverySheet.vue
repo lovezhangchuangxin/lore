@@ -1,0 +1,225 @@
+<script setup lang="ts">
+import { onMounted, ref, shallowRef } from "vue";
+import {
+  HostError,
+  type LocalRecovery,
+  type LocalRecoveryCopy,
+  type LocalRecoveryEntry,
+} from "@loreapp/host";
+import { errorText, formatRecoveryTime } from "../../workbench/format";
+import UiButton from "../ui/UiButton.vue";
+import UiIcon from "../ui/UiIcon.vue";
+import UiIconButton from "../ui/UiIconButton.vue";
+import UiSheet from "../ui/UiSheet.vue";
+
+const props = defineProps<{ recovery: LocalRecovery }>();
+const emit = defineEmits<{ close: [] }>();
+const sources = { draft: "编辑草稿", pending: "未完成写入", archive: "中断归档" };
+const versions = { draft: "待写正文", before: "写前原稿", prior: "较早草稿" };
+const inventory = shallowRef<Awaited<ReturnType<LocalRecovery["list"]>>>();
+const entry = shallowRef<LocalRecoveryEntry>();
+const copies = shallowRef<LocalRecoveryCopy[]>([]);
+const selected = shallowRef<LocalRecoveryCopy>();
+const loading = ref(false);
+const exporting = ref(false);
+const error = ref("");
+const message = ref("");
+
+function back() {
+  if (exporting.value) return;
+  if (!entry.value) return emit("close");
+  entry.value = undefined;
+  copies.value = [];
+  selected.value = undefined;
+  message.value = error.value = "";
+}
+defineExpose({ back });
+
+async function refresh() {
+  loading.value = true;
+  error.value = "";
+  try {
+    inventory.value = await props.recovery.list();
+  } catch (cause) {
+    error.value = errorText(cause);
+  } finally {
+    loading.value = false;
+  }
+}
+onMounted(refresh);
+
+function select(copy: LocalRecoveryCopy) {
+  selected.value = copy;
+  message.value = error.value = "";
+}
+
+async function inspect(item: LocalRecoveryEntry) {
+  loading.value = true;
+  try {
+    const result = await props.recovery.inspect(item.id);
+    if (!result[0]) throw new Error("未找到可读取的版本，请刷新列表。");
+    entry.value = item;
+    copies.value = result;
+    select(result[0]);
+  } catch (cause) {
+    error.value = errorText(cause);
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function exportCopy() {
+  if (!entry.value || !selected.value || exporting.value) return;
+  exporting.value = true;
+  message.value = error.value = "";
+  try {
+    const name = await props.recovery.exportCopy(entry.value.id, selected.value.version);
+    message.value = name ? "已另存并核对「" + name + "」" : "已取消另存。";
+  } catch (cause) {
+    error.value =
+      cause instanceof HostError && cause.code === "stale"
+        ? cause.message
+        : "未能确认副本，本次另存未清理记录。" + errorText(cause);
+  } finally {
+    exporting.value = false;
+  }
+}
+</script>
+
+<template>
+  <UiSheet label="本机恢复中心" @close="back">
+    <div class="lore-mobile-sheet-header">
+      <UiIconButton v-if="entry" label="返回恢复列表" :disabled="exporting" @click="back">
+        <UiIcon name="chevron-left" />
+      </UiIconButton>
+      <strong>{{ entry ? sources[entry.source] : "本机恢复中心" }}</strong>
+      <div class="recovery-actions">
+        <UiIconButton v-if="!entry" label="刷新记录" :disabled="loading" @click="refresh">
+          <UiIcon name="refresh-cw" />
+        </UiIconButton>
+        <UiIconButton label="关闭恢复中心" :disabled="exporting" @click="emit('close')">
+          <UiIcon name="x" />
+        </UiIconButton>
+      </div>
+    </div>
+    <div class="recovery-body">
+      <p v-if="error" role="alert">{{ error }}</p>
+      <template v-if="entry && selected">
+        <strong>{{ entry.relPath }}</strong>
+        <p>{{ formatRecoveryTime(entry.savedAtMs) }}</p>
+        <details>
+          <summary>来源书库</summary>
+          {{ entry.tree }}
+        </details>
+        <div class="lore-mobile-sheet-tabs" aria-label="记录版本">
+          <button
+            v-for="copy in copies"
+            :key="copy.version"
+            type="button"
+            class="lore-mobile-panel-tab"
+            :class="{ active: selected === copy }"
+            :aria-pressed="selected === copy"
+            :disabled="exporting"
+            @click="select(copy)"
+          >
+            {{ entry.source === "draft" ? "编辑草稿" : versions[copy.version] }}
+          </button>
+        </div>
+        <p>
+          {{ selected.encoding }}{{ selected.bom ? " · BOM" : "" }} · {{ selected.newline }} ·
+          {{ selected.byteCount }} 字节
+        </p>
+        <p v-if="selected.lossy" role="alert">部分字符无法准确显示。另存时保留原始字节。</p>
+        <pre v-if="selected.byteCount" :key="selected.version" tabindex="0">{{
+          selected.content
+        }}</pre>
+        <p v-else>此版本为空文件。</p>
+        <p>选择 LoreSAF- 开头的测试目录。只新建副本，保留原文件和恢复记录。</p>
+        <p v-if="message" role="status">{{ message }}</p>
+        <UiButton block variant="primary" :disabled="exporting" @click="exportCopy">
+          <UiIcon name="download" :size="17" />
+          {{ exporting ? "正在另存…" : "另存此版本" }}
+        </UiButton>
+      </template>
+      <template v-else>
+        <p>这里保存了本机的草稿和中断记录。即使书库打不开，也可以另存副本。</p>
+        <p v-if="inventory?.unreadable" role="alert">
+          有 {{ inventory.unreadable }} 项无法读取，已保留原件。
+        </p>
+        <p v-if="loading" role="status">正在读取…</p>
+        <p v-else-if="inventory && !inventory.entries.length">暂无可读取的记录。</p>
+        <button
+          v-for="item in inventory?.entries"
+          :key="item.id"
+          type="button"
+          class="recovery-row"
+          :disabled="loading"
+          @click="inspect(item)"
+        >
+          <span>{{ item.relPath }}</span>
+          <small>{{ sources[item.source] }} · {{ formatRecoveryTime(item.savedAtMs) }}</small>
+          <UiIcon name="chevron-right" :size="16" />
+        </button>
+      </template>
+    </div>
+  </UiSheet>
+</template>
+
+<style scoped>
+.recovery-actions {
+  display: flex;
+  margin-left: auto;
+}
+.recovery-body {
+  overflow-wrap: anywhere;
+}
+.recovery-body p,
+details,
+small {
+  margin: 4px 0 12px;
+  color: var(--lore-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.recovery-body [role="alert"] {
+  color: var(--lore-error);
+}
+.recovery-body [role="status"] {
+  color: var(--lore-primary);
+}
+.recovery-row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1fr auto;
+  gap: 3px 10px;
+  align-items: center;
+  padding: 13px 0;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--lore-border);
+  text-align: left;
+}
+.recovery-row span {
+  font-weight: 600;
+}
+.recovery-row small {
+  grid-column: 1;
+  margin: 0;
+}
+.recovery-row .ui-icon {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  color: var(--lore-muted);
+}
+pre {
+  max-height: 26dvh;
+  min-height: 11dvh;
+  overflow: auto;
+  background: var(--lore-surface-low);
+  padding: 12px;
+  border-radius: var(--lore-radius-md);
+  font: 16px/1.75 var(--lore-font-ui);
+  white-space: pre-wrap;
+  user-select: text;
+}
+</style>

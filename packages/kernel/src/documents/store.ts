@@ -34,6 +34,8 @@ export interface ExternalChange {
 
 /** File access for open documents; the shell adapts `@loreapp/host` to this. */
 export interface DocumentStore {
+  /** A recovered draft may predate an external version or a partial provider write. */
+  readonly requiresExplicitOverwrite?: boolean;
   open(relPath: DocumentId): Promise<StoredDocument>;
   save(input: SaveDocumentInput): Promise<{ readonly mtimeMs: number; readonly hash: string }>;
   /** Optional recovery-log operations; absent in stores that do not support them. */

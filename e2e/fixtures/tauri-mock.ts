@@ -565,6 +565,7 @@ export async function installTauriMock(
             throw forced;
           }
           switch (cmd) {
+            case "pick_mobile_vault":
             case "plugin:dialog|open":
               if (state.dialogPaths.length > 0) {
                 return state.dialogPaths.shift() ?? null;
@@ -620,6 +621,37 @@ export async function installTauriMock(
                 deviceName: state.deviceName,
               };
             }
+            case "list_local_recovery":
+              return {
+                entries: Object.entries(state.recovery).map(([id, log]) => ({
+                  id,
+                  tree: id.split("\u0000")[0],
+                  relPath: log.relPath,
+                  savedAtMs: log.savedAtMs,
+                  source: "draft",
+                })),
+                unreadable: 0,
+              };
+            case "inspect_local_recovery": {
+              const log = state.recovery[String(args.id)];
+              if (!log) throw { code: "stale", message: "记录已变化" };
+              return [
+                {
+                  version: "draft",
+                  content: log.content,
+                  byteCount: new TextEncoder().encode(log.content).length,
+                  encoding: "UTF-8",
+                  newline: "LF",
+                  bom: false,
+                  lossy: false,
+                },
+              ];
+            }
+            case "export_local_recovery":
+              if (!state.recovery[String(args.id)] || args.version !== "draft") {
+                throw { code: "stale", message: "记录已变化" };
+              }
+              return "草稿副本.md";
             case "read_recovery": {
               const vaultPath = String(args.vaultPath);
               const relPath = String(args.relPath);

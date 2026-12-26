@@ -25,6 +25,12 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    // Keep the on-device SAF spike separate from existing installs and release builds.
+    if (System.getenv("LORE_SAF_SPIKE") == "1") {
+        sourceSets.getByName("debug").java.srcDir("src/saf/java")
+        sourceSets.getByName("debug").res.srcDir("src/saf/res")
+        buildTypes.getByName("debug").applicationIdSuffix = ".saf1226"
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"

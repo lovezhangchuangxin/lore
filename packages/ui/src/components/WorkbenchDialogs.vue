@@ -14,6 +14,7 @@ import RecoveryDialog from "./RecoveryDialog.vue";
 withDefaults(
   defineProps<{
     sheet?: boolean;
+    explicitOverwrite?: boolean;
     prompt: PromptOptions | null;
     confirm: ConfirmOptions | null;
     dialogBusy: boolean;
@@ -97,6 +98,7 @@ const emit = defineEmits<{
     :sheet="sheet"
     :title="recoveryPrompt.title"
     :recovery="recoveryPrompt.recovery"
+    :explicit-overwrite="explicitOverwrite"
     @restore="emit('restoreRecovery')"
     @discard="emit('discardRecovery')"
     @cancel="emit('dismissRecovery')"

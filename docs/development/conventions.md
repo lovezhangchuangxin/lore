@@ -25,7 +25,7 @@ apps/app/
     __tests__/          应用侧单元测试
   scripts/              开发 / 构建脚本与测试
   src-tauri/src/
-    commands/           Tauri 命令：vault、library、data、mods（仅平台装配）
+    commands/           Tauri 命令：vault、library、data、mods 和独立 Android 验证包的 saf/
 crates/lore-core/src/
   text/                 文本读写：mod.rs（读取与类型）、decode.rs（探测编码、解码）、write.rs（原子写）、head.rs（只读文件头取标题）
   path.rs               章节路径、中文数字与自然排序

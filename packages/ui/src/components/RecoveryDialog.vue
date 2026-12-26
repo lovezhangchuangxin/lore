@@ -11,6 +11,7 @@ const props = withDefaults(
     title: string;
     recovery: DocumentRecovery;
     sheet?: boolean;
+    explicitOverwrite?: boolean;
   }>(),
   { sheet: false },
 );
@@ -43,7 +44,10 @@ useModalFocus(dialog, () => emit("cancel"));
       <p v-else-if="props.recovery.fromOtherDevice" class="lore-modal-note">
         这份日志来自另一台设备。
       </p>
-      <p class="lore-modal-note">
+      <p v-if="explicitOverwrite" class="lore-modal-note">
+        恢复后请在编辑器中核对草稿。只有选择“覆盖磁盘”才会写回文件。丢弃日志会保留磁盘现状。
+      </p>
+      <p v-else class="lore-modal-note">
         恢复会把日志内容放回编辑器，之后继续正常的保存流程；丢弃只删除日志，不改动磁盘文件。
       </p>
       <div class="lore-modal-actions">

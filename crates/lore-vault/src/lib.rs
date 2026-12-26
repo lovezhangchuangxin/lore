@@ -12,7 +12,7 @@ mod self_writes;
 mod test_support;
 mod watch;
 
-pub use config::{CONFIG_FILE, VaultRegistration, register_vault};
+pub use config::{CONFIG_FILE, VaultRegistration, register_tree_uri, register_vault};
 pub use error::VaultError;
 pub use import::{import_book_from_txt, import_document};
 pub use model::{
@@ -25,7 +25,7 @@ pub use ops::{
     create_volume, delete_entry, rename_chapter_title, rename_entry, resolve_content_path,
     resolve_content_path_allow_missing,
 };
-pub use paths::{CONTENT_DIR, LORE_DIR};
+pub use paths::{CONTENT_DIR, LORE_DIR, validate_entry_name, validate_rel};
 pub use recovery::{RecoveryInfo, RecoveryLog, clear_recovery, read_recovery, write_recovery};
 pub use scan::{has_book_marker, scan_vault};
 pub use self_writes::{SelfWrite, note_self_write};

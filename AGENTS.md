@@ -40,6 +40,8 @@ pnpm gen:fixtures                   # 生成 tmp/fixtures 测试书库
 pnpm dev                            # 桌面端 Tauri dev
 pnpm dev:mods                       # 监听 mods/*，触发 Mod 热重载
 pnpm tauri android dev              # Android 真机 / 模拟器
+LORE_SAF_SPIKE=1 pnpm tauri android build --debug --apk --split-per-abi --target aarch64 --ci  # 独立 SAF 验证包
+node apps/app/scripts/android-saf.mjs inspect  # 核对已授权测试树，先按验证记录设置 SAF_PATH
 pnpm build                          # 前端构建 + 官方 Mod 同步
 pnpm build:mods                     # 仅构建 mods/*
 pnpm check                          # 全量检查（format/lint/deps/typecheck/test/Rust）

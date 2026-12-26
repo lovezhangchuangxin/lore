@@ -179,6 +179,9 @@ export class OpenDocument {
     if (this.closed || this.decision) return Promise.resolve(false);
     if (this.phase.kind === "writing") return this.phase.done;
     if (!this.dirty) return Promise.resolve(this.settled);
+    if (!overwrite && this.store.requiresExplicitOverwrite && this.failure?.conflict) {
+      return Promise.resolve(false);
+    }
     this.stopTimers();
     if (this.needsNormalization && !this.conversionAccepted) {
       this.phase.decision = { kind: "normalize", overwrite, closing: false };
@@ -209,7 +212,10 @@ export class OpenDocument {
       if (this.closed) return false;
       const conflict = hasCode(error, "conflict");
       this.fail(
-        { conflict: conflict || wasConflict, message: conflict ? CONFLICT : errorText(error) },
+        {
+          conflict: conflict || wasConflict || hasCode(error, "write-uncertain"),
+          message: conflict ? CONFLICT : errorText(error),
+        },
         "failed",
       );
       return false;
@@ -277,6 +283,16 @@ export class OpenDocument {
     if (!log) return;
     if (restore) {
       this.setText(log.content);
+      if (
+        this.store.requiresExplicitOverwrite &&
+        this.text !== this.disk.content &&
+        this.phase.kind === "idle"
+      ) {
+        this.phase.failure = {
+          conflict: true,
+          message: "已恢复草稿。请核对后选择“覆盖磁盘”或“加载磁盘”。",
+        };
+      }
       this.scheduleSave();
     }
     this.recovery.sync(this.dirty ? this.text : null, !restore);
@@ -377,6 +393,10 @@ export class OpenDocument {
       this.adopt(stored, "reload");
     } else if (stored.content === this.text) {
       this.adopt(stored, "saved");
+    } else if (this.store.requiresExplicitOverwrite && this.failure?.conflict) {
+      // A foreground scan cannot tell whether an earlier provider write was partial.
+      // Keep its warning instead of claiming that nothing was written.
+      return;
     } else {
       this.fail({ conflict: true, message: MODIFIED }, "change");
     }

@@ -11,6 +11,8 @@ import MobileChapterView from "./mobile/MobileChapterView.vue";
 import MobileDocumentView from "./mobile/MobileDocumentView.vue";
 import MobileFolderView from "./mobile/MobileFolderView.vue";
 import MobileLibraryView from "./mobile/MobileLibraryView.vue";
+import LocalRecoverySheet from "./mobile/LocalRecoverySheet.vue";
+import UiButton from "./ui/UiButton.vue";
 import MobilePanelSheet from "./mobile/MobilePanelSheet.vue";
 import MobileRootMenuSheet from "./mobile/MobileRootMenuSheet.vue";
 import { getWorkbenchRuntime } from "../runtime";
@@ -24,6 +26,7 @@ import {
   type EntryTarget,
   type PromptOptions,
 } from "../workbench/actions";
+import { requiresExplicitOverwrite } from "../workbench/document-store";
 import { sourceStem } from "../workbench/format";
 import { useEntryDialogs } from "../workbench/useEntryDialogs";
 import { useMobileNavigation } from "../workbench/useMobileNavigation";
@@ -53,6 +56,7 @@ const {
   confirmNormalize,
   discardNormalizeClose,
   recoveryPrompt,
+  localRecovery,
   restoreRecovery,
   discardRecovery,
   dismissRecovery,
@@ -104,6 +108,8 @@ const panelEntries = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.pa
 const activePanel = ref<string | null>(null);
 const panelSheetOpen = ref(false);
 const rootMenuOpen = ref(false);
+const recoveryOpen = ref(false);
+const recoverySheet = ref<InstanceType<typeof LocalRecoverySheet> | null>(null);
 const actionTarget = ref<EntryTarget | null>(null);
 const chapterViewRef = ref<InstanceType<typeof MobileChapterView> | null>(null);
 
@@ -140,6 +146,18 @@ const showLibrary = computed(() => {
     (current.name === "document" && activeTab.value?.kind !== "document")
   );
 });
+
+const explicitOverwrite = computed(() => requiresExplicitOverwrite(vaultPath.value));
+
+function restoreActiveDraft(): void {
+  const tab = recoveryPrompt.value;
+  if (!tab) return;
+  restoreRecovery(tab.id);
+  if (explicitOverwrite.value) {
+    if (readMode.value) toggleReadMode();
+    void switchToTab(tab.id);
+  }
+}
 
 const actionItems = computed<readonly EntryAction[]>(() =>
   actionTarget.value ? actionsFor(actionTarget.value) : [],
@@ -293,6 +311,10 @@ function chooseAction(id: string): void {
 let disposeBackButton: (() => void) | null = null;
 
 function handleBack(): void {
+  if (recoveryOpen.value) {
+    recoverySheet.value?.back();
+    return;
+  }
   if (busy.value) return;
   if (recoveryPrompt.value) {
     dismissRecovery(recoveryPrompt.value.id);
@@ -390,7 +412,11 @@ onBeforeUnmount(() => {
       <button type="button" class="lore-link-button" @click="errorMessage = null">关闭</button>
     </div>
 
-    <WelcomeView v-if="vaultPath === null" :loading="loading || busy" @choose="chooseVault" />
+    <WelcomeView v-if="vaultPath === null" :loading="loading || busy" @choose="chooseVault">
+      <UiButton v-if="localRecovery" variant="ghost" @click="recoveryOpen = true">
+        本机恢复中心
+      </UiButton>
+    </WelcomeView>
 
     <MobileLibraryView
       v-else-if="showLibrary"
@@ -399,6 +425,8 @@ onBeforeUnmount(() => {
       :busy="busy"
       :loading="loading"
       :has-panels="panelEntries.length > 0"
+      :has-local-recovery="!!localRecovery"
+      @open-local-recovery="recoveryOpen = true"
       @open-root-menu="rootMenuOpen = true"
       @choose-vault="chooseVault"
       @toggle-panel="togglePanelSheet"
@@ -500,7 +528,14 @@ onBeforeUnmount(() => {
       @select="chooseAction"
       @cancel="actionTarget = null"
     />
+    <LocalRecoverySheet
+      v-if="localRecovery && recoveryOpen"
+      ref="recoverySheet"
+      :recovery="localRecovery"
+      @close="recoveryOpen = false"
+    />
     <WorkbenchDialogs
+      v-else
       sheet
       :prompt="prompt"
       :confirm="confirm"
@@ -509,6 +544,7 @@ onBeforeUnmount(() => {
       :discard-prompt="discardPrompt"
       :normalize-prompt="normalizePrompt"
       :recovery-prompt="recoveryPrompt"
+      :explicit-overwrite="explicitOverwrite"
       @confirm-prompt="submitPrompt"
       @cancel-prompt="cancelPrompt"
       @confirm-confirm="submitConfirm"
@@ -519,7 +555,7 @@ onBeforeUnmount(() => {
       @cancel-normalize="cancelNormalize"
       @confirm-normalize="confirmNormalize"
       @discard-normalize="discardNormalizeClose"
-      @restore-recovery="recoveryPrompt && restoreRecovery(recoveryPrompt.id)"
+      @restore-recovery="restoreActiveDraft"
       @discard-recovery="recoveryPrompt && discardRecovery(recoveryPrompt.id)"
       @dismiss-recovery="recoveryPrompt && dismissRecovery(recoveryPrompt.id)"
     />

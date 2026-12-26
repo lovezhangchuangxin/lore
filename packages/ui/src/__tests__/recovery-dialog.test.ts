@@ -86,8 +86,11 @@ describe("recovery prompt UI", () => {
         discardPrompt: null,
         normalizePrompt: null,
         recoveryPrompt: tab,
+        explicitOverwrite: true,
       },
     });
+    expect(wrapper.text()).toContain("只有选择“覆盖磁盘”才会写回文件");
+    expect(wrapper.text()).not.toContain("正常的保存流程");
     await wrapper.get("button.lore-primary-button").trigger("click");
     expect(wrapper.emitted("restoreRecovery")).toHaveLength(1);
     const discard = wrapper.findAll("button").find((button) => button.text() === "丢弃日志");

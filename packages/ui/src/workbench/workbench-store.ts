@@ -170,6 +170,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
       importReport.value = null;
     },
     chooseVault: lifecycle.chooseVault,
+    localRecovery: bridge.localRecovery,
     onBackButtonPress: bridge.onBackButtonPress,
     onCloseRequested: bridge.onCloseRequested,
     onQuitRequested: bridge.onQuitRequested,

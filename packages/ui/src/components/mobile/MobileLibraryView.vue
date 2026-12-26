@@ -17,11 +17,13 @@ const props = defineProps<{
   busy: boolean;
   loading: boolean;
   hasPanels: boolean;
+  hasLocalRecovery?: boolean;
 }>();
 
 const emit = defineEmits<{
   openRootMenu: [];
   chooseVault: [];
+  openLocalRecovery: [];
   togglePanel: [];
   newBook: [];
   importBook: [];
@@ -49,6 +51,9 @@ function documentAction(document: DocumentSummary): void {
 <template>
   <MobileTopbar brand>
     <SlotList name="shell.topbar.actions" :slot-props="{ shell: 'mobile' }" />
+    <UiIconButton v-if="hasLocalRecovery" label="本机恢复中心" @click="emit('openLocalRecovery')">
+      <UiIcon name="rotate-ccw" :size="19" />
+    </UiIconButton>
     <UiIconButton
       label="新建或导入"
       title="新建或导入"

@@ -296,7 +296,21 @@ pub fn register_vault(
     vault_root: &Path,
 ) -> Result<VaultRegistration, VaultError> {
     let root = canonical_root(vault_root)?;
-    let path_key = root.to_string_lossy().into_owned();
+    register_vault_key(app_data_dir, root.to_string_lossy().into_owned())
+}
+
+/// A tree URI is an opaque identity. Never canonicalize or decode its document ID.
+pub fn register_tree_uri(app_data_dir: &Path, uri: &str) -> Result<VaultRegistration, VaultError> {
+    if !uri.starts_with("content://") || !uri.contains("/tree/") {
+        return Err(VaultError::InvalidPath(uri.into()));
+    }
+    register_vault_key(app_data_dir, uri.to_owned())
+}
+
+fn register_vault_key(
+    app_data_dir: &Path,
+    path_key: String,
+) -> Result<VaultRegistration, VaultError> {
     let _guard = config_lock();
     let mut config = load_or_create_config_locked(app_data_dir)?;
     let entry = match config.vaults.iter().find(|entry| entry.path == path_key) {

@@ -1,6 +1,11 @@
+#[cfg(not(saf_spike))]
 pub mod data;
+#[cfg(not(saf_spike))]
 pub mod library;
 pub mod mods;
+#[cfg(any(saf_spike, test))]
+pub mod saf;
+#[cfg(not(saf_spike))]
 pub mod vault;
 
 use lore_core::CoreError;
@@ -47,4 +52,30 @@ impl From<ModError> for CommandError {
 
 fn join_error(err: tauri::Error) -> CommandError {
     CommandError::internal(format!("background task failed: {err}"))
+}
+
+fn encode_frame(
+    rel_path: &str,
+    kind: lore_vault::FileKind,
+    file: lore_core::TextFile,
+) -> Result<Vec<u8>, CommandError> {
+    let meta = lore_core::OpenChapterMeta {
+        rel_path: rel_path.to_string(),
+        kind: kind.as_str().to_string(),
+        encoding: file.encoding,
+        newline: file.newline,
+        bom: file.bom,
+        lossy: file.lossy,
+        mtime_ms: file.mtime_ms,
+        hash: file.hash,
+    };
+    let header = serde_json::to_vec(&meta)
+        .map_err(|err| CommandError::internal(format!("failed to encode header: {err}")))?;
+    let header_len = u32::try_from(header.len())
+        .map_err(|_| CommandError::internal("document header is too large"))?;
+    let mut frame = Vec::with_capacity(4 + header.len() + file.text.len());
+    frame.extend_from_slice(&header_len.to_le_bytes());
+    frame.extend_from_slice(&header);
+    frame.extend_from_slice(file.text.as_bytes());
+    Ok(frame)
 }

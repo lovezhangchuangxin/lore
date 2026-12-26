@@ -19,6 +19,7 @@ const emit = defineEmits<{ choose: [] }>();
       <UiButton variant="primary" :disabled="loading" @click="emit('choose')">
         {{ loading ? "正在打开…" : "选择书库文件夹" }}
       </UiButton>
+      <slot />
     </div>
   </div>
 </template>

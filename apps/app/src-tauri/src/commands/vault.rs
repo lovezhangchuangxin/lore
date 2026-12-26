@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use lore_core::{OpenChapterMeta, SaveResult, read_text_file, write_text_atomic_checked};
+use lore_core::{SaveResult, read_text_file, write_text_atomic_checked};
 use lore_vault::{SelfWrite, VaultTree, note_self_write, resolve_content_path};
 use tauri::ipc::Response;
 
@@ -10,25 +10,7 @@ fn open_frame(vault_path: &str, rel_path: &str) -> Result<Vec<u8>, CommandError>
     let root = Path::new(vault_path);
     let (path, kind) = resolve_content_path(root, rel_path)?;
     let file = read_text_file(&path)?;
-    let meta = OpenChapterMeta {
-        rel_path: rel_path.to_string(),
-        kind: kind.as_str().to_string(),
-        encoding: file.encoding,
-        newline: file.newline,
-        bom: file.bom,
-        lossy: file.lossy,
-        mtime_ms: file.mtime_ms,
-        hash: file.hash,
-    };
-    let header = serde_json::to_vec(&meta)
-        .map_err(|err| CommandError::internal(format!("failed to encode header: {err}")))?;
-    let header_len = u32::try_from(header.len())
-        .map_err(|_| CommandError::internal("document header is too large"))?;
-    let mut frame = Vec::with_capacity(4 + header.len() + file.text.len());
-    frame.extend_from_slice(&header_len.to_le_bytes());
-    frame.extend_from_slice(&header);
-    frame.extend_from_slice(file.text.as_bytes());
-    Ok(frame)
+    super::encode_frame(rel_path, kind, file)
 }
 
 #[tauri::command]
@@ -109,7 +91,7 @@ pub async fn save_file(
 
 /// Phase-0 fallback for Android, where `tauri-plugin-dialog` cannot pick folders.
 #[tauri::command]
-pub async fn dev_vault_dir(app: tauri::AppHandle) -> Result<String, CommandError> {
+pub async fn pick_mobile_vault(app: tauri::AppHandle) -> Result<String, CommandError> {
     use tauri::Manager;
     let base = app
         .path()

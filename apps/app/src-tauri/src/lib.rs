@@ -117,8 +117,9 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .manage(commands::data::WatchState::default());
+        .plugin(tauri_plugin_fs::init());
+    #[cfg(not(saf_spike))]
+    let builder = builder.manage(commands::data::WatchState::default());
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let builder = builder.menu(build_menu).on_menu_event(|app, event| {
@@ -144,31 +145,56 @@ pub fn run() {
         Ok(())
     });
 
-    builder
+    #[cfg(saf_spike)]
+    let builder = builder
+        .plugin(commands::saf::android::plugin())
         .invoke_handler(tauri::generate_handler![
-            commands::vault::scan_vault,
-            commands::vault::open_file,
-            commands::vault::save_file,
-            commands::vault::dev_vault_dir,
-            commands::data::register_vault,
-            commands::data::read_recovery,
-            commands::data::write_recovery,
-            commands::data::clear_recovery,
-            commands::data::start_watching,
-            commands::data::stop_watching,
-            commands::library::create_book,
-            commands::library::create_volume,
-            commands::library::create_chapter,
-            commands::library::create_directory,
-            commands::library::create_document,
-            commands::library::rename_entry,
-            commands::library::rename_chapter_title,
-            commands::library::delete_entry,
-            commands::library::import_book_from_txt,
-            commands::library::import_document,
+            commands::saf::android::pick_mobile_vault,
+            commands::saf::android::saf_probe,
+            commands::saf::android::list_local_recovery,
+            commands::saf::android::inspect_local_recovery,
+            commands::saf::android::export_local_recovery,
+            commands::saf::android::scan_vault,
+            commands::saf::android::open_file,
+            commands::saf::android::save_file,
+            commands::saf::android::register_vault,
+            commands::saf::android::read_recovery,
+            commands::saf::android::write_recovery,
+            commands::saf::android::clear_recovery,
+            commands::saf::android::create_directory,
+            commands::saf::android::create_document,
+            commands::saf::android::rename_entry,
+            commands::saf::android::delete_entry,
             commands::mods::list_mods,
             commands::mods::read_mod_file
-        ])
+        ]);
+
+    #[cfg(not(saf_spike))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        commands::vault::scan_vault,
+        commands::vault::open_file,
+        commands::vault::save_file,
+        commands::vault::pick_mobile_vault,
+        commands::data::register_vault,
+        commands::data::read_recovery,
+        commands::data::write_recovery,
+        commands::data::clear_recovery,
+        commands::data::start_watching,
+        commands::data::stop_watching,
+        commands::library::create_book,
+        commands::library::create_volume,
+        commands::library::create_chapter,
+        commands::library::create_directory,
+        commands::library::create_document,
+        commands::library::rename_entry,
+        commands::library::rename_chapter_title,
+        commands::library::delete_entry,
+        commands::library::import_book_from_txt,
+        commands::library::import_document,
+        commands::mods::list_mods,
+        commands::mods::read_mod_file
+    ]);
+    builder
         .run(tauri::generate_context!())
         .expect("error while running Lore");
 }

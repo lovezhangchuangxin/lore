@@ -1,4 +1,5 @@
 use super::*;
+use lore_core::OpenChapterMeta;
 use lore_vault::content_kind;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};

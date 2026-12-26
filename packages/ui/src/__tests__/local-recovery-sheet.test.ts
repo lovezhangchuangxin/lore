@@ -1,0 +1,149 @@
+import { flushPromises, mount } from "@vue/test-utils";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  HostError,
+  type LocalRecovery,
+  type LocalRecoveryCopy,
+  type LocalRecoveryEntry,
+} from "@loreapp/host";
+import LocalRecoverySheet from "../components/mobile/LocalRecoverySheet.vue";
+
+const entry: LocalRecoveryEntry = {
+  id: "snapshot",
+  tree: "content://provider/tree/library",
+  relPath: "书/正文/一.md",
+  savedAtMs: 1700000000000,
+  source: "archive",
+};
+const draft: LocalRecoveryCopy = {
+  version: "draft",
+  content: "新稿",
+  encoding: "UTF-8",
+  bom: false,
+  newline: "LF",
+  lossy: false,
+  byteCount: 6,
+};
+
+function escape(isComposing = false) {
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing }));
+}
+
+async function showCenter() {
+  const recovery = {
+    list: vi.fn<LocalRecovery["list"]>().mockResolvedValue({ entries: [entry], unreadable: 1 }),
+    inspect: vi.fn<LocalRecovery["inspect"]>().mockResolvedValue([
+      draft,
+      {
+        ...draft,
+        version: "before",
+        content: "旧稿",
+        encoding: "UTF-16LE",
+        bom: true,
+        byteCount: 6,
+        lossy: true,
+      },
+      { ...draft, version: "prior", content: "", byteCount: 0 },
+    ]),
+    exportCopy: vi.fn<LocalRecovery["exportCopy"]>(),
+  };
+  const wrapper = mount(LocalRecoverySheet, { props: { recovery }, attachTo: document.body });
+  await flushPromises();
+  return { wrapper, recovery };
+}
+
+describe("local recovery without an open vault", () => {
+  it("opens surviving records on demand, distinguishes versions and exports by selection only", async () => {
+    const { wrapper, recovery } = await showCenter();
+    expect(wrapper.get('[role="alert"]').text()).toContain("1 项无法读取");
+    expect(recovery.inspect).not.toHaveBeenCalled();
+    await wrapper.get(".recovery-row").trigger("click");
+    await flushPromises();
+    expect(recovery.inspect).toHaveBeenCalledWith(entry.id);
+    expect(wrapper.get("pre").text()).toBe("新稿");
+    expect(wrapper.get("details").text()).toContain(entry.tree);
+    const tabs = wrapper.findAll("[aria-pressed]");
+    await tabs[1]!.trigger("click");
+    expect(wrapper.get("pre").text()).toBe("旧稿");
+    expect(wrapper.text()).toContain("UTF-16LE · BOM");
+    expect(wrapper.text()).toContain("另存时保留原始字节");
+    recovery.exportCopy
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error("回读失败"))
+      .mockResolvedValueOnce("副本 (2).md");
+    const save = wrapper.get("button.ui-button--primary");
+    await save.trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[role="status"]').text()).toContain("已取消");
+    await save.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("本次另存未清理记录。回读失败");
+    expect(wrapper.get("pre").text()).toBe("旧稿");
+    await save.trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[role="status"]').text()).toContain("副本 (2).md");
+    expect(recovery.exportCopy).toHaveBeenCalledTimes(3);
+    for (const args of recovery.exportCopy.mock.calls) expect(args).toEqual([entry.id, "before"]);
+    await tabs[2]!.trigger("click");
+    expect(wrapper.text()).toContain("此版本为空文件");
+    expect(wrapper.find("pre").exists()).toBe(false);
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("never claims a missing record was retained if it vanishes after preview", async () => {
+    const { wrapper, recovery } = await showCenter();
+    await wrapper.get(".recovery-row").trigger("click");
+    await flushPromises();
+    recovery.exportCopy.mockRejectedValueOnce(new HostError("stale", "记录已变化，请刷新列表"));
+    await wrapper.get("button.ui-button--primary").trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toBe("记录已变化，请刷新列表");
+    expect(wrapper.get("pre").text()).toBe("新稿");
+    wrapper.unmount();
+  });
+
+  it("allows refresh after a stale record and never exports an unseen replacement", async () => {
+    const { wrapper, recovery } = await showCenter();
+    recovery.inspect.mockRejectedValueOnce(new Error("记录已变化，请刷新列表"));
+    await wrapper.get(".recovery-row").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("记录已变化");
+    expect(wrapper.find("pre").exists()).toBe(false);
+    recovery.list.mockResolvedValueOnce({ entries: [], unreadable: 0 });
+    await wrapper.get('[aria-label="刷新记录"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("暂无可读取");
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(recovery.exportCopy).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("keeps the selected preview while the picker is open and respects IME Escape", async () => {
+    const { wrapper, recovery } = await showCenter();
+    await wrapper.get(".recovery-row").trigger("click");
+    await flushPromises();
+    let cancel!: () => void;
+    const picker = new Promise<null>((resolve) => {
+      cancel = () => resolve(null);
+    });
+    recovery.exportCopy.mockReturnValueOnce(picker);
+    await wrapper.get("button.ui-button--primary").trigger("click");
+    escape();
+    expect(wrapper.get('[aria-label="关闭恢复中心"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.find("pre").exists()).toBe(true);
+    cancel();
+    await flushPromises();
+    escape(true);
+    await flushPromises();
+    expect(wrapper.find("pre").exists()).toBe(true);
+    escape();
+    await flushPromises();
+    expect(wrapper.find(".recovery-row").exists()).toBe(true);
+    expect(wrapper.emitted("close")).toBeUndefined();
+    escape();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    wrapper.unmount();
+  });
+});

@@ -371,9 +371,51 @@ test.describe("移动端前台重扫与恢复提示", () => {
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36",
   });
 
+  test("未选库时可从本机恢复中心另存草稿，分层返回后可正常选库", async ({ page }) => {
+    await installTauriMock(page);
+    await page.addInitScript(() => {
+      Object.assign(window, { __LORE_SAF_RECOVERY__: true });
+    });
+    await page.goto("/");
+    await seedRecovery(page, {
+      vaultPath: "content://provider/tree/revoked",
+      relPath: "失联的文档.md",
+      content: "保留下来的草稿",
+    });
+    const open = page.getByRole("button", { name: "本机恢复中心", exact: true });
+    const dialog = page.getByRole("dialog", { name: "本机恢复中心" });
+    await open.click();
+    await dialog.getByRole("button", { name: /失联的文档/ }).click();
+    await expect(dialog.locator("pre")).toHaveText("保留下来的草稿");
+    const save = dialog.getByRole("button", { name: "另存此版本" });
+    await failNextCommand(page, "export_local_recovery");
+    await save.click();
+    await expect(dialog.getByRole("alert")).toContainText("本次另存未清理记录");
+    await save.click();
+    await expect(dialog.getByRole("status")).toContainText("草稿副本.md");
+    await mockEmit(page, "backButton");
+    await expect(dialog.locator("pre")).toHaveCount(0);
+    await expect(dialog).toContainText("失联的文档");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    const state = await mockState(page);
+    expect(state.appExited).toBe(0);
+    expect(state.calls).not.toContain("scan_vault");
+    expect(state.calls).not.toContain("save_file");
+    expect(state.calls).not.toContain("clear_recovery");
+    await page.getByRole("button", { name: "选择书库文件夹" }).click();
+    await expect(page.getByText("示例书", { exact: true })).toBeVisible();
+    await open.click();
+    await expect(dialog).toContainText("失联的文档");
+    await mockEmit(page, "backButton");
+    await expect(dialog).toHaveCount(0);
+    expect((await mockState(page)).appExited).toBe(0);
+  });
+
   test("前台重扫更新干净的章节，组字时等待提交并保留冲突草稿", async ({ page }) => {
     await installTauriMock(page);
     await chooseMockVault(page);
+    await expect(page.getByRole("button", { name: "本机恢复中心" })).toHaveCount(0);
     await page.locator(".lore-mobile-book-card").click();
     await page.getByRole("button", { name: "继续写作" }).click();
     const content = page.locator(".cm-content");
