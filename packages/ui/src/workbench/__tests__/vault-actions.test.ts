@@ -130,21 +130,23 @@ describe("createVaultActions", () => {
     expect(context.errorMessage.value).toBe("重命名失败：disk full");
   });
 
-  it("rescans once and never reopens a guessed path when the provider response is lost", async () => {
-    const context = setup([tab("notes/a.md")]);
-    const tree = { books: [], directories: [], documents: [], notices: [] };
-    context.bridge.scanVault = vi.fn().mockResolvedValue(tree);
-    vi.mocked(context.bridge.renameEntry).mockRejectedValueOnce(
-      new HostError("operation-uncertain", "需核对"),
-    );
-    await expect(createVaultActions(context.deps).renameEntry("notes/a.md", "new")).resolves.toBe(
-      false,
-    );
-    expect(context.documents.open).not.toHaveBeenCalled();
-    expect(context.bridge.renameEntry).toHaveBeenCalledOnce();
-    expect(context.bridge.scanVault).toHaveBeenCalledOnce();
-    expect(context.deps.state.tree.value).toBe(tree);
-    expect(context.deps.state.operationUncertain.value).toBe(true);
-    expect(context.errorMessage.value).toContain("已重新扫描");
-  });
+  it.each(["operation-uncertain", "unknown"])(
+    "rescans once and never reopens a guessed path after a %s response",
+    async (code) => {
+      const context = setup([tab("notes/a.md")]);
+      context.deps.state.current.value = { path: "content://provider/tree/1", id: "test" };
+      const tree = { books: [], directories: [], documents: [], notices: [] };
+      context.bridge.scanVault = vi.fn().mockResolvedValue(tree);
+      vi.mocked(context.bridge.renameEntry).mockRejectedValueOnce(new HostError(code, "需核对"));
+      await expect(createVaultActions(context.deps).renameEntry("notes/a.md", "new")).resolves.toBe(
+        false,
+      );
+      expect(context.documents.open).not.toHaveBeenCalled();
+      expect(context.bridge.renameEntry).toHaveBeenCalledOnce();
+      expect(context.bridge.scanVault).toHaveBeenCalledOnce();
+      expect(context.deps.state.tree.value).toBe(tree);
+      expect(context.deps.state.operationUncertain.value).toBe(true);
+      expect(context.errorMessage.value).toContain("已重新扫描");
+    },
+  );
 });

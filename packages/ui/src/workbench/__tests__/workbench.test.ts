@@ -94,6 +94,55 @@ describe("useWorkbench store", () => {
     vi.restoreAllMocks();
   });
 
+  it("prevents SAF from adopting live destination tabs after an external deletion", async () => {
+    const { kernel, runtime } = createRuntime();
+    kernels.push(kernel);
+    const host = createBridge();
+    host.setPicker("content://provider/tree/1");
+    const { bridge } = host;
+    bridge.renameEntry = vi.fn();
+    bridge.createDocument = vi.fn();
+    bridge.createDirectory = vi.fn();
+    const store = createTrackedWorkbench({ bridge, runtime, shellKind: "mobile" });
+    await store.chooseVault();
+    await kernel.documents.open("资料/原稿.md");
+    expect(await store.renameEntry("笔记", "资料")).toBe(false);
+    expect(await store.renameEntry("资料/副本.md", "原稿.MD")).toBe(false);
+    expect(await store.createDocument("资料", "原稿")).toBe(false);
+    expect(await store.createDirectory(null, "资料")).toBe(false);
+    expect(bridge.renameEntry).not.toHaveBeenCalled();
+    expect(bridge.createDocument).not.toHaveBeenCalled();
+    expect(bridge.createDirectory).not.toHaveBeenCalled();
+    expect(kernel.documents.getText("资料/原稿.md")).toContain("资料/原稿.md");
+    expect(store.errorMessage.value).toContain("文档状态已变化");
+  });
+
+  it("fences both SAF paths while renaming without locking siblings", async () => {
+    const { kernel, runtime } = createRuntime();
+    kernels.push(kernel);
+    const host = createBridge();
+    host.setPicker("content://provider/tree/1");
+    const { bridge } = host;
+    let finish!: () => void;
+    bridge.renameEntry = vi.fn(
+      () =>
+        new Promise<{ tree: VaultTree; relPath: string }>((resolve) => {
+          finish = () => resolve({ tree: TREE, relPath: "目标" });
+        }),
+    );
+    const store = createTrackedWorkbench({ bridge, runtime, shellKind: "mobile" });
+    await store.chooseVault();
+    const change = store.renameEntry("旧名", "目标");
+    await vi.waitFor(() => expect(bridge.renameEntry).toHaveBeenCalledOnce());
+    await expect(kernel.documents.open("目标/稿.md")).rejects.toThrow("正在重命名");
+    await expect(kernel.documents.open("旧名/稿.md")).rejects.toThrow("正在重命名");
+    await kernel.documents.open("目标外/稿.md");
+    finish();
+    expect(await change).toBe(true);
+    await kernel.documents.open("目标/稿.md");
+    expect(kernel.documents.session().tabs).toEqual(["目标外/稿.md", "目标/稿.md"]);
+  });
+
   it("drains a just-closed tab's recovery queue and fences late opens until rename completes", async () => {
     const { runtime, kernel } = createRuntime();
     kernels.push(kernel);

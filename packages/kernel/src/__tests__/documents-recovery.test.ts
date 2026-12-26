@@ -578,6 +578,54 @@ describe("DocumentsService recovery logs and external changes", () => {
     await kernel.dispose();
   });
 
+  it("binds saves to the accepted provider object until a clean or explicit reload", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    let identity = "original";
+    const save = vi.fn(async (input: SaveDocumentInput) => {
+      if (input.providerIdentity !== identity)
+        throw { code: "conflict", message: "文件身份已变化" };
+      return store.save(input);
+    });
+    documents.attachVault("content://provider/tree/1", {
+      ...store,
+      requiresExplicitOverwrite: true,
+      open: async (id) => ({ ...(await store.open(id)), providerIdentity: identity }),
+      save,
+    });
+    await documents.open(CHAPTER_A);
+    const foreground = () =>
+      documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+    identity = "clean-replacement";
+    await foreground();
+    documents.updateContent(CHAPTER_A, "正常保存");
+    expect(await documents.save(CHAPTER_A)).toBe(true);
+    expect(store.saved[0]?.providerIdentity).toBe(identity);
+    documents.updateContent(CHAPTER_A, "相同正文");
+    identity = "dirty-replacement";
+    store.files[CHAPTER_A]!.content = "相同正文";
+    await foreground();
+    await flushMicrotasks();
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).saveError).toContain("文件身份已变化");
+    expect(store.logs[CHAPTER_A]?.content).toBe("相同正文");
+    expect(await documents.save(CHAPTER_A)).toBe(false);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(await documents.save(CHAPTER_A, { overwrite: true })).toBe(false);
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        providerIdentity: "clean-replacement",
+        expectedHash: null,
+        expectedMtimeMs: null,
+      }),
+    );
+    await documents.reload(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "新对象的修改");
+    expect(await documents.save(CHAPTER_A)).toBe(true);
+    expect(store.saved.at(-1)?.providerIdentity).toBe(identity);
+    await kernel.dispose();
+  });
+
   it("does not claim the disk is intact after an unverified write", async () => {
     const { kernel, documents } = setup();
     const store = createStore({ [CHAPTER_A]: { content: "原稿" } });
@@ -600,6 +648,232 @@ describe("DocumentsService recovery logs and external changes", () => {
     expect(store.logs[CHAPTER_A]?.content).toBe("保留这份草稿");
     await kernel.dispose();
   });
+
+  it("protects a deferred draft before a fast save and ignores restore during the write", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } }, { [CHAPTER_A]: recoveryOf() });
+    const write = store.writeRecovery!;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const preserve = vi.fn<NonNullable<DocumentStore["writeRecovery"]>>(
+      async (id, text, archive) => {
+        if (archive) await pending;
+        await write(id, text);
+      },
+    );
+    documents.attachVault("content://provider/tree/1", {
+      ...store,
+      requiresExplicitOverwrite: true,
+      writeRecovery: preserve,
+    });
+    await documents.open(CHAPTER_A);
+    documents.dismissRecovery(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "新编辑");
+    const saving = documents.save(CHAPTER_A);
+    await flushMicrotasks();
+    expect(preserve).toHaveBeenCalledExactlyOnceWith(CHAPTER_A, "新编辑", true);
+    expect(store.saved).toHaveLength(0);
+    expect(store.cleared).toHaveLength(0);
+    await documents.open(CHAPTER_A);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).recovery).toBeNull();
+    documents.restoreRecovery(CHAPTER_A);
+    documents.discardRecovery(CHAPTER_A);
+    expect(documents.getText(CHAPTER_A)).toBe("新编辑");
+    release();
+    expect(await saving).toBe(true);
+    await flushMicrotasks();
+    expect(store.files[CHAPTER_A]!.content).toBe("新编辑");
+    expect(store.saved).toHaveLength(1);
+    expect(store.cleared).toEqual([CHAPTER_A]);
+    documents.updateContent(CHAPTER_A, "新编辑第二次");
+    await vi.advanceTimersByTimeAsync(400);
+    expect(preserve).toHaveBeenLastCalledWith(CHAPTER_A, "新编辑第二次", false);
+    await kernel.dispose();
+  });
+
+  it.each([false, true])(
+    "never dispatches a superseded SAF save after waiting for a draft (overwrite %s)",
+    async (overwrite) => {
+      vi.useFakeTimers();
+      const { kernel, documents } = setup();
+      const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+      let release!: () => void;
+      const waiting = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      documents.attachVault("content://provider/tree/1", {
+        ...store,
+        requiresExplicitOverwrite: true,
+        writeRecovery: async (id, text) => {
+          if (text === "待写") await waiting;
+          await store.writeRecovery!(id, text);
+        },
+      });
+      await documents.open(CHAPTER_A);
+      documents.updateContent(CHAPTER_A, "待写");
+      await vi.advanceTimersByTimeAsync(400);
+      const saving = documents.save(CHAPTER_A, { overwrite });
+      await flushMicrotasks();
+      documents.updateContent(CHAPTER_A, "排队期间的新稿");
+      await vi.advanceTimersByTimeAsync(400);
+      expect(store.saved).toHaveLength(0);
+      release();
+      expect(await saving).toBe(!overwrite);
+      await flushMicrotasks();
+      if (overwrite) {
+        expect(store.saved).toHaveLength(0);
+        expect(statusOf(documents.snapshot().tabs, CHAPTER_A).conflict).toBe(true);
+        expect(store.logs[CHAPTER_A]?.content).toBe("排队期间的新稿");
+      } else {
+        expect(store.saved.map((s) => s.content)).toEqual(["排队期间的新稿"]);
+        expect(store.files[CHAPTER_A]?.content).toBe("排队期间的新稿");
+      }
+      await kernel.dispose();
+    },
+  );
+
+  it("keeps a dirty SAF editor in conflict if only its classification changes", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    let kind: "document" | "chapter" = "document";
+    documents.attachVault("content://provider/tree/1", {
+      ...store,
+      requiresExplicitOverwrite: true,
+      open: async (id) => ({ ...(await store.open(id)), kind, providerIdentity: "same" }),
+    });
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "保留修改");
+    kind = "chapter";
+    await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A).conflict).toBe(true);
+    expect(await documents.save(CHAPTER_A)).toBe(false);
+    expect(store.saved).toHaveLength(0);
+    await kernel.dispose();
+  });
+
+  it("orders a SAF checkpoint after queued cleanup while accepting drafts during a slow save", async () => {
+    vi.useFakeTimers();
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    let clear!: () => void;
+    let fail!: () => void;
+    const cleanup = new Promise<void>((resolve) => {
+      clear = resolve;
+    });
+    const save = vi.fn<NonNullable<DocumentStore["save"]>>(
+      () =>
+        new Promise((_, reject) => {
+          fail = () => reject({ code: "write-uncertain", message: "未能核实" });
+        }),
+    );
+    documents.attachVault("content://provider/tree/1", {
+      ...store,
+      requiresExplicitOverwrite: true,
+      clearRecovery: async (id) => {
+        await cleanup;
+        await store.clearRecovery!(id);
+      },
+      save,
+    });
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "撤回的编辑");
+    documents.updateContent(CHAPTER_A, "原文");
+    documents.updateContent(CHAPTER_A, "待写");
+    const saving = documents.save(CHAPTER_A);
+    await flushMicrotasks();
+    expect(save).not.toHaveBeenCalled();
+    clear();
+    await flushMicrotasks();
+    expect(store.cleared).toEqual([CHAPTER_A]);
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: "待写" }));
+    documents.updateContent(CHAPTER_A, "更新的草稿");
+    await vi.advanceTimersByTimeAsync(400);
+    expect(store.logs[CHAPTER_A]?.content).toBe("更新的草稿");
+    fail();
+    expect(await saving).toBe(false);
+    await flushMicrotasks();
+    expect(store.cleared).toEqual([CHAPTER_A]);
+    expect(store.logs[CHAPTER_A]?.content).toBe("更新的草稿");
+    await kernel.dispose();
+  });
+
+  it.each(["unreadable", "archive-failed"])(
+    "never releases an unresolved SAF draft on %s",
+    async (failure) => {
+      vi.useFakeTimers();
+      const { kernel, documents } = setup();
+      const store = createStore(
+        { [CHAPTER_A]: { content: "原文" } },
+        { [CHAPTER_A]: recoveryOf() },
+      );
+      const write = vi.fn(async () => {
+        throw new Error("无法归档");
+      });
+      if (failure === "unreadable")
+        store.readRecovery = async () => {
+          throw new Error("未知格式");
+        };
+      documents.attachVault("content://provider/tree/1", {
+        ...store,
+        requiresExplicitOverwrite: true,
+        writeRecovery: write,
+      });
+      await documents.open(CHAPTER_A);
+      documents.dismissRecovery(CHAPTER_A);
+      documents.updateContent(CHAPTER_A, "未保存");
+      await vi.advanceTimersByTimeAsync(2200);
+      expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+        saveState: "error",
+        hasUnsaved: true,
+      });
+      expect((await documents.flushAll()).ok).toBe(false);
+      if (failure === "unreadable") expect(write).not.toHaveBeenCalled();
+      else expect(write).toHaveBeenCalledWith(CHAPTER_A, "未保存", true);
+      expect(store.saved).toHaveLength(0);
+      await documents.close(CHAPTER_A);
+      documents.discardAndClose(CHAPTER_A);
+      await flushMicrotasks();
+      expect(store.cleared).toHaveLength(0);
+      expect(store.logs[CHAPTER_A]?.content).toBe("恢复的正文");
+      await kernel.dispose();
+    },
+  );
+
+  it.each(["unknown", "write-uncertain"])(
+    "retains an uncertain write after undo and an equal foreground read (%s)",
+    async (code) => {
+      const { kernel, documents } = setup();
+      const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+      let reject!: () => void;
+      store.save = () =>
+        new Promise((_, fail) => {
+          reject = () => fail({ code, message: "未能核实" });
+        });
+      documents.attachVault("content://provider/tree/1", {
+        ...store,
+        requiresExplicitOverwrite: true,
+      });
+      await documents.open(CHAPTER_A);
+      documents.updateContent(CHAPTER_A, "待写");
+      const save = documents.save(CHAPTER_A);
+      await flushMicrotasks();
+      documents.updateContent(CHAPTER_A, "原文");
+      reject();
+      expect(await save).toBe(false);
+      await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+      expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+        conflict: true,
+        hasUnsaved: true,
+      });
+      expect(await documents.retry(CHAPTER_A)).toBe(false);
+      expect(store.cleared).toHaveLength(0);
+      expect(store.logs[CHAPTER_A]?.content).toBe("原文");
+      await kernel.dispose();
+    },
+  );
 
   it("prompts for a differing recovery log and restores through the normal save flow", async () => {
     vi.useFakeTimers();

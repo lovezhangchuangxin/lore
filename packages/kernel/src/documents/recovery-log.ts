@@ -7,7 +7,8 @@ const RECOVERY_MAX_WAIT_MS = 3000;
 
 /**
  * Only a log this session owns may be cleared, and a failed read is no proof that
- * it owns one. Text still in the editor outranks a log that stays unreadable.
+ * it owns one. SAF can archive a found log before protecting a later edit,
+ * but an unreadable slot is never available for replacement there.
  */
 export type RecoverySource =
   | { kind: "owned" }
@@ -84,9 +85,10 @@ export class RecoveryLog {
 
   /** Null clears a settled draft. Failures and conflicts bypass the edit debounce. */
   sync(draft: string | null, immediate = false): void {
-    if (this.source.kind === "found") return;
+    if (this.source.kind === "found" && !this.store.requiresExplicitOverwrite) return;
     if (draft === null || immediate) {
       this.cancelPending();
+      if (draft === null && this.source.kind === "found" && !this.tail) return;
       this.enqueue(draft);
       return;
     }
@@ -99,6 +101,18 @@ export class RecoveryLog {
       debounce: setTimeout(this.flushPending, RECOVERY_DELAY_MS),
       maxWait: this.pending?.maxWait ?? setTimeout(this.flushPending, RECOVERY_MAX_WAIT_MS),
     };
+  }
+
+  /** An earlier clear must finish before a new checkpoint, and an undecided draft needs an archive. */
+  async protectBeforeSave(draft: string): Promise<void> {
+    if (this.source.kind !== "owned") {
+      if (this.pending) this.flushPending();
+      else if (!this.tail) this.enqueue(draft);
+    }
+    // Wait only for work already queued. Later edits must remain writable during provider I/O.
+    await this.tail;
+    if (this.source.kind !== "owned")
+      throw new Error(this.error ?? "未能保留原有草稿，已停止保存。");
   }
 
   finish(): Promise<void> | null {
@@ -135,30 +149,43 @@ export class RecoveryLog {
   }
 
   private async apply(draft: string | null): Promise<void> {
-    if (this.source.kind === "found") return;
-    if (this.source.kind === "unreadable") {
+    const retry = this.source.kind === "unreadable";
+    if (retry) {
       // A failed read is not evidence that no log exists: look again before touching the file.
       this.source = this.settle(await readRecovery(this.store, this.id));
-      if (this.source.kind === "unreadable" && draft !== null) {
+      if (
+        this.source.kind === "unreadable" &&
+        draft !== null &&
+        !this.store.requiresExplicitOverwrite
+      ) {
         // Still unreadable while there is text to protect: the draft in the editor comes first.
         this.source = { kind: "owned" };
       }
-      if (this.source.kind !== "owned") {
+    }
+    const preserve = this.source.kind === "found";
+    if (
+      this.source.kind === "unreadable" ||
+      (preserve && (!this.store.requiresExplicitOverwrite || draft === null))
+    ) {
+      if (retry) {
         // Edits may have started another batch while the log was being read.
-        if (this.source.kind === "found") this.cancelPending();
+        if (preserve && !this.store.requiresExplicitOverwrite) this.cancelPending();
         this.error = this.source.kind === "unreadable" ? this.source.error : null;
         this.notify();
-        return;
       }
+      return;
     }
     let error: string | null = null;
     try {
       if (draft === null) await this.store.clearRecovery?.(this.id);
-      else await this.store.writeRecovery?.(this.id, draft);
+      else {
+        await this.store.writeRecovery?.(this.id, draft, preserve);
+        if (preserve) this.source = { kind: "owned" };
+      }
     } catch (cause) {
       error = `${draft === null ? "清理" : "写入"}恢复日志失败：${errorText(cause)}`;
     }
-    if (this.error !== error) {
+    if (this.error !== error || (preserve && !error)) {
       this.error = error;
       this.notify();
     }

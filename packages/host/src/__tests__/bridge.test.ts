@@ -34,6 +34,23 @@ describe("decodeOpenChapterFrame", () => {
     });
   });
 
+  it("keeps a leading text marker and rejects malformed body bytes", () => {
+    const frame = buildFrame(validHeader, "\ufeff正文");
+    expect(decodeOpenChapterFrame(frame).content).toBe("\ufeff正文");
+    new Uint8Array(frame)[frame.byteLength - 1] = 255;
+    expect(() => decodeOpenChapterFrame(frame)).toThrow(HostError);
+  });
+
+  it("keeps the opaque provider object identity and rejects malformed identities", () => {
+    const meta = { ...validHeader, providerIdentity: "provider:123" };
+    expect(decodeOpenChapterFrame(buildFrame(meta, "正文")).meta).toEqual(meta);
+    for (const providerIdentity of [null, "", 42]) {
+      expect(() =>
+        decodeOpenChapterFrame(buildFrame({ ...meta, providerIdentity }, "正文")),
+      ).toThrow(HostError);
+    }
+  });
+
   it("rejects truncated frames", () => {
     expect(() => decodeOpenChapterFrame(new ArrayBuffer(2))).toThrow(HostError);
   });

@@ -35,6 +35,7 @@ export function createDocumentStore(
       return {
         content: opened.content,
         kind: meta.kind,
+        providerIdentity: meta.providerIdentity,
         mtimeMs: meta.mtimeMs,
         hash: meta.hash,
         encoding: meta.encoding,
@@ -48,6 +49,7 @@ export function createDocumentStore(
         vaultPath,
         relPath: input.relPath,
         content: input.content,
+        providerIdentity: input.providerIdentity,
         expectedMtimeMs: input.expectedMtimeMs,
         expectedHash: input.expectedHash,
       });
@@ -67,8 +69,8 @@ export function createDocumentStore(
         stale: info.stale,
       };
     },
-    async writeRecovery(relPath, content) {
-      await bridge.writeRecovery(vaultPath, vaultId, relPath, content);
+    async writeRecovery(relPath, content, preservePrevious) {
+      await bridge.writeRecovery(vaultPath, vaultId, relPath, content, preservePrevious);
     },
     async clearRecovery(relPath) {
       await bridge.clearRecovery(vaultPath, vaultId, relPath);

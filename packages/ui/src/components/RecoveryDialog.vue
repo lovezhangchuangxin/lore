@@ -46,6 +46,7 @@ useModalFocus(dialog, () => emit("cancel"));
       </p>
       <p v-if="explicitOverwrite" class="lore-modal-note">
         恢复后请在编辑器中核对草稿。只有选择“覆盖磁盘”才会写回文件。丢弃日志会保留磁盘现状。
+        选择“稍后处理”后继续编辑时，原草稿会先归档到本机恢复中心。
       </p>
       <p v-else class="lore-modal-note">
         恢复会把日志内容放回编辑器，之后继续正常的保存流程；丢弃只删除日志，不改动磁盘文件。

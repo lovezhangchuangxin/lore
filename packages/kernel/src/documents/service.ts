@@ -31,7 +31,7 @@ interface Vault {
   readonly store: DocumentStore;
   closedPaths?: {
     readonly affected: (id: DocumentId) => boolean;
-    readonly operation: "重命名" | "删除";
+    readonly operation: "重命名" | "删除" | "新建";
   };
 }
 
@@ -236,7 +236,7 @@ export class DocumentsService extends Service implements DocumentsApi {
   async withClosedPaths<T>(
     affected: (id: DocumentId) => boolean,
     change: () => Promise<T>,
-    operation: "重命名" | "删除" = "重命名",
+    operation: "重命名" | "删除" | "新建" = "重命名",
   ): Promise<T> {
     const vault = this.vault;
     if (

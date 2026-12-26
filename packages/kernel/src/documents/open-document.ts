@@ -126,7 +126,7 @@ export class OpenDocument {
       saveError: this.failure?.message ?? null,
       conflict: this.failure?.conflict ?? false,
       pending: this.decision?.kind ?? null,
-      recovery: this.recovery.prompt,
+      recovery: this.store.requiresExplicitOverwrite && dirty ? null : this.recovery.prompt,
       recoveryError: this.recovery.error,
     });
   }
@@ -191,6 +191,7 @@ export class OpenDocument {
     const input = {
       relPath: this.id,
       content: this.text,
+      providerIdentity: this.disk.providerIdentity,
       expectedMtimeMs: overwrite ? null : this.disk.mtimeMs,
       expectedHash: overwrite ? null : this.disk.hash,
     };
@@ -207,14 +208,39 @@ export class OpenDocument {
     if (this.closed) return false;
     let result;
     try {
+      if (this.store.requiresExplicitOverwrite) {
+        await this.recovery.protectBeforeSave(input.content);
+        if (this.closed) return false;
+        // A newer edit can already be in the journal queue. Never dispatch
+        // the older snapshot after it or reuse explicit approval for new text.
+        if (this.text !== input.content) {
+          if (wasConflict || input.expectedMtimeMs === null) {
+            this.fail(
+              { conflict: true, message: "等待保存期间正文已变化，请重新核对后决定是否覆盖。" },
+              "change",
+            );
+            return false;
+          }
+          this.phase = { kind: "idle", failure: null, decision: null };
+          if (!this.dirty) this.recovery.sync(null);
+          this.scheduleSave();
+          this.notify(this, "change");
+          return true;
+        }
+      }
       result = await this.store.save(input);
     } catch (error) {
       if (this.closed) return false;
       const conflict = hasCode(error, "conflict");
+      const missingReply = !!this.store.requiresExplicitOverwrite && hasCode(error, "unknown");
       this.fail(
         {
-          conflict: conflict || wasConflict || hasCode(error, "write-uncertain"),
-          message: conflict ? CONFLICT : errorText(error),
+          conflict: conflict || wasConflict || hasCode(error, "write-uncertain") || missingReply,
+          message: conflict
+            ? CONFLICT
+            : missingReply
+              ? "写入结果未知，请先核对。" + errorText(error)
+              : errorText(error),
         },
         "failed",
       );
@@ -224,6 +250,7 @@ export class OpenDocument {
     this.disk = {
       ...result,
       kind: this.kind,
+      providerIdentity: input.providerIdentity,
       content: input.content,
       encoding: "UTF-8",
       newline: "lf",
@@ -279,6 +306,8 @@ export class OpenDocument {
   }
 
   resolveRecovery(restore: boolean): void {
+    // A deferred prompt cannot replace newer edits or join a save already in flight.
+    if (this.store.requiresExplicitOverwrite && this.dirty) return;
     const log = this.recovery.take();
     if (!log) return;
     if (restore) {
@@ -384,19 +413,30 @@ export class OpenDocument {
   }
 
   private reconcile(stored: StoredDocument): void {
+    const replaced =
+      stored.providerIdentity !== this.disk.providerIdentity ||
+      (!!this.store.requiresExplicitOverwrite && stored.kind !== this.disk.kind);
     const unchanged =
+      !replaced &&
       stored.content === this.disk.content &&
       stored.mtimeMs === this.disk.mtimeMs &&
       stored.hash === this.disk.hash;
     if (unchanged && !this.failure?.conflict) return;
     if (!this.dirty && !this.decision) {
       this.adopt(stored, "reload");
+    } else if (this.store.requiresExplicitOverwrite && this.failure?.conflict) {
+      // Equivalent decoded text cannot prove that a provider wrote every byte.
+      return;
+    } else if (replaced) {
+      this.fail(
+        {
+          conflict: true,
+          message: "同一路径的文件身份已变化，已保留本地编辑。请核对后加载磁盘版本。",
+        },
+        "change",
+      );
     } else if (stored.content === this.text) {
       this.adopt(stored, "saved");
-    } else if (this.store.requiresExplicitOverwrite && this.failure?.conflict) {
-      // A foreground scan cannot tell whether an earlier provider write was partial.
-      // Keep its warning instead of claiming that nothing was written.
-      return;
     } else {
       this.fail({ conflict: true, message: MODIFIED }, "change");
     }

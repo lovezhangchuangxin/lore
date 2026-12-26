@@ -15,6 +15,7 @@ import {
   mockEmit,
   mockState,
   seedRecovery,
+  setNextVault,
   storedRecoveryLogs,
   tab,
 } from "./helpers";
@@ -421,11 +422,15 @@ test.describe("移动端前台重扫与恢复提示", () => {
         to: "新名.md",
         protected: ["旧名.md · 编辑草稿"],
         publishing: false,
+        rawIds: [],
       };
       host.invoke = async (cmd, args) => {
         if (cmd === "list_local_recovery")
           return {
             operations: attempts < 2 ? [plan] : [],
+            totalEntries: 0,
+            importedBytes: 0,
+            damagedBytes: 0,
             entries: [],
             totalBytes: 0,
             archiveBytes: 0,
@@ -459,7 +464,45 @@ test.describe("移动端前台重扫与恢复提示", () => {
     await expect(create).toBeVisible();
   });
 
-  test("未授权时预览旧备份，返回释放预览，再次选择可另存并独立保留", async ({ page }) => {
+  test("恢复列表分页与检索只取摘要，返回后保留筛选条件", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await installTauriMock(page);
+    await page.addInitScript(() => {
+      Object.assign(window, { __LORE_SAF_RECOVERY__: true });
+    });
+    await page.goto("/");
+    for (let i = 0; i < 32; i++) {
+      await seedRecovery(page, {
+        vaultPath: "content://provider/tree/revoked",
+        relPath: "历史/第" + i + "章.md",
+        content: "正文" + i,
+      });
+    }
+    await page.getByRole("button", { name: "本机恢复中心" }).click();
+    const dialog = page.getByRole("dialog", { name: "本机恢复中心" });
+    await expect(dialog.locator(".recovery-row")).toHaveCount(30);
+    await dialog.getByRole("button", { name: "下一页" }).click();
+    await expect(dialog.locator(".recovery-row")).toHaveCount(2);
+    await expect(dialog.getByText("历史/第31章.md")).toBeVisible();
+    await dialog.getByRole("searchbox").fill("第12章");
+    await dialog.getByRole("button", { name: "搜索", exact: true }).click();
+    await expect(dialog.locator(".recovery-row")).toHaveCount(1);
+    expect((await mockState(page)).calls).not.toContain("inspect_local_recovery");
+    await dialog.getByText("历史/第12章.md").click();
+    await expect(dialog.locator("pre")).toHaveText("正文12");
+    await expect(dialog.getByRole("button", { name: "另存此版本" })).toBeDisabled();
+    await mockEmit(page, "backButton");
+    await expect(dialog.getByRole("searchbox")).toHaveValue("第12章");
+    await expect(dialog.locator(".recovery-row")).toBeFocused();
+    await dialog.getByRole("button", { name: "清空搜索" }).click();
+    await expect(dialog.locator(".recovery-row")).toHaveCount(30);
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const state = await mockState(page);
+    expect(state.calls.filter((call) => call === "inspect_local_recovery")).toHaveLength(1);
+    expect(state.calls).not.toContain("clear_recovery");
+  });
+
+  test("无原库授权时逐版预览，返回释放预览，再次选择可另存并独立保留", async ({ page }) => {
     await installTauriMock(page);
     await page.addInitScript(() => {
       Object.assign(window, { __LORE_SAF_RECOVERY__: true });
@@ -484,12 +527,17 @@ test.describe("移动端前台重扫与恢复提示", () => {
         byteCount: 200,
         savedAtMs: 1234,
         source: "imported",
-        integrity: "legacy",
+        integrity: "checksum",
+        versions: ["draft", "before", "prior"],
       };
       internals.invoke = async (cmd, args) => {
         if (cmd === "list_local_recovery")
           return {
             entries: kept ? [{ ...item, id: "import/hash" }] : [],
+            operations: [],
+            totalEntries: kept ? 1 : 0,
+            importedBytes: kept ? 200 : 0,
+            damagedBytes: 0,
             totalBytes: kept ? 200 : 0,
             archiveBytes: 0,
             unreadable: 0,
@@ -504,14 +552,17 @@ test.describe("移动端前台重扫与恢复提示", () => {
             selected = false;
             return;
           }
-          if (cmd === "inspect_local_recovery")
-            return ["draft", "before", "prior"].map((version) => ({
-              version,
-              content: "正文-" + version,
+          if (cmd === "inspect_local_recovery" && item.versions.includes(String(args.version)))
+            return {
+              version: args.version,
+              content: "正文-" + args.version,
               encoding: "UTF-8",
               newline: "LF",
-              byteCount: 11,
-            }));
+              byteCount: 16 * 1024 ** 2,
+              truncated: true,
+              bom: false,
+              lossy: false,
+            };
           if (cmd === "export_local_recovery" && args.version === "prior") return "独立副本.md";
           if (cmd === "keep_local_archive") {
             kept = true;
@@ -525,7 +576,9 @@ test.describe("移动端前台重扫与恢复提示", () => {
     const dialog = page.getByRole("dialog", { name: "本机恢复中心" });
     const pick = dialog.getByRole("button", { name: "选择完整归档备份" });
     await pick.click();
-    await expect(dialog).toContainText("旧版仅校验格式");
+    await expect(dialog).toContainText("全部版本的内附 SHA-256 校验通过");
+    await expect(dialog).toContainText("未经认证");
+    await expect(dialog).toContainText("仅预览开头");
     await expect(dialog.getByRole("button", { name: "另存此版本" })).toBeDisabled();
     await expect(dialog.getByRole("button", { name: "返回恢复列表" })).toBeFocused();
     await mockEmit(page, "backButton");
@@ -558,7 +611,11 @@ test.describe("移动端前台重扫与恢复提示", () => {
       const invoke = internals.invoke.bind(internals);
       let removed = false;
       internals.invoke = async (cmd, args) => {
-        const backup = { tree: "content://target/tree/b", name: "完整归档.json" };
+        const backup = {
+          tree: "content://target/tree/b",
+          name: "完整归档.lore",
+          identity: "actual-id",
+        };
         if (cmd === "list_local_recovery")
           return {
             entries: removed
@@ -567,6 +624,8 @@ test.describe("移动端前台重扫与恢复提示", () => {
                   {
                     id: "entry",
                     source: "archive",
+                    versions: ["draft"],
+                    integrity: "structure",
                     tree: "content://source/tree/a",
                     deviceName: "手机",
                     relPath: "手稿.md",
@@ -576,22 +635,28 @@ test.describe("移动端前台重扫与恢复提示", () => {
                 ],
             unreadable: 0,
             totalBytes: removed ? 0 : 234,
+            operations: [],
+            totalEntries: removed ? 0 : 1,
+            importedBytes: 0,
+            damagedBytes: 0,
             archiveBytes: removed ? 0 : 234,
           };
-        if (cmd === "inspect_local_recovery")
-          return [
-            {
-              version: "draft",
-              content: "未写入正文",
-              encoding: "UTF-8",
-              newline: "LF",
-              byteCount: 15,
-            },
-          ];
+        if (cmd === "inspect_local_recovery" && args.version === "draft")
+          return {
+            version: "draft",
+            truncated: false,
+            bom: false,
+            lossy: false,
+            content: "未写入正文",
+            encoding: "UTF-8",
+            newline: "LF",
+            byteCount: 15,
+          };
         if (cmd === "backup_local_archive" && args.id === "entry") return backup;
         if (
           cmd === "remove_local_archive" &&
           args.id === "entry" &&
+          (args.backup as typeof backup).identity === backup.identity &&
           (args.backup as typeof backup).name === backup.name
         ) {
           removed = true;
@@ -633,6 +698,8 @@ test.describe("移动端前台重扫与恢复提示", () => {
     await dialog.getByRole("button", { name: /失联的文档/ }).click();
     await expect(dialog.locator("pre")).toHaveText("保留下来的草稿");
     const save = dialog.getByRole("button", { name: "另存此版本" });
+    await expect(save).toBeDisabled();
+    await dialog.getByRole("button", { name: "编辑草稿" }).click();
     await failNextCommand(page, "export_local_recovery");
     await save.click();
     await expect(dialog.getByRole("alert")).toContainText("本次另存未清理记录");
@@ -655,6 +722,53 @@ test.describe("移动端前台重扫与恢复提示", () => {
     await mockEmit(page, "backButton");
     await expect(dialog).toHaveCount(0);
     expect((await mockState(page)).appExited).toBe(0);
+  });
+
+  test("SAF 同路径重建即使正文相同也保留冲突，显式覆盖仍核对原文件身份", async ({ page }) => {
+    const vault = "content://provider/tree/replaced";
+    await installTauriMock(page);
+    await page.addInitScript(() => {
+      Object.assign(window, { __LORE_SAF_RECOVERY__: true });
+    });
+    await page.goto("/");
+    await setNextVault(page, vault);
+    await page.getByRole("button", { name: "选择书库文件夹" }).click();
+    await page.locator(".lore-mobile-book-card").click();
+    await page.getByRole("button", { name: "继续写作" }).click();
+    const line = page.locator(".cm-line").filter({ hasText: "正文第一行。" });
+    await line.click();
+    await page.keyboard.press("End");
+    await page.keyboard.insertText("改稿");
+    const edited = FIRST_CHAPTER_CONTENT + "改稿";
+    await externalDelete(page, vault, CHAPTER_PATHS.first, false);
+    await externalEdit(page, vault, CHAPTER_PATHS.first, edited, false);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.locator(".lore-mobile-save-error-text")).toContainText("文件身份已变化");
+    expect((await mockState(page)).saved).toHaveLength(0);
+    await page.getByRole("button", { name: "用当前内容替换磁盘上的文件" }).click();
+    await expect(page.locator(".lore-status-save")).toHaveText("保存失败");
+    expect((await mockState(page)).saved).toMatchObject([
+      {
+        expectedIdentity: CHAPTER_PATHS.first + "#1",
+        overwrite: true,
+        expectedHash: null,
+      },
+    ]);
+    expect(Object.values(await storedRecoveryLogs(page)).map((log) => log.content)).toContain(
+      edited,
+    );
+    await page.getByRole("button", { name: "放弃本地修改，重新读取磁盘上的文件" }).click();
+    await expect(page.locator(".lore-status-save")).toHaveText("已保存");
+    await line.click();
+    await page.keyboard.press("End");
+    await page.keyboard.insertText("新稿");
+    await expect(page.locator(".lore-status-save")).toHaveText("未保存");
+    await expect(page.locator(".lore-status-save")).toHaveText("已保存");
+    expect((await mockState(page)).saved.at(-1)).toMatchObject({
+      expectedIdentity: CHAPTER_PATHS.first + "#2",
+      overwrite: false,
+      content: edited + "新稿",
+    });
   });
 
   test("前台重扫更新干净的章节，组字时等待提交并保留冲突草稿", async ({ page }) => {

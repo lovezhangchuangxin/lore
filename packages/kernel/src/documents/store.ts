@@ -9,6 +9,7 @@ import type {
 export interface StoredDocument extends DocumentEncoding {
   readonly content: string;
   readonly kind: EditorViewKind;
+  readonly providerIdentity?: string;
   readonly mtimeMs: number;
   readonly hash: string;
 }
@@ -16,6 +17,8 @@ export interface StoredDocument extends DocumentEncoding {
 export interface SaveDocumentInput {
   readonly relPath: DocumentId;
   readonly content: string;
+  /** An explicit overwrite only bypasses version checks on the same provider object. */
+  readonly providerIdentity?: string;
   /** `null` skips the on-disk change check and overwrites the file. */
   readonly expectedMtimeMs: number | null;
   /** `null` skips the content hash check (used with overwrite). */
@@ -40,7 +43,8 @@ export interface DocumentStore {
   save(input: SaveDocumentInput): Promise<{ readonly mtimeMs: number; readonly hash: string }>;
   /** Optional recovery-log operations; absent in stores that do not support them. */
   readRecovery?(relPath: DocumentId): Promise<StoredRecovery | null>;
-  writeRecovery?(relPath: DocumentId, content: string): Promise<void>;
+  /** Archive the unresolved draft before publishing a replacement when requested. */
+  writeRecovery?(relPath: DocumentId, content: string, preservePrevious?: boolean): Promise<void>;
   clearRecovery?(relPath: DocumentId): Promise<void>;
 }
 

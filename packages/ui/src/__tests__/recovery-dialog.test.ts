@@ -90,6 +90,7 @@ describe("recovery prompt UI", () => {
       },
     });
     expect(wrapper.text()).toContain("只有选择“覆盖磁盘”才会写回文件");
+    expect(wrapper.text()).toContain("原草稿会先归档到本机恢复中心");
     expect(wrapper.text()).not.toContain("正常的保存流程");
     await wrapper.get("button.lore-primary-button").trigger("click");
     expect(wrapper.emitted("restoreRecovery")).toHaveLength(1);

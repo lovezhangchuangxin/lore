@@ -10,7 +10,6 @@ import type { ImportBookResult } from "./generated/ImportBookResult";
 import type { ImportDocumentResult } from "./generated/ImportDocumentResult";
 import type { OpenChapterMeta } from "./generated/OpenChapterMeta";
 import type { RecoveryInfo } from "./generated/RecoveryInfo";
-import type { RecoveryLog } from "./generated/RecoveryLog";
 import type { RenameResult } from "./generated/RenameResult";
 import type { SaveResult } from "./generated/SaveResult";
 import type { TreeResult } from "./generated/TreeResult";
@@ -31,6 +30,8 @@ export interface SaveFileInput {
   vaultPath: string;
   relPath: string;
   content: string;
+  /** The SAF object the editor accepted on open or reload, even for explicit overwrites. */
+  providerIdentity?: string;
   /** mtime the file had when opened; `null` skips the on-disk change check. */
   expectedMtimeMs: number | null;
   /** Content hash the file had when opened or last saved; ignored with `expectedMtimeMs: null`. */
@@ -47,7 +48,8 @@ export interface LocalRecoveryEntry {
   deviceName: string | null;
   byteCount: number;
   source: "draft" | "pending" | "archive" | "damaged" | "imported";
-  integrity?: "checksum" | "legacy" | null;
+  integrity: "structure" | "checksum" | null;
+  versions: LocalRecoveryCopy["version"][];
 }
 
 export interface LocalRecoveryCopy {
@@ -58,9 +60,11 @@ export interface LocalRecoveryCopy {
   bom: boolean;
   newline: string;
   lossy: boolean;
+  truncated: boolean;
 }
 
 interface ArchiveBackup {
+  identity: string;
   tree: string;
   name: string;
 }
@@ -68,8 +72,11 @@ interface ArchiveBackup {
 /** Available without an attached vault. Exports the selected bytes, never the displayed text. */
 export interface LocalRecovery {
   checkOperation(id: string): Promise<string>;
-  list(): Promise<{
-    operations?: {
+  list(
+    offset: number,
+    query: string,
+  ): Promise<{
+    operations: {
       id: string;
       tree: string;
       kind: "rename" | "document" | "directory" | "damaged";
@@ -77,18 +84,20 @@ export interface LocalRecovery {
       to: string;
       protected: string[];
       publishing: boolean;
+      rawIds: string[];
     }[];
     entries: LocalRecoveryEntry[];
+    totalEntries: number;
     unreadable: number;
     totalBytes: number;
     archiveBytes: number;
-    importedBytes?: number;
-    damagedBytes?: number;
+    importedBytes: number;
+    damagedBytes: number;
   }>;
   pickArchive(): Promise<LocalRecoveryEntry | null>;
   keepArchive(id: string): Promise<boolean>;
   releasePreview(id: string): Promise<void>;
-  inspect(id: string): Promise<LocalRecoveryCopy[]>;
+  inspect(id: string, version: LocalRecoveryCopy["version"]): Promise<LocalRecoveryCopy>;
   exportCopy(id: string, version: LocalRecoveryCopy["version"] | "raw"): Promise<string | null>;
   backupArchive(id: string): Promise<ArchiveBackup | null>;
   removeArchive(id: string, backup: ArchiveBackup): Promise<void>;
@@ -118,7 +127,8 @@ export interface HostBridge {
     vaultId: string,
     relPath: string,
     content: string,
-  ): Promise<RecoveryLog>;
+    preservePrevious?: boolean,
+  ): Promise<void>;
   clearRecovery(vaultPath: string, vaultId: string, relPath: string): Promise<boolean>;
   /** Start (or replace) the desktop vault watcher. */
   startWatching(vaultPath: string): Promise<void>;
@@ -198,7 +208,8 @@ export function decodeOpenChapterFrame(data: ArrayBuffer | Uint8Array | number[]
   if (4 + headerLength > buffer.byteLength) {
     throw new HostError("protocol", "chapter header length is out of range");
   }
-  const decoder = new TextDecoder("utf-8");
+  // Rust already removed the file BOM. A second leading U+FEFF belongs to the text.
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const headerBytes = new Uint8Array(buffer, 4, headerLength);
   let rawHeader: unknown;
   try {
@@ -217,14 +228,21 @@ export function decodeOpenChapterFrame(data: ArrayBuffer | Uint8Array | number[]
     (header.newline !== "lf" && header.newline !== "crlf" && header.newline !== "cr") ||
     typeof header.bom !== "boolean" ||
     typeof header.lossy !== "boolean" ||
-    typeof header.mtimeMs !== "number" ||
-    typeof header.hash !== "string"
+    !Number.isSafeInteger(header.mtimeMs) ||
+    typeof header.hash !== "string" ||
+    !header.hash ||
+    (header.providerIdentity !== undefined &&
+      (typeof header.providerIdentity !== "string" || !header.providerIdentity))
   ) {
     throw new HostError("protocol", "invalid chapter header: missing or invalid fields");
   }
   const meta = header as unknown as OpenChapterMeta & { kind: "chapter" | "document" };
   const contentBytes = new Uint8Array(buffer, 4 + headerLength);
-  return { meta, content: decoder.decode(contentBytes) };
+  try {
+    return { meta, content: decoder.decode(contentBytes) };
+  } catch {
+    throw new HostError("protocol", "invalid UTF-8 chapter body");
+  }
 }
 
 function runDisposer(dispose: () => unknown): void {
@@ -279,9 +297,9 @@ export function createHostBridge(): HostBridge {
   return {
     localRecovery: hasRecovery
       ? {
-          list: () => call("list_local_recovery"),
+          list: (offset, query) => call("list_local_recovery", { offset, query }),
           checkOperation: (id) => call("check_local_operation", { id }),
-          inspect: (id) => call("inspect_local_recovery", { id }),
+          inspect: (id, version) => call("inspect_local_recovery", { id, version }),
           pickArchive: () => call("pick_local_archive"),
           keepArchive: (id) => call("keep_local_archive", { id }),
           releasePreview: (id) => call("release_local_preview", { id }),
@@ -343,29 +361,55 @@ export function createHostBridge(): HostBridge {
         vaultPath,
         relPath,
       });
-      return decodeOpenChapterFrame(data);
+      const document = decodeOpenChapterFrame(data);
+      if (document.meta.relPath !== relPath) {
+        throw new HostError("protocol", "返回的文档路径与请求不匹配，已停止打开。");
+      }
+      if (vaultPath.startsWith("content://") && !document.meta.providerIdentity) {
+        throw new HostError("protocol", "文件缺少提供方身份，已停止打开。");
+      }
+      return document;
     },
 
-    saveFile(input) {
-      return call<SaveResult>("save_file", {
+    async saveFile(input) {
+      const saf = input.vaultPath.startsWith("content://");
+      if (saf && !input.providerIdentity) {
+        throw new HostError("conflict", "无法确认原文件身份，已停止写入。");
+      }
+      const saved = await call<SaveResult>("save_file", {
         vaultPath: input.vaultPath,
         relPath: input.relPath,
         content: input.content,
-        expectedMtimeMs: input.expectedMtimeMs,
+        ...(saf
+          ? { expectedIdentity: input.providerIdentity, overwrite: input.expectedMtimeMs === null }
+          : { expectedMtimeMs: input.expectedMtimeMs }),
         expectedHash: input.expectedHash ?? null,
       });
+      if (!Number.isSafeInteger(saved?.mtimeMs) || typeof saved.hash !== "string" || !saved.hash) {
+        throw new HostError("write-uncertain", "保存回执不完整，请先核对磁盘内容。");
+      }
+      return saved;
     },
 
     registerVault(vaultPath) {
       return call<VaultRegistration>("register_vault", { vaultPath });
     },
 
-    readRecovery(vaultPath, vaultId, relPath) {
-      return call<RecoveryInfo | null>("read_recovery", { vaultPath, vaultId, relPath });
+    async readRecovery(vaultPath, vaultId, relPath) {
+      const info = await call<RecoveryInfo | null>("read_recovery", {
+        vaultPath,
+        vaultId,
+        relPath,
+      });
+      if (info !== null && info.log.relPath !== relPath) {
+        throw new HostError("protocol", "恢复记录与文档路径不匹配。");
+      }
+      return info;
     },
 
-    writeRecovery(vaultPath, vaultId, relPath, content) {
-      return call<RecoveryLog>("write_recovery", { vaultPath, vaultId, relPath, content });
+    async writeRecovery(vaultPath, vaultId, relPath, content, preservePrevious = false) {
+      const args = { vaultPath, vaultId, relPath, content };
+      await call("write_recovery", hasRecovery ? { ...args, preservePrevious } : args);
     },
 
     clearRecovery(vaultPath, vaultId, relPath) {

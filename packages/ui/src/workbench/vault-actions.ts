@@ -9,6 +9,7 @@ import {
 import type { DocumentsService } from "@loreapp/kernel";
 import type { DocumentId, DocumentStatus } from "@loreapp/mod-api";
 
+import { requiresExplicitOverwrite } from "./document-store";
 import { errorText } from "./format";
 import type { WorkbenchSessions } from "./sessions";
 import { findVolume, mapPath, pathAffected, titleLookup } from "./tree";
@@ -32,6 +33,14 @@ type CreatedEntry = CreateResult & { report?: ImportReport };
 /** A missing destination leaves the path unchanged. null means deletion. */
 type ChangedEntry = TreeResult & { relPath?: string | null };
 
+function uncertain(error: unknown, vault: AttachedVault): error is HostError {
+  return (
+    error instanceof HostError &&
+    (error.code === "operation-uncertain" ||
+      (requiresExplicitOverwrite(vault.path) && error.code === "unknown"))
+  );
+}
+
 export function createVaultActions(deps: VaultActionsDeps) {
   const { bridge, documents, editorCore, state, sessions, openEntry } = deps;
   const { current, busy, loading, errorMessage, pathChange, lastCreatedPath } = state;
@@ -51,11 +60,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
       const ok = await action(vault);
       return current.value === vault && ok;
     } catch (error) {
-      if (
-        current.value === vault &&
-        error instanceof HostError &&
-        error.code === "operation-uncertain"
-      ) {
+      if (current.value === vault && uncertain(error, vault)) {
         state.operationUncertain.value = true;
         errorMessage.value = error.message;
         try {
@@ -63,7 +68,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
           if (current.value === vault) {
             state.applyTree(tree);
             errorMessage.value =
-              what + "结果需要核对，已重新扫描书库。请检查实际文件和本机恢复记录。";
+              what + "结果需要核对，已重新扫描书库。请检查实际文件和本机恢复记录。" + error.message;
           }
         } catch (cause) {
           if (current.value === vault) errorMessage.value = error.message + errorText(cause);
@@ -81,9 +86,22 @@ export function createVaultActions(deps: VaultActionsDeps) {
     what: string,
     create: (path: string) => Promise<CreatedEntry>,
     reveal: (result: CreatedEntry) => void | Promise<void>,
+    destination?: string,
   ): Promise<boolean> {
     return runMutation(what, async (vault) => {
-      const result = await create(vault.path);
+      // A deleted provider file can still have a live or loading tab. Never
+      // adopt that tab as the editor for a newly created object at its path.
+      const result =
+        destination && requiresExplicitOverwrite(vault.path)
+          ? await documents.withClosedPaths(
+              (id) => pathAffected(id, destination),
+              () => {
+                if (current.value !== vault) throw new Error("书库已变更，已取消新建。");
+                return create(vault.path);
+              },
+              "新建",
+            )
+          : await create(vault.path);
       if (current.value !== vault) return false;
       state.applyTree(result.tree);
       // Let the editor take focus before the report moves it to the confirmation button.
@@ -186,8 +204,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
           return true;
         } catch (error) {
           // Reopening the old name could attach a different document to this tab.
-          if (error instanceof HostError && error.code === "operation-uncertain")
-            destination = null;
+          if (uncertain(error, vault)) destination = null;
           throw error;
         } finally {
           if (current.value === vault && destination !== null) {
@@ -202,10 +219,14 @@ export function createVaultActions(deps: VaultActionsDeps) {
     operation: "重命名" | "删除",
     target: string,
     change: (vault: AttachedVault) => Promise<ChangedEntry>,
+    destinations: readonly string[] = [],
   ): Promise<boolean> {
     return changeEntry(operation, target, (vault) =>
       documents.withClosedPaths(
-        (id) => pathAffected(id, target),
+        (id) =>
+          pathAffected(id, target) ||
+          (requiresExplicitOverwrite(vault.path) &&
+            destinations.some((destination) => pathAffected(id, destination))),
         () => {
           if (current.value !== vault) throw new Error(`书库已变更，已取消${operation}。`);
           return change(vault);
@@ -263,6 +284,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
           if (parent && tree.books.some((book) => book.relPath === parent))
             state.expandBook(parent);
         },
+        (parent ? parent + "/" : "") + name.trim(),
       );
     },
     createDocument(parent: string | null, title: string) {
@@ -270,6 +292,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
         "新建文档",
         (path) => bridge.createDocument(path, parent, title),
         (result) => openCreated(result, title),
+        (parent ? parent + "/" : "") + title.trim() + ".md",
       );
     },
     importBook(source: string, name: string) {
@@ -287,8 +310,18 @@ export function createVaultActions(deps: VaultActionsDeps) {
       );
     },
     renameEntry(relPath: string, newName: string) {
-      return changePath("重命名", relPath, (vault) =>
-        bridge.renameEntry(vault.path, vault.id, relPath, newName),
+      // Rust decides the actual kind and filename after re-enumerating the
+      // provider. Protect both directory and normalized Markdown candidates.
+      const prefix = relPath.slice(0, relPath.lastIndexOf("/") + 1);
+      const destinations = [
+        prefix + newName.trim(),
+        prefix + newName.replace(/\.md$/i, "").trim() + ".md",
+      ];
+      return changePath(
+        "重命名",
+        relPath,
+        (vault) => bridge.renameEntry(vault.path, vault.id, relPath, newName),
+        destinations,
       );
     },
     renameChapterTitle(relPath: string, title: string) {
