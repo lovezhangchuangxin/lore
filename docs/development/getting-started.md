@@ -62,6 +62,7 @@ pnpm build:mods            # 仅构建 mods/* 下的官方 Mod
 pnpm tauri android dev     # Android 真机 / 模拟器
 LORE_SAF_SPIKE=1 pnpm tauri android build --debug --apk --split-per-abi --target aarch64 --ci  # 独立 SAF 验证包
 node apps/app/scripts/android-saf.mjs inspect  # 核对已授权测试树，先按验证记录设置 SAF_PATH
+(cd apps/app/src-tauri/gen/android && LORE_SAF_SPIKE=1 ./gradlew :app:testArm64DebugUnitTest --tests app.lore.desktop.SafStreamTest)  # SAF 流与超时单测
 ```
 
 `dev:web` / `build:web` 先运行 `build:mods`，再原子同步官方 Mod 到 `apps/app/src-tauri/bundled-mods/`（生成物不提交，`.gitkeep` 除外）。`build:web` 只在 `apps/app` 里，根目录用 `pnpm --filter @loreapp/app build:web`。WebView 通过 Rust `list_mods` / `read_mod_file` 读取应用数据 `mods/<包名>/<版本>/`；官方 Mod 首次同步时写入 `mods/.official.json`，清理旧版本，同一 id 只保留最高 semver。官方与第三方共用加载路径（ADR-0011）。macOS 数据目录为 `~/Library/Application Support/app.lore.desktop/mods/`，Android 为应用私有数据目录下的 `mods/`。
@@ -110,6 +111,6 @@ debug 构建（`pnpm dev`、`pnpm test:rust`）把第三方依赖以 opt-level 2
 
 普通文档当前先提供基础原文编辑（不渲染完整 Markdown 表格 / 列表等富文本块），与章节共用自动保存、冲突、编码确认与会话恢复。尚未实现：完整 Markdown 文档 WYSIWYG、Markdown 目录 / 导入为书、导出、全局目标选择器、虚拟列表、SQLite 索引与搜索、快照 / 高亮、冲突合并、默认启用的 SAF 移动端书库访问。
 
-- Android 的 `pick_mobile_vault` 默认打开应用私有书库。SAF 调试包只接受 `LoreSAF-` 开头的专用目录。两种构建共用 APK 输出路径，安装验证包前务必核对包名为 `app.lore.desktop.saf1226`。按[真机验证记录](spikes/2026-12-26-android-saf.md)用系统选择器创建新的空测试树，配置 `SAF_PATH` 后运行脚本。撤权后可从欢迎页的“本机恢复中心”查看记录，另存时用第二个专用测试目录。完整备份回读、新建中断与未决操作核对见[第三阶段验证记录](spikes/2026-12-26-android-saf-recovery.md)。不要在个人书库上做故障注入。边界见[移动端架构](../architecture/mobile.md)。
+- Android 的 `pick_mobile_vault` 默认打开应用私有书库。SAF 调试包只接受 `LoreSAF-` 开头的专用目录。两种构建共用 APK 输出路径，安装验证包前务必核对包名为 `app.lore.desktop.saf1226`。按[第四阶段验证记录](spikes/2026-12-26-android-saf-refactor.md)用系统选择器新建唯一的 `LoreSAF-D4-` 空测试树，配置 `ANDROID_SERIAL` 和 `SAF_PATH` 后运行脚本。仅限当前空树执行一次 `seed`。`inspect` 依赖初始目录结构，改名后请按新路径核对。写探针和撤权只接受本机 externalstorage provider 的 D4 测试树。撤权后可从欢迎页的“本机恢复中心”查看记录，另存时用第二个专用测试目录。完整备份回读、新建中断与未决操作核对见[第三阶段验证记录](spikes/2026-12-26-android-saf-recovery.md)。禁止复用历史测试树或在个人书库上做故障注入。边界见[移动端架构](../architecture/mobile.md)。
 
 首轮输入法验证记录在 `docs/development/spikes/2026-12-23-ime.md`；性能预算验证推迟到性能优化完成后进行（[ADR-0010](../adr/0010-tauri2-fixed-and-perf-deferred.md)）。待写文档和计划中的能力不要当成已实现的行为。
