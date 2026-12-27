@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { DIALOGUE_CHAPTER, installTauriMock } from "./fixtures/tauri-mock";
+import { DIALOGUE_CHAPTER, FIRST_CHAPTER_CONTENT, installTauriMock } from "./fixtures/tauri-mock";
 import {
   chooseMockVault,
   listedMods,
@@ -166,6 +166,89 @@ test("原版模式保留官方 Mod，挂起并恢复第三方 Mod", async ({ pag
   await setVanilla(page, false);
   await expect(page.locator(".lore-e2e-community")).toHaveCount(1);
   await expect(page.locator(".lore-mod-word-count-status")).toContainText("目标 ·");
+});
+
+test.describe("Android EditContext", () => {
+  test.use({
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36",
+  });
+
+  test("停用只读 Mod 后自动保存末次选词，重新启用时丢弃未确认的拼音", async ({ page }) => {
+    await installTauriMock(page);
+    await installTestMod(page, {
+      id: "e2e-readonly",
+      version: "1.0.0",
+      packageJson: {
+        name: "e2e-readonly",
+        version: "1.0.0",
+        lore: {
+          mod: {
+            displayName: { "zh-CN": "只读" },
+            engines: { lore: "^0.1.0" },
+            permissions: ["editor"],
+          },
+        },
+      },
+      script: `globalThis.__LORE_MOD_LOADER__.register({
+        id: "e2e-readonly",
+        factory: (require) => ({
+          name: "e2e-readonly",
+          inject: ["editor"],
+          apply(ctx) {
+            const { EditorView } = require("@codemirror/view");
+            ctx.editor.registerExtension(EditorView.editable.of(false));
+          },
+        }),
+      });`,
+    });
+    await chooseMockVault(page);
+    await page.locator(".lore-mobile-book-card").click();
+    await page.getByRole("button", { name: "继续写作" }).click();
+    const content = page.locator(".cm-content");
+    await expect(content).toHaveAttribute("contenteditable", "false");
+    await expect(content).toHaveJSProperty("editContext", null);
+    const original = await content.elementHandle();
+    await setVanilla(page, true);
+    await expect(content).toHaveAttribute("contenteditable", "true");
+    expect(
+      await original.evaluate((el) => el.isConnected && !!Reflect.get(el, "editContext")),
+    ).toBe(true);
+
+    await content.focus();
+    const client = await page.context().newCDPSession(page);
+    await client.send("Input.imeSetComposition", {
+      text: "xue",
+      selectionStart: 3,
+      selectionEnd: 3,
+    });
+    await expect(content).toContainText("正文第一行。xue");
+    // Keep the candidate open past the autosave interval.
+    await page.waitForTimeout(2200);
+    expect((await mockState(page)).saved).toEqual([]);
+    await client.send("Input.insertText", { text: "雪" });
+    await expect(content).toContainText("正文第一行。雪");
+    await expect
+      .poll(async () => (await mockState(page)).saved.map((save) => save.content))
+      .toEqual([FIRST_CHAPTER_CONTENT + "雪"]);
+
+    // Detaching EditContext can synchronously commit an open candidate.
+    await client.send("Input.imeSetComposition", {
+      text: "zhong",
+      selectionStart: 5,
+      selectionEnd: 5,
+    });
+    await expect(content).toContainText("雪zhong");
+    await setVanilla(page, false);
+    await client.detach();
+    await expect(content).toHaveAttribute("contenteditable", "false");
+    await expect(content).not.toContainText("zhong");
+    await expect(content).toContainText("正文第一行。雪");
+    await page.waitForTimeout(2200);
+    expect((await mockState(page)).saved.map((save) => save.content)).toEqual([
+      FIRST_CHAPTER_CONTENT + "雪",
+    ]);
+  });
 });
 
 test("注册了坏扩展或坏装饰来源的第三方 Mod 不影响编辑器", async ({ page }) => {

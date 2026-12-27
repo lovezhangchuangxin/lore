@@ -1,7 +1,7 @@
 import { undo, undoDepth } from "@codemirror/commands";
 import { Compartment, StateField } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EditorDecorationProvider } from "@loreapp/mod-api";
 
@@ -200,6 +200,120 @@ describe("createEditorCore", () => {
     expect(core.getText(A)).toBe("甲乙");
   });
 
+  it("publishes the last EditContext commit without waiting for another keystroke", async () => {
+    const { parent, core, changes } = setup();
+    const context = new EventTarget();
+    // Happy DOM has no Android EditContext. Simulate its independent event
+    // target and CodeMirror's composing flag around the final text update.
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "editContext");
+    Object.defineProperty(HTMLElement.prototype, "editContext", {
+      configurable: true,
+      value: context,
+    });
+    try {
+      core.openDocument(A, "甲");
+      core.mount(parent);
+      const view = viewOf(parent);
+      let composing = true;
+      Object.defineProperty(view, "composing", { get: () => composing });
+      const decorate = vi.fn(() => []);
+      core.setDecorationProviders([decorate]);
+      context.dispatchEvent(new Event("compositionstart"));
+      type(core, "yi");
+      core.applyTypography({ "--test-size": "20px" });
+      expect(changes).toEqual([]);
+      expect(view.dom.style.getPropertyValue("--test-size")).toBe("");
+      const settled = core.whenCompositionSettled();
+      view.dispatch({ changes: { from: 1, to: 3, insert: "乙" } });
+      expect(changes).toEqual([]);
+      decorate.mockClear();
+      composing = false;
+      context.dispatchEvent(new Event("compositionend"));
+      expect(changes).toEqual([[A, "甲乙"]]);
+      await settled;
+      expect(core.isComposing()).toBe(false);
+      await vi.waitFor(() => expect(decorate).toHaveBeenCalled());
+      expect(view.dom.style.getPropertyValue("--test-size")).toBe("20px");
+      await core.flushPendingChanges();
+      expect(changes).toHaveLength(1);
+      core.unmount();
+      context.dispatchEvent(new Event("compositionstart"));
+      expect(core.isComposing()).toBe(false);
+    } finally {
+      core.unmount();
+      if (original) Object.defineProperty(HTMLElement.prototype, "editContext", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "editContext");
+    }
+  });
+
+  it("tracks the EditContext attached to a reused view and releases obsolete listeners", async () => {
+    const { parent, core, changes } = setup();
+    const readOnly = { extension: EditorView.editable.of(false) };
+    core.setExtensions([readOnly]);
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    const view = viewOf(parent);
+    // Model CodeMirror attaching the context only when the view becomes editable.
+    const first = new EventTarget();
+    let context = first;
+    Object.defineProperty(view.contentDOM, "editContext", {
+      get: () => (view.state.facet(EditorView.editable) ? context : null),
+    });
+    try {
+      core.setExtensions([]);
+      first.dispatchEvent(new Event("compositionstart"));
+      expect(core.isComposing()).toBe(true);
+      first.dispatchEvent(new Event("compositionend"));
+      await core.whenCompositionSettled();
+
+      core.setExtensions([readOnly]);
+      first.dispatchEvent(new Event("compositionstart"));
+      expect(core.isComposing()).toBe(false);
+      context = new EventTarget();
+      const listen = vi.spyOn(context, "addEventListener");
+      core.setExtensions([]);
+      core.setExtensions([]);
+      expect(viewOf(parent)).toBe(view);
+      let composing = true;
+      Object.defineProperty(view, "composing", { get: () => composing });
+      context.dispatchEvent(new Event("compositionstart"));
+      type(core, "乙");
+      expect(changes).toEqual([]);
+      composing = false;
+      context.dispatchEvent(new Event("compositionend"));
+      expect(changes).toEqual([[A, "甲乙"]]);
+      await core.whenCompositionSettled();
+      expect(listen).toHaveBeenCalledTimes(2);
+    } finally {
+      core.unmount();
+    }
+  });
+
+  it("discards only unconfirmed input when a Mod makes the editor read-only", async () => {
+    const { parent, core, changes } = setup();
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    type(core, "乙");
+    const view = viewOf(parent);
+    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    type(core, "zhong");
+    const settled = core.whenCompositionSettled();
+
+    core.setExtensions([{ extension: EditorView.editable.of(false) }]);
+    const readOnly = viewOf(parent);
+    expect(readOnly.state.facet(EditorView.editable)).toBe(false);
+    expect(readOnly.state.doc.toString()).toBe("甲乙");
+    expect(core.isComposing()).toBe(false);
+    await settled;
+    await core.flushPendingChanges();
+    expect(changes).toEqual([[A, "甲乙"]]);
+
+    core.setExtensions([]);
+    expect(undo(viewOf(parent))).toBe(true);
+    expect(core.getText(A)).toBe("甲");
+    core.unmount();
+  });
+
   it("reports an active composition and settles waiters after its text reaches the kernel", async () => {
     const { parent, core, changes } = setup();
     core.openDocument(A, "甲");
@@ -273,6 +387,24 @@ describe("createEditorCore", () => {
     core.showDocument(A);
     expect(viewOf(parent)).toBe(fresh);
     expect(viewOf(parent).state.doc.toString()).toBe("甲");
+  });
+
+  it("starts a fresh input connection when only one document kind is editable", () => {
+    const { parent, core } = setup();
+    core.setExtensions([{ kind: "document", extension: EditorView.editable.of(false) }]);
+    core.openDocument(A, "甲", "chapter");
+    core.mount(parent);
+    core.openDocument(B, "乙", "document");
+    core.showDocument(B);
+    const readOnly = viewOf(parent);
+    expect(readOnly.state.facet(EditorView.editable)).toBe(false);
+    core.showDocument(A);
+    const editable = viewOf(parent);
+    expect(editable).not.toBe(readOnly);
+    expect(editable.state.facet(EditorView.editable)).toBe(true);
+    core.showDocument(B);
+    expect(viewOf(parent)).not.toBe(editable);
+    core.unmount();
   });
 
   it("rejects an extension set that does not load as a whole and keeps the previous one", () => {

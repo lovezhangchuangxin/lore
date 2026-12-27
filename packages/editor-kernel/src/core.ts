@@ -18,25 +18,18 @@ import type {
 } from "@loreapp/mod-api";
 
 import { chapterExtensions, chapterSyntaxProvider } from "./chapter";
+import { createCompositionEvents } from "./composition-events";
 import { createDecorationAggregator, requestDecorationRebuild } from "./decorations";
 import type { DecorationSource } from "./decorations";
+import {
+  caretVisible,
+  revealInitialCaret,
+  saveScroll,
+  sameViewport,
+  type SavedScroll,
+} from "./viewport";
 
 const externalContent = Annotation.define<boolean>();
-
-/** `view.scrollSnapshot()` result: a line-anchored scroll position. */
-type ScrollSnapshot = ReturnType<EditorView["scrollSnapshot"]>;
-
-interface SavedScroll {
-  /** Line-anchored position for layout changes while the document was away. */
-  readonly snapshot: ScrollSnapshot;
-  /** Exact pixel offset at stash time, applied after the snapshot measures. */
-  readonly top: number;
-  /** Viewport size when the offset was captured; a different layout uses the snapshot. */
-  readonly height: number;
-  readonly width: number;
-  /** Typography revision the pixel offset was captured under. */
-  readonly layoutVersion: number;
-}
 
 export interface EditorCoreOptions {
   /** A transaction changed a document's text (not for `setContent`). */
@@ -124,37 +117,13 @@ function checkExtension(extension: Extension): void {
   EditorState.create({ extensions: [extension] });
 }
 
-function caretVisible(view: EditorView): boolean {
-  const scroller = view.scrollDOM.getBoundingClientRect();
-  if (scroller.height <= 0) {
-    return true;
-  }
-  const coords = view.coordsAtPos(view.state.selection.main.head);
-  return coords !== null && coords.top >= scroller.top && coords.bottom <= scroller.bottom;
-}
-
-/** Where the caret goes when a long chapter opens at the top for the first time. */
-function firstBodyPosition(doc: EditorState["doc"]): number {
-  if (doc.length === 0) {
-    return 0;
-  }
-  let lineNumber = 1;
-  if (doc.line(1).text.startsWith("# ")) {
-    lineNumber = 2;
-    while (lineNumber <= doc.lines && doc.line(lineNumber).text.trim() === "") {
-      lineNumber += 1;
-    }
-  }
-  return lineNumber <= doc.lines ? doc.line(lineNumber).from : 0;
-}
-
-/** Keep a freshly opened long document at the top with a visible caret. */
-function revealInitialCaret(target: EditorView): void {
-  if (caretVisible(target)) {
-    return;
-  }
-  target.dispatch({ selection: { anchor: firstBodyPosition(target.state.doc) } });
-  target.scrollDOM.scrollTop = 0;
+// Unlike a transaction, setState does not update the EditContext attachment.
+function canSetState(view: EditorView, next: EditorState): boolean {
+  return (
+    !view.composing &&
+    !view.compositionStarted &&
+    view.state.facet(EditorView.editable) === next.facet(EditorView.editable)
+  );
 }
 
 export function createEditorCore(options: EditorCoreOptions): EditorCore {
@@ -184,6 +153,42 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     kind: () => (activeId === null ? undefined : docs.get(activeId)?.kind) ?? "chapter",
   };
 
+  const compositionEvents = createCompositionEvents({
+    start(target) {
+      if (target !== view || (composition !== null && target.composing)) return;
+      // Save the clean state before the first preedit, even if the IME
+      // repeats compositionstart while the same candidate is active.
+      composition = { documentId: activeId, state: target.state };
+    },
+    end(target, fromEditContext) {
+      if (target !== view) return;
+      const documentId = activeId;
+      composition = null;
+      // EditContext already sent its final textupdate to CodeMirror. Report
+      // it before a synchronous tab switch can replace this view.
+      if (fromEditContext) syncActiveText(documentId, target);
+      // DOM changes can arrive on the next frame. A second check is harmless
+      // because syncActiveText only reports text that has actually changed.
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      pendingCompositionSyncs.add(pending);
+      window.requestAnimationFrame(() => {
+        window.setTimeout(() => {
+          try {
+            syncActiveText(documentId, target);
+          } finally {
+            pendingCompositionSyncs.delete(pending);
+            settleCompositionWaiters();
+            finish();
+            if (activeId === documentId && view === target) flushTypography(target);
+          }
+        }, 0);
+      });
+    },
+  });
+
   const baseExtensions: Extension[] = [
     history({ minDepth: 200 }),
     drawSelection(),
@@ -191,50 +196,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     keymap.of([...defaultKeymap, ...historyKeymap]),
     createDecorationAggregator(source),
     EditorView.updateListener.of(handleUpdate),
-    EditorView.domEventHandlers({
-      compositionstart(_event, targetView) {
-        // A duplicate start while a composition is already live keeps the
-        // original snapshot; a stale snapshot left without compositionend is
-        // replaced by the current clean state.
-        if (targetView !== view || (composition !== null && targetView.composing)) {
-          return false;
-        }
-        // CodeMirror has not applied the preedit yet, so this is the clean
-        // document to restore if the composition has to be discarded.
-        composition = { documentId: activeId, state: targetView.state };
-        return false;
-      },
-      compositionend(_event, targetView) {
-        if (targetView !== view) {
-          return false;
-        }
-        const documentId = activeId;
-        composition = null;
-        // The confirmed text may reach CodeMirror on the next frame (Chrome
-        // Android batches DOM mutations after compositionend); reconcile the
-        // kernel once that flush has happened.
-        let finish!: () => void;
-        const pending = new Promise<void>((resolve) => {
-          finish = resolve;
-        });
-        pendingCompositionSyncs.add(pending);
-        window.requestAnimationFrame(() => {
-          window.setTimeout(() => {
-            try {
-              syncActiveText(documentId, targetView);
-            } finally {
-              pendingCompositionSyncs.delete(pending);
-              settleCompositionWaiters();
-              finish();
-              if (activeId === documentId && view === targetView) {
-                flushTypography(targetView);
-              }
-            }
-          }, 0);
-        });
-        return false;
-      },
-    }),
+    compositionEvents.domHandlers,
   ];
 
   function modExtensionsFor(kind: EditorViewKind): Extension {
@@ -271,6 +233,9 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   }
 
   function handleUpdate(update: ViewUpdate): void {
+    if (update.view !== view) return;
+    // CodeMirror updates contentDOM.editContext before notifying listeners.
+    compositionEvents.sync(update.view);
     const entry = activeId === null ? undefined : docs.get(activeId);
     if (activeId === null || entry === undefined) {
       return;
@@ -380,16 +345,6 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     return view !== null && (view.hasFocus || view.dom.contains(document.activeElement));
   }
 
-  function saveScroll(target: EditorView): SavedScroll {
-    return {
-      snapshot: target.scrollSnapshot(),
-      top: target.scrollDOM.scrollTop,
-      height: target.scrollDOM.clientHeight,
-      width: target.scrollDOM.clientWidth,
-      layoutVersion,
-    };
-  }
-
   function sameTypographyVars(next: Readonly<Record<string, string>>): boolean {
     const currentKeys = Object.keys(typographyVars);
     const nextKeys = Object.keys(next);
@@ -448,14 +403,6 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     }
   }
 
-  function sameViewport(target: EditorView, saved: SavedScroll): boolean {
-    return (
-      target.scrollDOM.clientHeight === saved.height &&
-      target.scrollDOM.clientWidth === saved.width &&
-      saved.layoutVersion === layoutVersion
-    );
-  }
-
   function restoreScroll(target: EditorView, saved: SavedScroll): void {
     cancelPendingRestore();
     const documentId = activeId;
@@ -464,12 +411,16 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     // when visible, so the line-anchored snapshot can be a few pixels off after
     // a restore. Re-apply the exact offset once that measure has run, but only
     // when the viewport has not changed (rotation / keyboard) since saving.
-    if (!sameViewport(target, saved)) {
+    if (!sameViewport(target, saved, layoutVersion)) {
       return;
     }
     restoreFrame = window.requestAnimationFrame(() => {
       restoreFrame = null;
-      if (view === target && activeId === documentId && sameViewport(target, saved)) {
+      if (
+        view === target &&
+        activeId === documentId &&
+        sameViewport(target, saved, layoutVersion)
+      ) {
         target.scrollDOM.scrollTop = saved.top;
       }
     });
@@ -482,7 +433,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       return;
     }
     entry.state = view.state;
-    entry.scroll = saveScroll(view);
+    entry.scroll = saveScroll(view, layoutVersion);
   }
 
   /**
@@ -505,7 +456,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       snapshot !== null && snapshot.documentId === activeId
         ? snapshot.state
         : (entry?.state ?? view.state);
-    const scroll = saveScroll(view);
+    const scroll = saveScroll(view, layoutVersion);
     composition = null;
     if (entry !== undefined) {
       // Preedit was never reported to the kernel; restoring the entry is all
@@ -514,6 +465,22 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       entry.scroll = scroll;
     }
     return { state: base, scroll };
+  }
+
+  function createView(parent: HTMLElement, state: EditorState): EditorView {
+    const target = new EditorView({ state, parent });
+    compositionEvents.sync(target);
+    return target;
+  }
+
+  function destroyView(): void {
+    if (view === null) return;
+    const target = view;
+    // Blur may synchronously end an abandoned composition.
+    view = null;
+    compositionEvents.detach();
+    target.contentDOM.blur();
+    target.destroy();
   }
 
   function mount(parent: HTMLElement): void {
@@ -525,7 +492,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       activeId = docs.keys().next().value ?? null;
     }
     const entry = activeId === null ? undefined : docs.get(activeId);
-    view = new EditorView({ state: entry?.state ?? createState("", "chapter"), parent });
+    view = createView(parent, entry?.state ?? createState("", "chapter"));
     writeTypography(view);
     pendingTypography = false;
     if (entry?.scroll) {
@@ -546,9 +513,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       stash(activeId);
     }
     composition = null;
-    view.contentDOM.blur();
-    view.destroy();
-    view = null;
+    destroyView();
     afterViewChange();
   }
 
@@ -556,15 +521,9 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   function recreateView(state: EditorState): void {
     cancelPendingRestore();
     const parent = view?.dom.parentElement ?? null;
-    const oldView = view;
     composition = null;
-    if (oldView !== null) {
-      // Release the input method before the DOM disappears so an abandoned
-      // composition cannot be delivered to the replacement view.
-      oldView.contentDOM.blur();
-      oldView.destroy();
-    }
-    view = parent === null ? null : new EditorView({ state, parent });
+    destroyView();
+    view = parent === null ? null : createView(parent, state);
     if (view !== null) {
       writeTypography(view);
       pendingTypography = false;
@@ -590,7 +549,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       activeId = id;
       const state = docs.get(id)?.state ?? view.state;
       // Same guard as `showDocument`: `setState` has none for a composition.
-      if (wasEmpty || activeComposition || view.composing || view.compositionStarted) {
+      if (wasEmpty || activeComposition || !canSetState(view, state)) {
         recreateView(state);
         if (view !== null) {
           revealInitialCaret(view);
@@ -623,13 +582,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     activeId = id;
     // The snapshot records where the document left off; restore it afterwards.
     const scroll = entry.scroll;
-    if (
-      discarded !== null ||
-      focused ||
-      view.composing ||
-      view.compositionStarted ||
-      scroll === null
-    ) {
+    if (discarded !== null || focused || scroll === null || !canSetState(view, entry.state)) {
       // `setState` has no guard for an in-progress IME composition. It also
       // keeps the scroller's offset and lets the browser reveal the caret, so
       // a document shown for the first time would land anywhere but its start.
@@ -704,10 +657,22 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     extensionEntries = [...entries];
     for (const [id, entry] of docs) {
       const effect = modCompartment.reconfigure(modExtensionsFor(entry.kind));
-      if (view !== null && id === activeId) {
-        view.dispatch({ effects: effect });
-      } else {
+      if (view === null || id !== activeId) {
         entry.state = entry.state.update({ effects: effect }).state;
+        continue;
+      }
+      const transaction = view.state.update({ effects: effect });
+      // Detaching EditContext can synchronously commit unfinished pinyin
+      // inside CodeMirror's update. Apply the Mod to the clean state instead.
+      const becomingReadOnly =
+        view.state.facet(EditorView.editable) && !transaction.state.facet(EditorView.editable);
+      const discarded = becomingReadOnly ? discardComposition() : null;
+      if (discarded === null) {
+        view.dispatch(transaction);
+      } else {
+        entry.state = discarded.state.update({ effects: effect }).state;
+        recreateView(entry.state);
+        if (view !== null) restoreScroll(view, discarded.scroll);
       }
     }
   }

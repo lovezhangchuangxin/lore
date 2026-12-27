@@ -2,7 +2,7 @@ import type { Extension, Range } from "@codemirror/state";
 import { StateEffect } from "@codemirror/state";
 import {
   Decoration,
-  EditorView,
+  type EditorView,
   ViewPlugin,
   type DecorationSet,
   type ViewUpdate,
@@ -54,20 +54,6 @@ function buildDecorations(view: EditorView, source: DecorationSource): Decoratio
   return Decoration.set(ranges, true);
 }
 
-// Composition can end without a following document change (for example when
-// an IME commits its preedit text as-is). Nudge the plugin once composition is
-// finished so any deferred decoration rebuild happens.
-const compositionEndRebuild = EditorView.domEventHandlers({
-  compositionend(_event, view) {
-    window.setTimeout(() => {
-      if (view.dom.isConnected) {
-        requestDecorationRebuild(view);
-      }
-    }, 0);
-    return false;
-  },
-});
-
 /**
  * The one ViewPlugin that owns all decorations: it merges every provider into
  * a single set. While an IME composition is in progress the set is only mapped
@@ -76,7 +62,7 @@ const compositionEndRebuild = EditorView.domEventHandlers({
  * offsets and corrupts the document (IME-11, IME-12).
  */
 export function createDecorationAggregator(source: DecorationSource): Extension {
-  const aggregate = ViewPlugin.fromClass(
+  return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
       private stale = false;
@@ -108,7 +94,6 @@ export function createDecorationAggregator(source: DecorationSource): Extension 
     },
     { decorations: (plugin) => plugin.decorations },
   );
-  return [aggregate, compositionEndRebuild];
 }
 
 /** Rebuild the aggregated decorations of a mounted editor. */
