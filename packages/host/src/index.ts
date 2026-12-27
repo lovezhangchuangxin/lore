@@ -48,5 +48,7 @@ export type { RenameAbandonOffer } from "./generated/RenameAbandonOffer";
 export type { RenameAbandonReceipt } from "./generated/RenameAbandonReceipt";
 export type { RenameAbandonRecord } from "./generated/RenameAbandonRecord";
 export type { RenameResolution } from "./generated/RenameResolution";
-export type { VaultStorage, SaveFileInput, DraftRecords, Checkpoints } from "./storage";
+export type { VaultStorage, SaveFileInput } from "./storage";
+export type { DraftRecords } from "./storage/records";
+export type { Checkpoints } from "./storage/checkpoints";
 export type { SaveMode } from "./generated/SaveMode";
