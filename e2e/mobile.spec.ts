@@ -4,14 +4,109 @@ import {
   CHAPTER_PATHS,
   DEFAULT_VAULT_TREE,
   FIRST_CHAPTER_CONTENT,
+  SECOND_VAULT,
   installTauriMock,
 } from "./fixtures/tauri-mock";
-import { UNDO_KEY, chooseMockVault, mockEmit, mockState, setConflictNext } from "./helpers";
+import {
+  UNDO_KEY,
+  chooseMockVault,
+  mobileBooks,
+  mockEmit,
+  mockState,
+  queueDialogPaths,
+  setConflictNext,
+} from "./helpers";
 
 test.describe("移动端外壳", () => {
   test.use({
     userAgent:
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36",
+  });
+
+  test.describe("触屏书库", () => {
+    test.use({ isMobile: true, hasTouch: true, viewport: { width: 360, height: 740 } });
+
+    test("长书名完整折行，长文档列表滚动时保留分栏与安全区，末行操作可点", async ({ page }) => {
+      const name = "在旧港等了二十年，我终于收到了那封没有写下地址的信 · UnbrokenTitle".repeat(2);
+      const documents = Array.from({ length: 200 }, (_, i) => ({
+        title: `资料 ${i}`,
+        relPath: `${i}.md`,
+        fileName: `${i}.md`,
+      }));
+      await installTauriMock(page, {
+        vaultTree: {
+          books: [...DEFAULT_VAULT_TREE.books, { name, relPath: name, chapters: [], volumes: [] }],
+          documents,
+        },
+      });
+      await chooseMockVault(page);
+      await page.evaluate(() => {
+        const style = document.documentElement.style;
+        style.setProperty("--lore-inset-top", "32px");
+        style.setProperty("--lore-inset-bottom", "24px");
+      });
+      const books = mobileBooks(page);
+      await expect(books).toHaveCount(2);
+      await expect(books.last()).toHaveAccessibleName(name + " 0 章");
+      const title = books.last().getByText(name, { exact: true });
+      expect(
+        await title.evaluate(
+          (el) =>
+            el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) &&
+            el.scrollWidth <= el.clientWidth &&
+            el.scrollHeight <= el.clientHeight,
+        ),
+      ).toBe(true);
+      const files = page.getByRole("tab", { name: "文档" });
+      await files.tap();
+      const list = page.getByRole("list", { name: "目录和文档" });
+      await expect(list.getByRole("listitem")).toHaveCount(documents.length);
+      const main = page.getByRole("main");
+      await main.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      await expect(files).toBeInViewport({ ratio: 1 });
+      const more = list.getByRole("button", { name: "更多操作：资料 199" });
+      await expect(more).toBeInViewport({ ratio: 1 });
+      const target = await more.boundingBox();
+      expect(target!.width).toBeGreaterThanOrEqual(44);
+      expect(target!.height).toBeGreaterThanOrEqual(44);
+      expect(target!.y + target!.height).toBeLessThanOrEqual(740 - 24);
+      await page.touchscreen.tap(target!.x + target!.width - 2, target!.y + 22);
+      await expect(page.getByRole("dialog", { name: "操作：资料 199" })).toBeVisible();
+      await mockEmit(page, "backButton");
+      await expect(more).toBeFocused();
+      await page.getByRole("tab", { name: "书籍" }).tap();
+      await expect(books.first()).toBeInViewport({ ratio: 1 });
+      expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect((await mockState(page)).mutations).toEqual([]);
+    });
+
+    test("分栏支持键盘且避让组字，取消切库保留分栏，成功切库更新标题和默认页", async ({ page }) => {
+      await installTauriMock(page);
+      await chooseMockVault(page);
+      const books = page.getByRole("tab", { name: "书籍" });
+      const files = page.getByRole("tab", { name: "文档" });
+      await books.focus();
+      await books.dispatchEvent("keydown", { key: "ArrowRight", isComposing: true });
+      await expect(books).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("ArrowRight");
+      await expect(files).toBeFocused();
+      await page.keyboard.press("Home");
+      await expect(books).toBeFocused();
+      await page.keyboard.press("End");
+      await expect(files).toBeFocused();
+      const more = page.getByRole("button", { name: "书库更多操作" });
+      const choose = page.getByRole("button", { name: "切换书库" });
+      await queueDialogPaths(page, [null, SECOND_VAULT]);
+      await more.tap();
+      await choose.tap();
+      await expect(more).toBeFocused();
+      await expect(files).toHaveAttribute("aria-selected", "true");
+      await more.tap();
+      await choose.tap();
+      await expect(page.getByRole("heading", { name: "vault-copy" })).toBeVisible();
+      await expect(books).toHaveAttribute("aria-selected", "true");
+      await expect(mobileBooks(page)).toBeVisible();
+    });
   });
 
   test("书架 → 书页面 → 章节页（阅读 / 写作切换与目录 sheet）", async ({ page }) => {
@@ -20,10 +115,11 @@ test.describe("移动端外壳", () => {
     await expect(page.locator(".lore-mobile")).toBeVisible();
 
     await page.getByRole("button", { name: "选择书库文件夹" }).click();
-    await expect(page.getByRole("heading", { name: "书籍" })).toBeVisible();
-    await expect(page.locator(".lore-mobile-book-card")).toHaveCount(1);
+    await expect(page.getByRole("tab", { name: "书籍", selected: true })).toBeVisible();
+    await expect(mobileBooks(page)).toHaveCount(1);
+    await expect(mobileBooks(page)).toHaveAccessibleName("示例书 6 章");
 
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await expect(page.getByRole("heading", { name: "目录" })).toBeVisible();
     await page.getByRole("button", { name: "继续写作" }).click();
 
@@ -60,13 +156,13 @@ test.describe("移动端外壳", () => {
     await page.getByRole("button", { name: "返回书页面" }).click();
     await expect(page.getByRole("heading", { name: "目录" })).toBeVisible();
     await page.getByRole("button", { name: "返回书库" }).click();
-    await expect(page.getByRole("heading", { name: "书籍" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "书籍", selected: true })).toBeVisible();
   });
 
   test("目录 sheet 锁定焦点，Escape 关闭后焦点回到目录按钮", async ({ page }) => {
     await installTauriMock(page);
     await chooseMockVault(page);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
     const tocButton = page.getByRole("button", { name: "目录", exact: true });
@@ -88,7 +184,7 @@ test.describe("移动端外壳", () => {
   test("目录 sheet 的“已打开”里可以切换和关闭章节", async ({ page }) => {
     await installTauriMock(page);
     await chooseMockVault(page);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
 
@@ -120,14 +216,14 @@ test.describe("移动端外壳", () => {
 
     // Closing the last tab returns to the library page.
     await reopened.getByRole("button", { name: "关闭 第2章 夜雨" }).click();
-    await expect(page.getByRole("heading", { name: "书籍" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "书籍", selected: true })).toBeVisible();
     await expect(page.locator(".cm-content")).toHaveCount(0);
   });
 
   test("Android 返回先关闭目录 sheet 和确认弹窗，不跳过这些层级退出", async ({ page }) => {
     await installTauriMock(page);
     await chooseMockVault(page);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
     await page.keyboard.type("返回层级");
@@ -185,7 +281,7 @@ test.describe("移动端外壳", () => {
   test("Android 书库根页返回退出前先保存，重复返回只退出一次", async ({ page }) => {
     await installTauriMock(page);
     await chooseMockVault(page);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
     await page.keyboard.type("返回前");
@@ -207,7 +303,7 @@ test.describe("移动端外壳", () => {
   test("Android 返回退出时保存失败会留在应用内并保留修改", async ({ page }) => {
     await installTauriMock(page);
     await chooseMockVault(page);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
     await page.keyboard.type("留在这里");
@@ -222,7 +318,7 @@ test.describe("移动端外壳", () => {
     expect(state.saved).toHaveLength(1);
 
     // The app stays usable and the unsaved edit is still in the open tab.
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     await expect(page.locator(".cm-content")).toContainText("留在这里");
     await page.getByRole("button", { name: "用当前内容替换磁盘上的文件" }).click();

@@ -7,6 +7,7 @@ import {
   chooseSidebarMenu,
   mockEmit,
   mockState,
+  mobileBooks,
 } from "./helpers";
 
 const BOOK = "排版测试";
@@ -53,7 +54,7 @@ async function openChapter(page: Page, mobile = false): Promise<void> {
   });
   await chooseMockVault(page, BOOK);
   if (mobile) {
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
   } else {
     await page.getByRole("button", { name: CHAPTER, exact: true }).click();
@@ -478,7 +479,7 @@ test.describe("移动端排版", () => {
   test("阅读模式修改排版后回到写作视图不跳回顶部", async ({ page }) => {
     await installTauriMock(page);
     await chooseMockVault(page);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "第5章 长夜", exact: true }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第5章 长夜");
     await page.locator(".cm-scroller").evaluate((el) => {

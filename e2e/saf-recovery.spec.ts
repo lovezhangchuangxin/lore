@@ -15,6 +15,7 @@ import {
   seedRecovery,
   setNextVault,
   storedRecoveryLogs,
+  mobileBooks,
 } from "./helpers";
 
 async function chooseProvider(page: Page, vault: string): Promise<void> {
@@ -50,7 +51,7 @@ test.describe("SAF 检查点与文件操作", () => {
     await installTauriMock(page);
     await chooseProvider(page, vault);
     await seedRecovery(page, { ...scope, content: "待处理草稿" });
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     const prompt = page.getByRole("dialog", { name: "发现未保存的恢复日志" });
     await expect(prompt).toContainText("只有选择“覆盖磁盘”");
@@ -74,7 +75,7 @@ test.describe("SAF 检查点与文件操作", () => {
     const vault = "content://provider/tree/interleaved-pending";
     await installTauriMock(page);
     await chooseProvider(page, vault);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     await page.locator(".cm-line").filter({ hasText: "正文第一行。" }).click();
     await page.keyboard.press("End");
@@ -123,7 +124,7 @@ test.describe("SAF 检查点与文件操作", () => {
     await externalDelete(page, vault, path, false);
     await externalEdit(page, vault, path, FIRST_CHAPTER_CONTENT, false);
     const replacement = await providerIdentity(page, vault, path);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     await expect(page.locator(".lore-mobile-save-error-text")).toContainText("本机恢复中心");
     await expect(page.getByRole("dialog", { name: "发现未保存的恢复日志" })).toHaveCount(0);
@@ -151,7 +152,7 @@ test.describe("SAF 检查点与文件操作", () => {
     const vault = "content://provider/tree/prewrite";
     await installTauriMock(page);
     await chooseProvider(page, vault);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     await expect(page.locator(".cm-content")).toContainText("正文第一行。");
     await page.locator(".cm-line").filter({ hasText: "正文第一行。" }).click();
@@ -191,7 +192,7 @@ test.describe("SAF 检查点与文件操作", () => {
     const vault = "content://provider/tree/replaced";
     await installTauriMock(page);
     await chooseProvider(page, vault);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     const line = page.locator(".cm-line").filter({ hasText: "正文第一行。" });
     await line.click();

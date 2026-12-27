@@ -1,40 +1,40 @@
 <script setup lang="ts">
-import type { SafActions } from "@loreapp/host";
-import { computed } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
-import type { BookSummary, DirectorySummary, DocumentSummary, VaultTree } from "@loreapp/host";
+import type {
+  BookSummary,
+  DirectorySummary,
+  DocumentSummary,
+  SafActions,
+  VaultTree,
+} from "@loreapp/host";
 
+import { isImeComposing } from "../../ime";
 import { getWorkbenchRuntime } from "../../runtime";
-import {
-  hasActions,
-  directoryTarget,
-  documentTarget,
-  type EntryTarget,
-} from "../../workbench/actions";
-import { bookChapterCount } from "../../workbench/tree";
-import MobileEntryRow from "./MobileEntryRow.vue";
+import type { EntryTarget } from "../../workbench/actions";
+import { bookChapterCount, pathBasename } from "../../workbench/tree";
+import MobileFileList from "./MobileFileList.vue";
 import MobileTopbar from "./MobileTopbar.vue";
+import UiButton from "../ui/UiButton.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
 const props = defineProps<{
   allowed?: SafActions;
   tree: VaultTree | null;
-  vaultPath: string | null;
+  vaultPath: string;
   busy: boolean;
   loading: boolean;
-  hasPanels: boolean;
-  hasLocalRecovery?: boolean;
+  hasLocalRecovery: boolean;
 }>();
-
+const section = defineModel<"books" | "documents">("section", { required: true });
 const emit = defineEmits<{
-  openRootMenu: [];
-  chooseVault: [];
+  openRootMenu: [menu: "create" | "more"];
   openLocalRecovery: [];
-  togglePanel: [];
   newBook: [];
   importBook: [];
   newDocument: [];
+  newDirectory: [];
   importDocument: [];
   openBook: [book: BookSummary];
   openFolder: [folder: DirectorySummary];
@@ -42,157 +42,166 @@ const emit = defineEmits<{
   action: [target: EntryTarget];
 }>();
 
-const runtime = getWorkbenchRuntime();
-const { SlotList } = runtime.slots;
-const librarySlotProps = computed(() => ({ vaultPath: props.vaultPath ?? "" }));
+const { SlotList } = getWorkbenchRuntime().slots;
+const librarySlotProps = computed(() => ({ vaultPath: props.vaultPath }));
+const vaultName = computed(() => {
+  // The Android private directory is named "vault". SAF IDs are opaque, not display paths.
+  if (props.vaultPath.startsWith("content://")) return "书库";
+  const name = pathBasename(props.vaultPath);
+  return !name || name === "vault" ? "书库" : name;
+});
+const canCreateDocument = computed(
+  () => !props.allowed || props.allowed[""]?.includes("new-document"),
+);
+const canCreateFolder = computed(
+  () => !props.allowed || props.allowed[""]?.includes("new-directory"),
+);
+const hasFiles = computed(() => !!(props.tree?.directories.length || props.tree?.documents.length));
+const showCreateMenu = computed(
+  () =>
+    (canCreateDocument.value || canCreateFolder.value) &&
+    (section.value === "books" ? props.tree?.books.length : hasFiles.value),
+);
 
-function folderAction(folder: DirectorySummary): void {
-  emit("action", directoryTarget(folder));
-}
+const page = ref<HTMLElement | null>(null);
+const tabs = [
+  { id: "books", label: "书籍" },
+  { id: "documents", label: "文档" },
+] as const;
+watch(section, () => page.value?.scrollTo(0, 0));
 
-function documentAction(document: DocumentSummary): void {
-  emit("action", documentTarget(document));
+function onTabKey(event: KeyboardEvent): void {
+  if (isImeComposing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === "Home") section.value = "books";
+  else if (event.key === "End") section.value = "documents";
+  else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    section.value = section.value === "books" ? "documents" : "books";
+  } else return;
+  event.preventDefault();
+  void nextTick(() => document.getElementById(`lore-library-${section.value}-tab`)?.focus());
 }
 </script>
 
 <template>
-  <MobileTopbar brand>
-    <SlotList name="shell.topbar.actions" :slot-props="{ shell: 'mobile' }" />
+  <MobileTopbar class="lore-library-topbar" :title="vaultName">
     <UiIconButton
-      :label="hasLocalRecovery ? '本机恢复中心' : '书库恢复'"
-      @click="emit('openLocalRecovery')"
-    >
-      <UiIcon name="rotate-ccw" :size="19" />
-    </UiIconButton>
-    <UiIconButton
-      v-if="hasActions(allowed, '')"
+      v-if="showCreateMenu"
+      class="lore-library-add"
       :label="allowed ? '新建' : '新建或导入'"
-      :title="allowed ? '新建' : '新建或导入'"
+      aria-haspopup="dialog"
       :disabled="busy || loading"
-      @click="emit('openRootMenu')"
+      @click="emit('openRootMenu', 'create')"
     >
-      <UiIcon name="plus" :size="20" />
+      <UiIcon name="plus" :size="24" />
     </UiIconButton>
-    <UiIconButton
-      label="切换书库"
-      title="切换书库"
-      :disabled="loading || busy"
-      @click="emit('chooseVault')"
-    >
-      <UiIcon name="folder-open" :size="19" />
-    </UiIconButton>
-    <UiIconButton v-if="hasPanels" label="辅助面板" title="辅助面板" @click="emit('togglePanel')">
-      <UiIcon name="panel-right" :size="19" />
+    <UiIconButton label="书库更多操作" aria-haspopup="dialog" @click="emit('openRootMenu', 'more')">
+      <UiIcon name="more-horizontal" :size="23" />
     </UiIconButton>
   </MobileTopbar>
+  <div class="lore-library-tabs" role="tablist" aria-label="书库内容" @keydown="onTabKey">
+    <button
+      v-for="tab in tabs"
+      :id="`lore-library-${tab.id}-tab`"
+      :key="tab.id"
+      type="button"
+      role="tab"
+      :aria-selected="section === tab.id"
+      :aria-controls="`lore-library-${tab.id}`"
+      :tabindex="section === tab.id ? 0 : -1"
+      @click="section = tab.id"
+    >
+      {{ tab.label }}
+    </button>
+  </div>
 
-  <main class="lore-mobile-page">
+  <main ref="page" class="lore-mobile-page lore-library-page">
     <details v-if="tree?.notices.length" class="lore-scan-notices" open>
       <summary>书库有 {{ tree.notices.length }} 项需要核对</summary>
       <ul>
         <li v-for="(notice, index) in tree.notices" :key="index">
-          <strong>{{ notice.relPath }}</strong> {{ notice.message }}
+          <strong v-if="!notice.message.includes(notice.relPath)">{{ notice.relPath }}</strong>
+          {{ notice.message }}
         </li>
       </ul>
     </details>
     <button
       v-if="hasLocalRecovery && tree?.safPending"
-      class="lore-link-button"
+      class="lore-link-button lore-library-pending"
       type="button"
       @click="emit('openLocalRecovery')"
     >
       有文件操作待核对，前往本机恢复中心
     </button>
-    <section class="lore-mobile-section">
-      <div class="lore-mobile-section-head">
-        <h2>书籍</h2>
-        <button v-if="!allowed" type="button" class="lore-link-button" @click="emit('newBook')">
-          新建书
-        </button>
-      </div>
-      <div v-if="!tree || tree.books.length === 0" class="lore-mobile-empty">
-        书库里还没有书。
-        <button v-if="!allowed" type="button" class="lore-link-button" @click="emit('newBook')">
-          新建书
-        </button>
-        <template v-if="!allowed"
-          >或
-          <button type="button" class="lore-link-button" @click="emit('importBook')">
-            导入 TXT</button
-          >。</template
-        >
-      </div>
-      <div v-else class="lore-mobile-bookshelf">
-        <button
-          v-for="book in tree.books"
-          :key="book.relPath"
-          type="button"
-          class="lore-mobile-book-card"
-          @click="emit('openBook', book)"
-        >
-          <span class="lore-mobile-book-cover">{{ book.name.slice(0, 1) }}</span>
-          <span class="lore-mobile-book-meta">
+    <section
+      id="lore-library-books"
+      role="tabpanel"
+      aria-labelledby="lore-library-books-tab"
+      :hidden="section !== 'books'"
+    >
+      <ul
+        v-if="section === 'books' && tree?.books.length"
+        class="lore-mobile-bookshelf"
+        aria-label="书籍"
+      >
+        <li v-for="book in tree.books" :key="book.relPath">
+          <button type="button" class="lore-mobile-book-row" @click="emit('openBook', book)">
             <span class="lore-mobile-book-name">{{ book.name }}</span>
             <span class="lore-mobile-book-count">{{ bookChapterCount(book) }} 章</span>
-          </span>
-        </button>
+          </button>
+        </li>
+      </ul>
+      <div v-else-if="section === 'books'" class="lore-library-empty">
+        <p>暂无书籍</p>
+        <div v-if="!allowed" class="lore-library-empty-actions">
+          <UiButton variant="primary" :disabled="busy || loading" @click="emit('newBook')"
+            >新建书</UiButton
+          >
+          <UiButton variant="ghost" :disabled="busy || loading" @click="emit('importBook')"
+            >导入 TXT</UiButton
+          >
+        </div>
       </div>
     </section>
-
-    <section class="lore-mobile-section">
-      <div class="lore-mobile-section-head">
-        <h2>文档</h2>
-        <button
-          v-if="!allowed || allowed['']?.includes('new-document')"
-          type="button"
-          class="lore-link-button"
-          @click="emit('newDocument')"
-        >
-          新建文档
-        </button>
+    <section
+      id="lore-library-documents"
+      role="tabpanel"
+      aria-labelledby="lore-library-documents-tab"
+      :hidden="section !== 'documents'"
+    >
+      <MobileFileList
+        v-if="section === 'documents' && tree && hasFiles"
+        :entries="tree"
+        :allowed="allowed"
+        @open-folder="emit('openFolder', $event)"
+        @open-document="emit('openDocument', $event)"
+        @action="emit('action', $event)"
+      />
+      <div v-else-if="section === 'documents'" class="lore-library-empty">
+        <p>暂无文档</p>
+        <div v-if="canCreateDocument || canCreateFolder" class="lore-library-empty-actions">
+          <UiButton
+            v-if="canCreateDocument"
+            variant="primary"
+            :disabled="busy || loading"
+            @click="emit('newDocument')"
+            >新建文档</UiButton
+          >
+          <UiButton
+            v-if="!allowed"
+            variant="ghost"
+            :disabled="busy || loading"
+            @click="emit('importDocument')"
+            >导入文档</UiButton
+          >
+          <UiButton
+            v-if="canCreateFolder"
+            :variant="canCreateDocument ? 'secondary' : 'primary'"
+            :disabled="busy || loading"
+            @click="emit('newDirectory')"
+            >新建目录</UiButton
+          >
+        </div>
       </div>
-      <div
-        v-if="!tree || (tree.directories.length === 0 && tree.documents.length === 0)"
-        class="lore-mobile-empty"
-      >
-        还没有普通目录或文档。
-        <button
-          v-if="!allowed || allowed['']?.includes('new-document')"
-          type="button"
-          class="lore-link-button"
-          @click="emit('newDocument')"
-        >
-          新建文档
-        </button>
-        <template v-if="!allowed"
-          >或
-          <button type="button" class="lore-link-button" @click="emit('importDocument')">
-            导入文档</button
-          >。</template
-        >
-      </div>
-      <ul v-else class="lore-mobile-doc-list">
-        <MobileEntryRow
-          v-for="folder in tree.directories"
-          :key="folder.relPath"
-          :label="folder.name"
-          icon="folder"
-          :action-label="hasActions(allowed, folder.relPath) ? '更多操作' : ''"
-          :action-title="`更多操作：${folder.name}`"
-          @select="emit('openFolder', folder)"
-          @action="folderAction(folder)"
-        />
-        <MobileEntryRow
-          v-for="document in tree.documents"
-          :key="document.relPath"
-          :label="document.title"
-          icon="file-text"
-          :action-label="hasActions(allowed, document.relPath) ? '更多操作' : ''"
-          :action-title="`更多操作：${document.title}`"
-          @select="emit('openDocument', document)"
-          @action="documentAction(document)"
-        />
-      </ul>
     </section>
     <SlotList name="library.page.sections" :slot-props="librarySlotProps" />
   </main>
@@ -200,19 +209,30 @@ function documentAction(document: DocumentSummary): void {
 
 <style scoped>
 .lore-scan-notices {
-  color: var(--lore-on-secondary-container);
-  background: var(--lore-secondary-container);
-  border-radius: var(--lore-radius-md);
-  padding: 12px;
-  margin: 8px 0;
+  margin: 0 0 8px;
+  padding: 0;
+  border-bottom: 1px solid var(--lore-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--lore-on-surface-variant);
+  font-size: var(--lore-font-size-lg);
   overflow-wrap: anywhere;
 }
-.lore-scan-notices ul {
-  padding-inline-start: 1.25em;
-  max-height: 26dvh;
-  overflow: auto;
+.lore-scan-notices summary {
+  min-height: var(--lore-library-target);
+  padding: 12px 0;
+  color: color-mix(in srgb, var(--lore-warning) 82%, var(--lore-on-surface));
+  font-weight: 600;
+  cursor: pointer;
 }
-.lore-scan-notices li {
+.lore-scan-notices ul {
+  margin: 0;
+  padding: 0 0 12px 1.25em;
+  max-height: 24dvh;
+  overflow: auto;
+  line-height: 1.6;
+}
+.lore-scan-notices li + li {
   margin-block-start: 8px;
 }
 </style>

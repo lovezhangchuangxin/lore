@@ -1,9 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { DIALOGUE_CHAPTER, FIRST_CHAPTER_CONTENT, installTauriMock } from "./fixtures/tauri-mock";
+import {
+  DIALOGUE_CHAPTER,
+  FIRST_CHAPTER_CONTENT,
+  FIRST_VAULT,
+  installTauriMock,
+} from "./fixtures/tauri-mock";
 import {
   chooseMockVault,
   listedMods,
+  mobileBooks,
+  mockEmit,
   mockState,
   reloadMod,
   runtimeErrors,
@@ -168,6 +175,65 @@ test("原版模式保留官方 Mod，挂起并恢复第三方 Mod", async ({ pag
   await expect(page.locator(".lore-mod-word-count-status")).toContainText("目标 ·");
 });
 
+test.describe("移动端书库 Mod", () => {
+  test.use({
+    userAgent: "Android 14",
+    isMobile: true,
+    hasTouch: true,
+    viewport: { width: 360, height: 740 },
+  });
+
+  test("两栏共享书库区块，更多操作保留顶栏扩展与辅助面板", async ({ page }) => {
+    await installTauriMock(page);
+    await installTestMod(page, {
+      id: "e2e-library",
+      version: "1.0.0",
+      packageJson: {
+        name: "e2e-library",
+        version: "1.0.0",
+        lore: { mod: { displayName: { "zh-CN": "书库扩展" }, engines: { lore: "^0.1.0" } } },
+      },
+      script: `globalThis.__LORE_MOD_LOADER__.register({
+        id: "e2e-library",
+        factory: (require) => {
+          const { h, ref } = require("vue");
+          const count = ref(0);
+          return {
+            name: "e2e-library", inject: ["slots"],
+            apply(ctx) {
+              ctx.slots.register({ name: "library.page.sections", id: "library-section",
+                value: ({ vaultPath }) => h("p", { class: "test-library" }, vaultPath + " · " + count.value) });
+              ctx.slots.register({ name: "shell.topbar.actions", id: "library-action",
+                value: ({ shell }) => h("button", { onClick: () => count.value++ }, "书库扩展 " + shell) });
+            },
+          };
+        },
+      });`,
+    });
+    await chooseMockVault(page);
+    const section = page.locator("main .test-library");
+    await expect(section).toHaveText(FIRST_VAULT + " · 0");
+    await page.getByRole("tab", { name: "文档" }).tap();
+    const more = page.getByRole("button", { name: "书库更多操作" });
+    await more.tap();
+    const action = page.getByRole("dialog").getByRole("button", { name: "书库扩展 mobile" });
+    await action.tap();
+    await expect(section).toHaveText(FIRST_VAULT + " · 1");
+    await setVanilla(page, true);
+    await expect(section).toHaveCount(0);
+    await expect(action).toHaveCount(0);
+    await setVanilla(page, false);
+    await expect(section).toHaveCount(1);
+    await expect(action).toHaveCount(1);
+    await page.getByRole("button", { name: "辅助面板" }).tap();
+    await expect(page.getByRole("dialog", { name: "辅助面板" })).toContainText("当前章节字数");
+    await mockEmit(page, "backButton");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(more).toBeFocused();
+    expect(await runtimeErrors(page)).toEqual([]);
+  });
+});
+
 test.describe("Android EditContext", () => {
   test.use({
     userAgent:
@@ -203,7 +269,7 @@ test.describe("Android EditContext", () => {
       });`,
     });
     await chooseMockVault(page);
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     const content = page.locator(".cm-content");
     await expect(content).toHaveAttribute("contenteditable", "false");

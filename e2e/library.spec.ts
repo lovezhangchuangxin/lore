@@ -9,6 +9,7 @@ import {
   chooseSidebarMenu,
   externalEdit,
   failNextCommand,
+  mobileBooks,
   mockEmit,
   mockState,
   queueDialogPaths,
@@ -387,15 +388,118 @@ test.describe("移动端文件操作", () => {
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36",
   });
 
+  test("空书库直接导入 TXT，创建目录成功才转到文档，空目录内可直接新建文档", async ({ page }) => {
+    await openEmptyVault(page);
+    const add = page.getByRole("button", { name: "新建或导入" });
+    await expect(add).toHaveCount(0);
+    await queueDialogPaths(page, ["/mock/夜行.txt"]);
+    await page.getByRole("button", { name: "导入 TXT", exact: true }).click();
+    const prompt = page.getByRole("dialog", { name: "导入 TXT 为书" });
+    await expect(prompt.getByLabel("书名")).toHaveValue("夜行");
+    await prompt.getByRole("button", { name: "导入" }).click();
+    const report = page.getByRole("dialog", { name: "导入完成" });
+    await expect(report).toContainText("共 3 章，1 卷");
+    await report.getByRole("button", { name: "知道了" }).click();
+    await expect(mobileBooks(page)).toHaveAccessibleName("夜行 3 章");
+
+    const menu = page.getByRole("dialog", { name: "新建或导入" });
+    await add.click();
+    await expect(menu.getByRole("button", { name: "导入 TXT 为书" })).toBeVisible();
+    await menu.getByRole("button", { name: "新建书" }).click();
+    await expect(page.getByLabel("书名")).toBeFocused();
+    await mockEmit(page, "backButton");
+    await expect(add).toBeFocused();
+    await add.click();
+    await menu.getByRole("button", { name: "新建目录" }).click();
+    await mockEmit(page, "backButton");
+    await expect(page.getByRole("tab", { name: "书籍", selected: true })).toBeVisible();
+    expect((await mockState(page)).mutations).toHaveLength(1);
+
+    await add.click();
+    await menu.getByRole("button", { name: "新建目录" }).click();
+    await fillPrompt(page, "新建目录", "目录名", "资料");
+    await expect(page.getByRole("tab", { name: "文档", selected: true })).toBeVisible();
+    await page.getByRole("button", { name: "资料", exact: true }).click();
+    await page.getByRole("button", { name: "新建文档" }).click();
+    await fillPrompt(page, "新建文档", "文档名", "港口地图");
+    await expect(page.locator(".cm-content")).toBeVisible();
+    expect((await mockState(page)).mutations.at(-1)).toEqual({
+      kind: "createDocument",
+      parentRelPath: "资料",
+      title: "港口地图",
+    });
+    await page.getByRole("button", { name: "返回上一页" }).click();
+    await expect(page.getByRole("button", { name: "港口地图", exact: true })).toBeVisible();
+    await mockEmit(page, "backButton");
+    await expect(page.getByRole("tab", { name: "文档", selected: true })).toBeVisible();
+  });
+
+  test("Android 选择器返回的文档 ID 不作文件名，取消不写入，确认后按原 URI 导入", async ({
+    page,
+  }) => {
+    await openEmptyVault(page);
+    const txt = "content://provider/document/document%3A123";
+    const note = "content://provider/document/document%3A456";
+    await queueDialogPaths(page, [txt, note, note]);
+    await page.getByRole("button", { name: "导入 TXT", exact: true }).click();
+    await expect(page.getByLabel("书名")).toHaveValue("");
+    await fillPrompt(page, "导入 TXT 为书", "书名", "归航记");
+    await page.getByRole("button", { name: "知道了" }).click();
+    await expect(mobileBooks(page)).toHaveAccessibleName("归航记 3 章");
+    await page.getByRole("tab", { name: "文档" }).click();
+    const select = page.getByRole("button", { name: "导入文档", exact: true });
+    await select.click();
+    const field = page.getByLabel("文档名");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("");
+    await expect(page.getByRole("button", { name: "导入", exact: true })).toBeDisabled();
+    await mockEmit(page, "backButton");
+    await expect(select).toBeFocused();
+    expect((await mockState(page)).mutations).toEqual([
+      { kind: "importBook", sourcePath: txt, name: "归航记" },
+    ]);
+    await select.click();
+    await fillPrompt(page, "导入文档", "文档名", "北岸地图");
+    await confirmDocumentImport(page);
+    expect((await mockState(page)).mutations.at(-1)).toEqual({
+      kind: "importDocument",
+      sourcePath: note,
+      parentRelPath: null,
+      name: "北岸地图",
+    });
+    await page.getByRole("button", { name: "返回上一页" }).click();
+    await expect(page.getByRole("button", { name: "北岸地图", exact: true })).toBeVisible();
+  });
+
+  test("纯文档库优先显示文档，从菜单新建书后显示书籍", async ({ page }) => {
+    await installTauriMock(page, {
+      vaultTree: {
+        books: [],
+        documents: [{ title: "笔记", fileName: "笔记.md", relPath: "笔记.md" }],
+      },
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "选择书库文件夹" }).click();
+    await expect(page.getByRole("tab", { name: "文档", selected: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "笔记", exact: true })).toBeVisible();
+    const add = page.getByRole("button", { name: "新建或导入" });
+    await add.click();
+    await mockEmit(page, "backButton");
+    await expect(add).toBeFocused();
+    expect((await mockState(page)).appExited).toBe(0);
+    await add.click();
+    await page.getByRole("button", { name: "新建书", exact: true }).click();
+    await fillPrompt(page, "新建书", "书名", "长夜");
+    await expect(page.getByRole("tab", { name: "书籍", selected: true })).toBeVisible();
+    await expect(mobileBooks(page)).toHaveAccessibleName("长夜 0 章");
+  });
+
   test("新建、导入、编辑文档、重命名与删除", async ({ page }) => {
     await openEmptyVault(page);
-    await page.getByRole("button", { name: "新建或导入" }).click();
-    await page
-      .getByRole("dialog", { name: "新建或导入" })
-      .getByRole("button", { name: "新建书" })
-      .click();
+    await expect(page.getByRole("button", { name: "新建或导入" })).toHaveCount(0);
+    await page.getByRole("button", { name: "新建书", exact: true }).click();
     await fillPrompt(page, "新建书", "书名", "夜行");
-    await expect(page.locator(".lore-mobile-book-card")).toContainText("夜行");
+    await expect(mobileBooks(page)).toContainText("夜行");
 
     await queueDialogPaths(page, ["/mock/手机笔记.md"]);
     await page.getByRole("button", { name: "新建或导入" }).click();
@@ -445,27 +549,22 @@ test.describe("移动端文件操作", () => {
   test("移动端取消导入不改变书库", async ({ page }) => {
     await openEmptyVault(page);
     await queueDialogPaths(page, [null]);
-    await page.getByRole("button", { name: "新建或导入" }).click();
-    await page
-      .getByRole("dialog", { name: "新建或导入" })
-      .getByRole("button", { name: "导入 TXT / Markdown 为文档" })
-      .click();
+    await page.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "导入文档", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "导入完成" })).toHaveCount(0);
     await expect.poll(async () => (await mockState(page)).dialogPaths.length).toBe(0);
     expect(
       (await mockState(page)).mutations.filter((change) => change.kind === "importDocument"),
     ).toHaveLength(0);
+    await expect(page.getByRole("tab", { name: "文档", selected: true })).toBeVisible();
     await expect(page.locator(".lore-mobile-row")).toHaveCount(0);
   });
 
   test("删除当前文档后返回键直接退出，不会吞掉一次返回", async ({ page }) => {
     await openEmptyVault(page);
     await queueDialogPaths(page, ["/mock/临时文档.md"]);
-    await page.getByRole("button", { name: "新建或导入" }).click();
-    await page
-      .getByRole("dialog", { name: "新建或导入" })
-      .getByRole("button", { name: "导入 TXT / Markdown 为文档" })
-      .click();
+    await page.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "导入文档", exact: true }).click();
     const report = page.getByRole("dialog", { name: "导入完成" });
     await expect(report).toBeVisible();
     await report.getByRole("button", { name: "知道了" }).click();
@@ -479,7 +578,8 @@ test.describe("移动端文件操作", () => {
       .getByRole("dialog", { name: "删除文档" })
       .getByRole("button", { name: "删除", exact: true })
       .click();
-    await expect(page.getByRole("heading", { name: "书籍" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "书籍" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "文档", selected: true })).toBeVisible();
     await mockEmit(page, "backButton");
     await expect.poll(async () => (await mockState(page)).appExited).toBe(1);
   });
@@ -487,11 +587,8 @@ test.describe("移动端文件操作", () => {
   test("文档间切换标签不会堆积返回栈，返回一次回书库", async ({ page }) => {
     await openEmptyVault(page);
     await queueDialogPaths(page, ["/mock/甲.md", "/mock/乙.md"]);
-    await page.getByRole("button", { name: "新建或导入" }).click();
-    await page
-      .getByRole("dialog", { name: "新建或导入" })
-      .getByRole("button", { name: "导入 TXT / Markdown 为文档" })
-      .click();
+    await page.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "导入文档", exact: true }).click();
     let report = page.getByRole("dialog", { name: "导入完成" });
     await report.getByRole("button", { name: "知道了" }).click();
     await page.getByRole("button", { name: "返回上一页" }).click();
@@ -509,23 +606,22 @@ test.describe("移动端文件操作", () => {
     await sheet.getByRole("button", { name: "甲", exact: true }).click();
     await expect(page.locator(".lore-mobile-topbar-title")).toHaveText("甲");
     await page.getByRole("button", { name: "返回上一页" }).click();
-    await expect(page.getByRole("heading", { name: "书籍" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "书籍" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "文档", selected: true })).toBeVisible();
   });
 
   test("重命名当前目录后仍停留在目录页，返回一次回书库", async ({ page }) => {
     await openEmptyVault(page);
-    await page.getByRole("button", { name: "新建或导入" }).click();
-    await page
-      .getByRole("dialog", { name: "新建或导入" })
-      .getByRole("button", { name: "新建目录" })
-      .click();
+    await page.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "新建目录", exact: true }).click();
     await fillPrompt(page, "新建目录", "目录名", "设定");
     await page
       .locator(".lore-mobile-row")
       .filter({ hasText: "设定" })
       .getByRole("button", { name: "设定", exact: true })
       .click();
-    await expect(page.getByRole("heading", { name: "目录" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "设定" })).toBeVisible();
+    await expect(page.getByText("空目录")).toBeVisible();
     await page.getByRole("button", { name: "更多操作" }).click();
     await page
       .getByRole("dialog", { name: "操作：设定" })
@@ -535,7 +631,8 @@ test.describe("移动端文件操作", () => {
     await expect(page.locator(".lore-mobile-topbar-title")).toHaveText("资料");
     await expect(page.getByRole("button", { name: "返回上一级" })).toBeVisible();
     await mockEmit(page, "backButton");
-    await expect(page.getByRole("heading", { name: "书籍" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "书籍" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "文档", selected: true })).toBeVisible();
     expect((await mockState(page)).appExited).toBe(0);
   });
 });

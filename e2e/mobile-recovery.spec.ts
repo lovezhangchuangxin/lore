@@ -1,7 +1,14 @@
 import { expect, test } from "@playwright/test";
 
 import { DEFAULT_VAULT_TREE, installTauriMock } from "./fixtures/tauri-mock";
-import { failNextCommand, mockEmit, mockState, seedRecovery, setNextVault } from "./helpers";
+import {
+  failNextCommand,
+  mockEmit,
+  mockState,
+  seedRecovery,
+  setNextVault,
+  mobileBooks,
+} from "./helpers";
 
 test.describe("移动端本机恢复中心", () => {
   test.use({
@@ -22,13 +29,17 @@ test.describe("移动端本机恢复中心", () => {
     await page.goto("/");
     await setNextVault(page, "content://provider/tree/actions");
     await page.getByRole("button", { name: "选择书库文件夹" }).click();
-    await expect(page.locator(".lore-mobile-book-card")).toBeVisible();
+    await expect(mobileBooks(page)).toBeVisible();
     await expect(page.getByText(/新建书|导入|新建文档/)).toHaveCount(0);
     await page.getByRole("button", { name: "新建", exact: true }).click();
     await expect(page.getByRole("button", { name: "新建目录" })).toBeVisible();
     await expect(page.getByText(/导入|新建文档/)).toHaveCount(0);
     await mockEmit(page, "backButton");
-    await page.locator(".lore-mobile-book-card").click();
+    await page.getByRole("tab", { name: "文档" }).click();
+    await expect(page.getByRole("button", { name: "新建目录" })).toBeVisible();
+    await expect(page.getByText(/导入|新建文档|新建书/)).toHaveCount(0);
+    await page.getByRole("tab", { name: "书籍" }).click();
+    await mobileBooks(page).click();
     await expect(page.getByRole("button", { name: /更多操作/ })).toHaveCount(0);
     await page.getByRole("button", { name: "书操作" }).click();
     await expect(page.getByText("新建文档", { exact: true })).toBeVisible();
@@ -45,7 +56,7 @@ test.describe("移动端本机恢复中心", () => {
     await page.goto("/");
     await setNextVault(page, "content://test/tree/old");
     await page.getByRole("button", { name: "选择书库文件夹" }).click();
-    await expect(page.locator(".lore-mobile-book-card")).toBeVisible();
+    await expect(mobileBooks(page)).toBeVisible();
     await page.evaluate(() => {
       const host = (
         window as unknown as {
@@ -359,10 +370,14 @@ test.describe("移动端本机恢复中心", () => {
     expect(state.calls).not.toContain("clear_recovery");
     await page.getByRole("button", { name: "选择书库文件夹" }).click();
     await expect(page.getByText("示例书", { exact: true })).toBeVisible();
+    const more = page.getByRole("button", { name: "书库更多操作" });
+    await more.click();
+    await expect(open).toBeInViewport({ ratio: 1 });
     await open.click();
     await expect(dialog).toContainText("失联的文档");
     await mockEmit(page, "backButton");
     await expect(dialog).toHaveCount(0);
+    await expect(more).toBeFocused();
     expect((await mockState(page)).appExited).toBe(0);
   });
 });

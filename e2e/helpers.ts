@@ -83,6 +83,10 @@ export async function chooseMockVault(
   await expect(page.getByText(bookName, { exact: true })).toBeVisible();
 }
 
+export function mobileBooks(page: Page) {
+  return page.getByRole("list", { name: "书籍", exact: true }).getByRole("button");
+}
+
 export function tab(page: Page, title: string) {
   return page.locator(".lore-tab").filter({ hasText: title });
 }

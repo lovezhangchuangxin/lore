@@ -91,7 +91,8 @@ const { modWarning } = runtime;
 const panelEntries = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.panels");
 const activePanel = ref<string | null>(null);
 const panelSheetOpen = ref(false);
-const rootMenuOpen = ref(false);
+const rootMenu = ref<"create" | "more" | null>(null);
+const librarySection = ref<"books" | "documents">("books");
 const recoveryOpen = ref(false);
 const recoverySheet = ref<{ back(): void } | null>(null);
 const actionTarget = ref<EntryTarget | null>(null);
@@ -114,11 +115,14 @@ const {
   performAction,
 } = useEntryActions(workbench, {
   closeMenu: () => {
-    rootMenuOpen.value = false;
+    rootMenu.value = null;
   },
   hideKeyboard,
   openCreatedDocument,
   openCreatedChapter,
+  // Android picker IDs and native import cache names are not user-facing filenames.
+  needsImportName: (source) =>
+    source.startsWith("content://") && (showLibrary.value || screen.value.name === "folder"),
 });
 
 watch(panelEntries, (entries) => {
@@ -156,6 +160,40 @@ function restoreActiveDraft(): void {
 }
 
 const allowed = computed(() => (localRecovery ? (tree.value?.safActions ?? {}) : undefined));
+
+// A library section is a filter on the root page, never a new back-stack entry.
+watch(
+  vaultPath,
+  () => {
+    const root = tree.value;
+    librarySection.value =
+      root &&
+      !root.books.length &&
+      (root.documents.length || root.directories.length || localRecovery)
+        ? "documents"
+        : "books";
+  },
+  { immediate: true },
+);
+
+// Reveal a newly created root item only once it appears in the committed tree.
+watch(
+  () => {
+    const path = workbench.lastCreatedPath.value;
+    const root = tree.value;
+    if (!root || !path || path.includes("/")) return;
+    if (root.books.some((book) => book.relPath === path)) return "books";
+    if (
+      root.directories.some((folder) => folder.relPath === path) ||
+      root.documents.some((doc) => doc.relPath === path)
+    )
+      return "documents";
+  },
+  (section) => {
+    if (section) librarySection.value = section;
+  },
+);
+
 const actionItems = computed<readonly EntryAction[]>(() =>
   actionTarget.value ? actionsFor(actionTarget.value, allowed.value) : [],
 );
@@ -240,8 +278,8 @@ function handleBack(): void {
     clearImportReport();
     return;
   }
-  if (rootMenuOpen.value) {
-    rootMenuOpen.value = false;
+  if (rootMenu.value) {
+    rootMenu.value = null;
     return;
   }
   if (panelSheetOpen.value) {
@@ -322,21 +360,20 @@ onBeforeUnmount(() => {
     </WelcomeView>
 
     <MobileLibraryView
-      :allowed="allowed"
       v-else-if="showLibrary"
+      v-model:section="librarySection"
+      :allowed="allowed"
       :tree="tree"
       :vault-path="vaultPath"
       :busy="busy"
       :loading="loading"
-      :has-panels="panelEntries.length > 0"
       :has-local-recovery="!!localRecovery"
       @open-local-recovery="recoveryOpen = true"
-      @open-root-menu="rootMenuOpen = true"
-      @choose-vault="chooseVault"
-      @toggle-panel="togglePanelSheet"
+      @open-root-menu="rootMenu = $event"
       @new-book="newBook"
       @import-book="importBookAtRoot"
       @new-document="newDocument(null)"
+      @new-directory="newDirectory(null)"
       @import-document="importDocumentInto(null)"
       @open-book="openBook"
       @open-folder="openFolder"
@@ -357,13 +394,15 @@ onBeforeUnmount(() => {
     />
 
     <MobileFolderView
-      :allowed="allowed"
       v-else-if="screen.name === 'folder' && selectedFolder"
+      :allowed="allowed"
+      :busy="loading || busy"
       :folder="selectedFolder"
       @back="goBack"
       @open-folder="openFolder"
       @open-document="openDocument"
       @action="openTarget"
+      @create="performAction"
     />
 
     <MobileChapterView
@@ -414,14 +453,21 @@ onBeforeUnmount(() => {
     />
 
     <MobileRootMenuSheet
+      v-if="rootMenu"
+      :menu="rootMenu"
       :allowed="allowed"
-      v-if="rootMenuOpen"
+      :busy="loading || busy"
+      :has-panels="panelEntries.length > 0"
+      :has-local-recovery="!!localRecovery"
+      @choose-vault="chooseVault"
+      @open-local-recovery="recoveryOpen = true"
+      @toggle-panel="togglePanelSheet"
       @new-book="newBook"
       @new-document="newDocument(null)"
       @new-directory="newDirectory(null)"
       @import-book="importBookAtRoot"
       @import-document="importDocumentInto(null)"
-      @close="rootMenuOpen = false"
+      @close="rootMenu = null"
     />
 
     <MobilePanelSheet

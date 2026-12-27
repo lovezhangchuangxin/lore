@@ -72,4 +72,28 @@ describe("shared workbench entry actions", () => {
     expect(store.activeId.value).toBe("修订.md");
     expect(openCreatedDocument).toHaveBeenCalledOnce();
   });
+
+  it("keeps an Android document's URI and parent across name conflicts without reopening the picker", async () => {
+    const { store, host } = setup({ shellKind: "mobile" });
+    await store.chooseVault();
+    const source = "content://provider/document/opaque%3A523";
+    const pick = vi.spyOn(store, "pickImportFile").mockResolvedValue(source);
+    const mutate = vi.spyOn(host.storage, "mutate").mockResolvedValue(rejected("文件已存在"));
+    const entries = useEntryActions(store, { needsImportName: () => true });
+    await entries.importDocumentInto("设定");
+    expect(entries.prompt.value?.initial).toBe("");
+    expect(mutate).not.toHaveBeenCalled();
+    await entries.submitPrompt("地图");
+    expect(entries.prompt.value).not.toBeNull();
+    await entries.submitPrompt("地图修订版");
+    expect(pick).toHaveBeenCalledOnce();
+    expect(mutate.mock.calls.map(([change]) => change)).toEqual(
+      ["地图", "地图修订版"].map((name) => ({
+        kind: "importDocument",
+        parentRelPath: "设定",
+        sourcePath: source,
+        name,
+      })),
+    );
+  });
 });

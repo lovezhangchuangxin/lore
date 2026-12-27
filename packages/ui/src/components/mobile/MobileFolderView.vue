@@ -1,92 +1,65 @@
 <script setup lang="ts">
-import type { SafActions } from "@loreapp/host";
 import { computed } from "vue";
 
-import type { DirectorySummary, DocumentSummary } from "@loreapp/host";
+import type { DirectorySummary, DocumentSummary, SafActions } from "@loreapp/host";
 
-import {
-  hasActions,
-  directoryTarget,
-  documentTarget,
-  type EntryTarget,
-} from "../../workbench/actions";
-import { pathBasename } from "../../workbench/tree";
-import MobileEntryRow from "./MobileEntryRow.vue";
+import { actionsFor, directoryTarget, type EntryTarget } from "../../workbench/actions";
+import MobileFileList from "./MobileFileList.vue";
 import MobileTopbar from "./MobileTopbar.vue";
+import UiButton from "../ui/UiButton.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
-const props = defineProps<{ allowed?: SafActions; folder: DirectorySummary }>();
-
+const props = defineProps<{ allowed?: SafActions; folder: DirectorySummary; busy: boolean }>();
 const emit = defineEmits<{
   back: [];
   openFolder: [folder: DirectorySummary];
   openDocument: [document: DocumentSummary];
   action: [target: EntryTarget];
+  create: [target: EntryTarget, id: string];
 }>();
-
-const title = computed(() => pathBasename(props.folder.relPath));
-const isEmpty = computed(
-  () => props.folder.directories.length === 0 && props.folder.documents.length === 0,
+const target = computed(() => directoryTarget(props.folder));
+const actions = computed(() => actionsFor(target.value, props.allowed));
+const create = computed(() =>
+  actions.value.find(({ id }) => id === "new-document" || id === "new-directory"),
 );
-
-function emitFolderAction(folder: DirectorySummary): void {
-  emit("action", directoryTarget(folder));
-}
-
-function emitDocumentAction(document: DocumentSummary): void {
-  emit("action", documentTarget(document));
-}
 </script>
 
 <template>
-  <MobileTopbar :title="title" back-label="返回上一级" @back="emit('back')">
+  <MobileTopbar
+    class="lore-folder-topbar"
+    :title="folder.name"
+    back-label="返回上一级"
+    @back="emit('back')"
+  >
     <UiIconButton
-      v-if="hasActions(allowed, folder.relPath)"
+      v-if="actions.length"
       label="更多操作"
-      :title="`更多操作：${folder.name}`"
-      @click="emit('action', directoryTarget(folder))"
+      :title="'更多操作：' + folder.name"
+      @click="emit('action', target)"
     >
-      <UiIcon name="more-horizontal" :size="19" />
+      <UiIcon name="more-horizontal" :size="23" />
     </UiIconButton>
   </MobileTopbar>
-
-  <main class="lore-mobile-page">
-    <section class="lore-mobile-section">
-      <div class="lore-mobile-section-head"><h2>目录</h2></div>
-      <div v-if="isEmpty" class="lore-mobile-empty">
-        这个目录还是空的。
-        <button
-          v-if="!allowed || allowed[folder.relPath]?.includes('new-document')"
-          type="button"
-          class="lore-link-button"
-          @click="emit('action', directoryTarget(folder))"
-        >
-          新建内容
-        </button>
-      </div>
-      <ul v-else class="lore-mobile-doc-list">
-        <MobileEntryRow
-          v-for="child in folder.directories"
-          :key="child.relPath"
-          :label="child.name"
-          icon="folder"
-          :action-label="hasActions(allowed, child.relPath) ? '更多操作' : ''"
-          :action-title="`更多操作：${child.name}`"
-          @select="emit('openFolder', child)"
-          @action="emitFolderAction(child)"
-        />
-        <MobileEntryRow
-          v-for="document in folder.documents"
-          :key="document.relPath"
-          :label="document.title"
-          icon="file-text"
-          :action-label="hasActions(allowed, document.relPath) ? '更多操作' : ''"
-          :action-title="`更多操作：${document.title}`"
-          @select="emit('openDocument', document)"
-          @action="emitDocumentAction(document)"
-        />
-      </ul>
-    </section>
+  <main class="lore-mobile-page lore-library-page">
+    <MobileFileList
+      v-if="folder.directories.length || folder.documents.length"
+      :entries="folder"
+      :allowed="allowed"
+      @open-folder="emit('openFolder', $event)"
+      @open-document="emit('openDocument', $event)"
+      @action="emit('action', $event)"
+    />
+    <div v-else class="lore-library-empty">
+      <p>空目录</p>
+      <UiButton
+        v-if="create"
+        variant="primary"
+        :disabled="busy"
+        @click="emit('create', target, create.id)"
+      >
+        {{ create.label }}
+      </UiButton>
+    </div>
   </main>
 </template>

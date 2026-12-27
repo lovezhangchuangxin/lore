@@ -20,6 +20,7 @@ import {
   seedRecovery,
   storedRecoveryLogs,
   tab,
+  mobileBooks,
 } from "./helpers";
 
 test("启动时恢复日志提示来源设备与时间，恢复后按正常流程保存", async ({ page }) => {
@@ -545,8 +546,11 @@ test.describe("移动端前台重扫与恢复提示", () => {
   test("前台重扫更新干净的章节，组字时等待提交并保留冲突草稿", async ({ page }) => {
     await installTauriMock(page);
     await chooseMockVault(page);
+    await page.getByRole("button", { name: "书库更多操作" }).click();
+    await expect(page.getByRole("button", { name: "书库恢复" })).toBeVisible();
     await expect(page.getByRole("button", { name: "本机恢复中心" })).toHaveCount(0);
-    await page.locator(".lore-mobile-book-card").click();
+    await mockEmit(page, "backButton");
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     const content = page.locator(".cm-content");
     await expect(content).toContainText("正文第一行。");
@@ -593,7 +597,7 @@ test.describe("移动端前台重扫与恢复提示", () => {
       content: "移动端恢复内容",
       deviceName: "手机",
     });
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     const dialog = page.getByRole("dialog", { name: "发现未保存的恢复日志" });
     await expect(dialog).toBeVisible();
@@ -615,7 +619,7 @@ test.describe("移动端前台重扫与恢复提示", () => {
       content: "移动端稍后处理草稿",
       deviceName: "手机",
     });
-    await page.locator(".lore-mobile-book-card").click();
+    await mobileBooks(page).click();
     await page.getByRole("button", { name: "继续写作" }).click();
     const dialog = page.getByRole("dialog", { name: "发现未保存的恢复日志" });
     await expect(dialog).toBeVisible();

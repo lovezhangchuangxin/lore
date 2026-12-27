@@ -9,6 +9,7 @@ import { sourceStem } from "./format";
 import { useEntryDialogs } from "./useEntryDialogs";
 
 interface EntryNavigation {
+  needsImportName?(source: string): boolean;
   closeMenu?(): void;
   hideKeyboard?(): void;
   openCreatedDocument?(): void;
@@ -84,7 +85,12 @@ export function useEntryActions(
     const source = await store.pickImportFile("book");
     if (source === null) return;
     prompt(
-      { title: "导入 TXT 为书", label: "书名", initial: sourceStem(source), confirmLabel: "导入" },
+      {
+        title: "导入 TXT 为书",
+        label: "书名",
+        initial: navigation.needsImportName?.(source) ? "" : sourceStem(source),
+        confirmLabel: "导入",
+      },
       (name) => store.importBook(source, name),
     );
   }
@@ -92,7 +98,14 @@ export function useEntryActions(
   async function importDocumentInto(parent: string | null) {
     navigation.closeMenu?.();
     const source = await store.pickImportFile("document");
-    if (source !== null) await store.importDocument(source, parent, null);
+    if (source === null) return;
+    if (navigation.needsImportName?.(source)) {
+      prompt({ title: "导入文档", label: "文档名", initial: "", confirmLabel: "导入" }, (name) =>
+        store.importDocument(source, parent, name),
+      );
+      return;
+    }
+    await store.importDocument(source, parent, null);
   }
 
   async function performAction(target: EntryTarget, id: string) {

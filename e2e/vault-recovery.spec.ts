@@ -38,10 +38,8 @@ async function openRecovery(page: Page, trigger = "书库恢复") {
 
 async function submitNewDocument(page: Page, title: string, mobile = false) {
   if (mobile) {
-    await page
-      .locator(".lore-mobile-section-head")
-      .getByRole("button", { name: "新建文档" })
-      .click();
+    await expect(page.getByRole("tab", { name: "文档", selected: true })).toBeVisible();
+    await page.getByRole("button", { name: "新建文档", exact: true }).click();
   } else await chooseSidebarMenu(page, "新建", "新建文档");
   const dialog = page.getByRole("dialog", { name: "新建文档" });
   await dialog.getByLabel("文档名").fill(title);
@@ -568,8 +566,12 @@ test.describe("手机恢复入口", () => {
       });
     }
     await seedRecovery(page, { vaultPath: FIRST_VAULT, relPath: path, content, savedAtMs: 1 });
-    const trigger = page.getByRole("button", { name: "书库恢复", exact: true });
+    const trigger = page.getByRole("button", { name: "书库更多操作", exact: true });
     await expect(trigger).toBeInViewport({ ratio: 1 });
+    await trigger.click();
+    await expect(page.getByRole("button", { name: "书库恢复", exact: true })).toBeInViewport({
+      ratio: 1,
+    });
     const dialog = await openRecovery(page);
     const rows = dialog.getByRole("listitem");
     await expect(rows).toHaveCount(40);
@@ -601,6 +603,7 @@ test.describe("手机恢复入口", () => {
     await expect(trigger).toBeFocused();
     expect((await mockState(page)).appExited).toBe(0);
     await trigger.click();
+    await openRecovery(page);
     await search.fill("结尾");
     await row.click();
     await dialog.getByLabel("新文档名").fill("手机副本");
@@ -626,6 +629,7 @@ test.describe("手机恢复入口", () => {
       content: "仍可核对原件",
     });
     const original = await storedRecoveryLogs(page);
+    await page.getByRole("button", { name: "书库更多操作" }).click();
     const dialog = await openRecovery(page);
     await dialog.getByRole("button", { name: /失联.md/ }).click();
     await dialog.getByLabel("新文档名").fill("独立副本");
@@ -649,6 +653,7 @@ test.describe("手机恢复入口", () => {
     await expect(notice.getByRole("button", { name: "前往核对" })).toBeInViewport({ ratio: 1 });
     await page.reload();
     await expect(notice).toContainText("上次草稿另存未收到完整回执");
+    await page.getByRole("tab", { name: "文档" }).click();
     await expect(page.locator(".lore-mobile-row").filter({ hasText: "独立副本" })).toHaveCount(1);
     await openRecovery(page, "前往核对");
     await expectSheetWithinViewport(dialog);
@@ -676,7 +681,10 @@ test.describe("手机恢复入口", () => {
     await submitNewDocument(page, "SAF 副本", true);
     const notice = page.locator(".lore-review-notice");
     await expect(notice).toContainText("新建文档结果需要核对");
+    await page.getByRole("button", { name: "书库更多操作" }).click();
+    await expect(page.getByRole("button", { name: "本机恢复中心", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "书库恢复", exact: true })).toHaveCount(0);
+    await mockEmit(page, "backButton");
     const open = notice.getByRole("button", { name: "查看本机记录" });
     const check = notice.getByRole("button", { name: "我已核对实际文件" });
     await expect(open).toBeInViewport({ ratio: 1 });
