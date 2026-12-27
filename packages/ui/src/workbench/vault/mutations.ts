@@ -14,7 +14,7 @@ import { errorText } from "../format";
 import { sourceSelection, sourceTitle, withAcceptedVersions } from "./source-selection";
 import { createPendingOperations } from "./pending-operations";
 import type { WorkbenchSessions } from "./sessions";
-import { findVolume, mapPath, pathAffected, pathsOverlap, titleLookup } from "../tree";
+import { mapPath, pathAffected, pathsOverlap, titleLookup } from "../tree";
 import type { AttachedVault, VaultState } from "./state";
 import {
   beginReview,
@@ -195,21 +195,14 @@ export function createVaultActions(deps: VaultActionsDeps) {
         state.expandBook(relPath);
         return true;
       case "createVolume":
-        state.expandBook(change.bookRelPath);
-        return true;
       case "createDirectory":
-        if (
-          change.parentRelPath &&
-          tree?.books.some((book) => book.relPath === change.parentRelPath)
-        )
-          state.expandBook(change.parentRelPath);
+        state.revealAncestors(relPath);
         return true;
-      case "createChapter": {
-        state.expandBook(change.bookRelPath);
-        const target = tree && change.volume && findVolume(tree, change.bookRelPath, change.volume);
-        if (target) state.expandVolume(target.relPath);
+      case "createChapter":
+      case "createDocument":
+      case "importDocument":
+        state.revealAncestors(relPath);
         break;
-      }
       case "rename":
       case "delete":
       case "retitle":
@@ -334,7 +327,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
           if (warning) warnings.push(warning);
           if (source !== null && (effect.kind === "renamed" || effect.kind === "deleted")) {
             destination = effect.kind === "deleted" ? null : relPath;
-            pathChange.value = { from: source, to: destination };
+            state.applyPathChange({ from: source, to: destination });
           }
           if (source === null && effect.kind !== "discarded") lastCreatedPath.value = relPath;
           await refresh(vault, warnings);

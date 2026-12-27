@@ -9,6 +9,7 @@ import {
   chooseSidebarMenu,
   externalEdit,
   failNextCommand,
+  fillPrompt,
   mobileBooks,
   mockEmit,
   mockState,
@@ -33,18 +34,6 @@ async function confirmDocumentImport(page: Page): Promise<void> {
   await expect(editor).toBeFocused();
   await expect(editor.locator(".cm-line")).toHaveText(["**导入正文**", ""]);
   expect((await mockState(page)).saved).toHaveLength(0);
-}
-
-async function fillPrompt(
-  page: Page,
-  dialogName: string,
-  label: string,
-  value: string,
-): Promise<void> {
-  const dialog = page.getByRole("dialog", { name: dialogName });
-  await expect(dialog).toBeVisible();
-  await dialog.getByLabel(label).fill(value);
-  await dialog.getByRole("button", { name: /新建|导入|保存|修改/ }).click();
 }
 
 test("桌面端：空书库新建书、建章、编辑保存、改标题与删除", async ({ page }) => {

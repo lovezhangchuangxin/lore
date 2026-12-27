@@ -4,7 +4,6 @@ import type {
   DirectorySummary,
   DocumentSummary,
   VaultTree,
-  VolumeSummary,
 } from "@loreapp/host";
 
 export function bookChapters(book: BookSummary): ChapterSummary[] {
@@ -12,7 +11,14 @@ export function bookChapters(book: BookSummary): ChapterSummary[] {
 }
 
 export function bookChapterCount(book: BookSummary): number {
-  return bookChapters(book).length;
+  return book.volumes.reduce(
+    (total, volume) => total + volume.chapters.length,
+    book.chapters.length,
+  );
+}
+
+export function manuscriptPath(book: BookSummary): string {
+  return `${book.relPath}/正文`;
 }
 
 export function allChapters(tree: VaultTree | null): ChapterSummary[] {
@@ -108,14 +114,6 @@ export function findDirectory(
     }
   }
   return undefined;
-}
-
-export function findVolume(
-  tree: VaultTree | null,
-  bookRelPath: string,
-  name: string,
-): VolumeSummary | undefined {
-  return findBook(tree, bookRelPath)?.volumes.find((volume) => volume.name === name);
 }
 
 export function pathBasename(relPath: string): string {

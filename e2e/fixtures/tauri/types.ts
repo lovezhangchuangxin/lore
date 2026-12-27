@@ -95,7 +95,16 @@ export interface MockChapterSummary {
   readonly fileName: string;
 }
 
+export interface MockDirectorySummary {
+  readonly name: string;
+  readonly relPath: string;
+  readonly directories: ReadonlyArray<MockDirectorySummary>;
+  readonly documents: ReadonlyArray<MockChapterSummary>;
+}
+
 export interface MockBookSummary {
+  readonly directories?: ReadonlyArray<MockDirectorySummary>;
+  readonly documents?: ReadonlyArray<MockChapterSummary>;
   readonly name: string;
   readonly relPath: string;
   readonly chapters: ReadonlyArray<MockChapterSummary>;
@@ -106,6 +115,7 @@ export interface MockVaultTree {
   readonly safPending?: boolean;
   readonly safActions?: Record<string, string[]>;
   readonly books: ReadonlyArray<MockBookSummary>;
+  readonly directories?: ReadonlyArray<MockDirectorySummary>;
   readonly documents?: ReadonlyArray<MockChapterSummary>;
   readonly notices?: ReadonlyArray<{ code: string; relPath: string; message: string }>;
 }

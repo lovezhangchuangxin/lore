@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BookSummary, VaultTree } from "@loreapp/host";
 
+import { createVaultState } from "../vault/state";
 import { setup, gate } from "./fixtures/setup";
 import { TREE, createBridge, committed, flushMicrotasks } from "./fixtures/workbench";
 
@@ -73,6 +74,49 @@ describe("workbench tree and import navigation", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
 
+  it("expands only the file's ancestors and moves their state on rename", () => {
+    const state = createVaultState();
+    const book = TREE.books[0]!;
+    function withFolder(name: string): VaultTree {
+      const folder = (relPath: string) => ({
+        entryKey: "a".repeat(64),
+        name,
+        relPath,
+        directories: [],
+        documents: [],
+      });
+      return {
+        ...TREE,
+        directories: [folder(name)],
+        books: [
+          {
+            ...book,
+            directories: [
+              { ...folder("示例书/" + name), directories: [folder("示例书/" + name + "/人物")] },
+            ],
+          },
+        ],
+      };
+    }
+    state.applyTree(withFolder("设定"));
+    state.toggleBranch("示例书/正文");
+    state.revealAncestors("示例书/设定/人物/林照.md");
+    expect(state.isExpanded("设定")).toBe(false);
+    expect(state.isExpanded("示例书/正文")).toBe(false);
+    expect(state.isExpanded("示例书/设定/人物")).toBe(true);
+    state.applyPathChange({ from: "示例书/设定", to: "示例书/新设定" });
+    state.applyTree(withFolder("新设定"));
+    expect(state.isExpanded("示例书/设定")).toBe(false);
+    expect(state.isExpanded("示例书/新设定")).toBe(true);
+    expect(state.isExpanded("示例书/新设定/人物")).toBe(true);
+    state.applyTree(TREE);
+    state.applyTree(withFolder("新设定"));
+    expect(state.isExpanded("示例书/新设定")).toBe(false);
+    state.revealAncestors("示例书/新设定/人物/林照.md");
+    state.applyPathChange({ from: "示例书/新设定", to: null });
+    expect(state.isExpanded("示例书/新设定/人物")).toBe(false);
+  });
+
   it("opens the volumes of small books, closes those of large ones and keeps toggles", async () => {
     const context = createBridge({
       scan: async (path) => (path === "/vault" ? treeWithVolumes(120) : treeWithVolumes(4)),
@@ -87,18 +131,17 @@ describe("workbench tree and import navigation", () => {
       }
       return book;
     };
-    const isOpen = (index: number) =>
-      store.isVolumeExpanded(onlyBook(), treeVolume(onlyBook(), index));
+    const isOpen = (index: number) => store.isExpanded(treeVolume(onlyBook(), index).relPath);
     await vi.waitFor(() => {
       expect(onlyBook().volumes).toHaveLength(2);
       expect(store.loading.value).toBe(false);
     });
 
     // A large book is closed, and so are its volumes.
-    expect(store.isBookExpanded(onlyBook())).toBe(false);
+    expect(store.isExpanded(onlyBook().relPath)).toBe(false);
     expect(isOpen(0)).toBe(false);
     expect(isOpen(1)).toBe(false);
-    store.toggleVolume(onlyBook(), treeVolume(onlyBook(), 0));
+    store.toggleBranch(treeVolume(onlyBook(), 0).relPath);
     expect(isOpen(0)).toBe(true);
     expect(isOpen(1)).toBe(false);
 
@@ -121,14 +164,14 @@ describe("workbench tree and import navigation", () => {
       expect(onlyBook().name).toBe("示例书");
       expect(store.loading.value).toBe(false);
     });
-    expect(store.isBookExpanded(onlyBook())).toBe(true);
+    expect(store.isExpanded(onlyBook().relPath)).toBe(true);
     // Both volumes are open: nothing carried over from the other vault, where the
     // second volume was still closed.
     expect(isOpen(0)).toBe(true);
     expect(isOpen(1)).toBe(true);
 
     // A volume the user closed stays closed when the tree is read again.
-    store.toggleVolume(onlyBook(), treeVolume(onlyBook(), 0));
+    store.toggleBranch(treeVolume(onlyBook(), 0).relPath);
     expect(isOpen(0)).toBe(false);
     const scansBefore = context.calls.scans.length;
     context.emitVaultChanged({
@@ -166,7 +209,7 @@ describe("workbench tree and import navigation", () => {
     if (!book) {
       throw new Error("书还没有出现在树里");
     }
-    expect(store.isVolumeExpanded(book, treeVolume(book, 0))).toBe(false);
+    expect(store.isExpanded(treeVolume(book, 0).relPath)).toBe(false);
 
     await expect(store.createChapter("示例书", "第61章 新篇", "第一卷 起势")).resolves.toBe(true);
 
@@ -179,8 +222,8 @@ describe("workbench tree and import navigation", () => {
     );
     // The volume with the new chapter is open so that its row is in view; the
     // other one is left as it was.
-    expect(store.isVolumeExpanded(updated, treeVolume(updated, 0))).toBe(true);
-    expect(store.isVolumeExpanded(updated, treeVolume(updated, 1))).toBe(false);
+    expect(store.isExpanded(treeVolume(updated, 0).relPath)).toBe(true);
+    expect(store.isExpanded(treeVolume(updated, 1).relPath)).toBe(false);
   });
 
   it("leaves typed text alone when the batch for a chapter it just created arrives", async () => {

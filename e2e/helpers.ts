@@ -83,6 +83,18 @@ export async function chooseMockVault(
   await expect(page.getByText(bookName, { exact: true })).toBeVisible();
 }
 
+export async function fillPrompt(
+  page: Page,
+  dialogName: string,
+  label: string,
+  value: string,
+): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: dialogName });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel(label).fill(value);
+  await dialog.getByRole("button", { name: /新建|导入|保存|修改/ }).click();
+}
+
 export function mobileBooks(page: Page) {
   return page.getByRole("list", { name: "书籍", exact: true }).getByRole("button");
 }

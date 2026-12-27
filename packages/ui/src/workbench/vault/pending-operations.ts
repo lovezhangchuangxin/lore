@@ -18,8 +18,7 @@ export function createPendingOperations(
   documents: Pick<DocumentsService, "withClosedPaths">,
   refresh: (vault: AttachedVault, warnings: string[]) => Promise<boolean>,
 ) {
-  const { current, busy, loading, errorMessage, pathChange, operationUncertain, pendingRename } =
-    state;
+  const { current, busy, loading, errorMessage, operationUncertain, pendingRename } = state;
 
   // Closing and reopening the dialog can leave multiple reads in flight on
   // the same attachment. A resolution invalidates every earlier observation.
@@ -130,7 +129,8 @@ export function createPendingOperations(
       else {
         pendingRename.value = null;
         if (result.value.warning) warnings.push(result.value.warning);
-        if (result.value.relPath === plan.to) pathChange.value = { from: plan.from, to: plan.to };
+        if (result.value.relPath === plan.to)
+          state.applyPathChange({ from: plan.from, to: plan.to });
       }
       await reviewPlan(vault, warnings);
       if (current.value !== vault) return false;

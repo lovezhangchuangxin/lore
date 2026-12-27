@@ -1,22 +1,15 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
-import type {
-  BookSummary,
-  ChapterSummary,
-  DocumentSummary,
-  VaultTree,
-  VolumeSummary,
-} from "@loreapp/host";
+import type { ChapterSummary, DocumentSummary, VaultTree } from "@loreapp/host";
 
-import DirectoryBranch from "./DirectoryBranch.vue";
-import {
-  bookTarget,
-  chapterTarget,
-  documentTarget,
-  volumeTarget,
-  type EntryTarget,
-} from "../../workbench/actions";
+import { isImeComposing } from "../../ime";
+import { getWorkbenchRuntime } from "../../runtime";
+import { bookTarget, volumeTarget, type EntryTarget } from "../../workbench/actions";
+import { bookChapterCount, manuscriptPath } from "../../workbench/tree";
+import FileEntries from "./FileEntries.vue";
+import LeafEntries from "./LeafEntries.vue";
+import TreeBranch from "./TreeBranch.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiMenu from "../ui/UiMenu.vue";
 import type { MenuItem } from "../ui/menu";
@@ -25,12 +18,7 @@ import EntryMenu from "./EntryMenu.vue";
 const props = defineProps<{
   tree: VaultTree | null;
   vaultPath: string;
-  activeId: string | null;
   busy: boolean;
-  isBookExpanded: (book: BookSummary) => boolean;
-  isVolumeExpanded: (book: BookSummary, volume: VolumeSummary) => boolean;
-  bookChapterCount: (book: BookSummary) => number;
-  chapterSubtitle: (chapter: ChapterSummary) => string;
 }>();
 
 const emit = defineEmits<{
@@ -38,8 +26,6 @@ const emit = defineEmits<{
   import: [kind: "import-book" | "import-document"];
   switchVault: [];
   collapse: [];
-  toggleBook: [book: BookSummary];
-  toggleVolume: [book: BookSummary, volume: VolumeSummary];
   selectChapter: [chapter: ChapterSummary];
   openDocument: [document: DocumentSummary];
   action: [target: EntryTarget, actionId: string];
@@ -55,6 +41,82 @@ const importItems: readonly MenuItem[] = [
   { id: "import-book", label: "导入 TXT 为书", icon: "download" },
   { id: "import-document", label: "导入文档", icon: "download" },
 ];
+
+const manuscriptItems: readonly MenuItem[] = [
+  { id: "new-chapter", label: "新建章节", icon: "file-plus" },
+  { id: "new-volume", label: "新建卷", icon: "folder-plus" },
+];
+
+const listing = ref<HTMLUListElement | null>(null);
+const { activeId, lastCreatedPath, pathChange, revealAncestors } = getWorkbenchRuntime().workbench;
+
+function reveal(path: string) {
+  revealAncestors(path);
+  void nextTick(() => {
+    const row = listing.value?.querySelector<HTMLElement>(
+      `.lore-tree-main[data-path="${CSS.escape(path)}"]`,
+    );
+    row?.scrollIntoView({ block: "nearest" });
+  });
+}
+
+// Follow explicit tab changes, never undo a manual collapse on a background rescan.
+watch(
+  activeId,
+  (path) => {
+    if (path && !props.busy) reveal(path);
+  },
+  { immediate: true },
+);
+// A mutation publishes its receipt before refreshing the tree. Consume it once after refresh.
+let pendingPath: string | null = null;
+watch([lastCreatedPath, pathChange], ([created, change]) => {
+  pendingPath = created ?? change?.to ?? null;
+});
+watch(
+  () => props.busy,
+  (busy) => {
+    if (!busy && pendingPath) {
+      reveal(pendingPath);
+      pendingPath = null;
+    }
+  },
+);
+
+function onTreeKey(event: KeyboardEvent): void {
+  const row = event.target;
+  if (!(row instanceof HTMLButtonElement) || !row.matches(".lore-tree-main")) return;
+  if (
+    event.defaultPrevented ||
+    isImeComposing(event) ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return;
+  const branch = row.closest("li");
+  const expanded = row.getAttribute("aria-expanded");
+  if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    const right = event.key === "ArrowRight";
+    if ((right && expanded === "false") || (!right && expanded === "true")) row.click();
+    else if (right) branch?.querySelector<HTMLElement>(":scope > ul .lore-tree-main")?.focus();
+    else
+      branch?.parentElement?.closest("li")?.querySelector<HTMLElement>(".lore-tree-main")?.focus();
+  } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+    const rows = Array.from(
+      listing.value?.querySelectorAll<HTMLButtonElement>(".lore-tree-main") ?? [],
+    );
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? rows.length - 1
+          : rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1);
+    rows[next]?.focus();
+  } else return;
+  event.preventDefault();
+}
 
 const vaultName = computed(() => {
   const parts = props.vaultPath.split(/[\\/]/).filter(Boolean);
@@ -109,171 +171,94 @@ function emitAction(target: EntryTarget, actionId: string): void {
         "
         class="lore-sidebar-empty"
       >
-        书库还是空的。可以新建一本书或文档，也可以导入 TXT、Markdown。
+        书库还是空的。
       </div>
 
-      <section v-for="book in tree?.books ?? []" :key="book.relPath" class="lore-book">
-        <div class="lore-tree-row lore-book-row">
-          <button
-            type="button"
-            class="lore-book-header lore-tree-main"
-            :aria-expanded="isBookExpanded(book)"
-            @click="emit('toggleBook', book)"
-          >
-            <span class="lore-tree-twisty">
-              <UiIcon
-                class="lore-tree-chevron"
-                :class="{ open: isBookExpanded(book) }"
-                name="chevron-right"
-                :size="16"
-              />
-            </span>
-            <UiIcon class="lore-tree-icon lore-tree-icon--book" name="book-open" :size="18" />
-            <span class="lore-book-name lore-tree-label">{{ book.name }}</span>
-            <span class="lore-book-count">{{ bookChapterCount(book) }} 章</span>
-          </button>
-          <EntryMenu :target="bookTarget(book)" @action="emitAction" />
-        </div>
-
-        <template v-if="isBookExpanded(book)">
-          <ul v-if="book.chapters.length > 0" class="lore-chapter-list">
-            <li v-for="chapter in book.chapters" :key="chapter.relPath" class="lore-tree-row">
-              <button
-                type="button"
-                class="lore-chapter-item lore-tree-main"
-                :class="{ active: activeId === chapter.relPath }"
-                :aria-current="activeId === chapter.relPath ? 'page' : undefined"
-                :title="chapterSubtitle(chapter)"
-                @click="emit('selectChapter', chapter)"
-              >
-                <span class="lore-tree-twisty" aria-hidden="true"></span>
-                <UiIcon class="lore-tree-icon lore-tree-icon--chapter" name="article" :size="18" />
-                <span class="lore-tree-label">{{ chapter.title }}</span>
-              </button>
-              <EntryMenu :target="chapterTarget(chapter)" @action="emitAction" />
-            </li>
-          </ul>
-
-          <div v-for="volume in book.volumes" :key="volume.relPath" class="lore-volume">
-            <div class="lore-tree-row">
-              <button
-                type="button"
-                class="lore-volume-toggle lore-tree-main"
-                :aria-expanded="isVolumeExpanded(book, volume)"
-                :title="volume.name"
-                @click="emit('toggleVolume', book, volume)"
-              >
-                <span class="lore-tree-twisty">
-                  <UiIcon
-                    class="lore-tree-chevron"
-                    :class="{ open: isVolumeExpanded(book, volume) }"
-                    name="chevron-right"
-                    :size="16"
-                  />
-                </span>
-                <UiIcon
-                  class="lore-tree-icon lore-tree-icon--volume"
-                  :name="isVolumeExpanded(book, volume) ? 'folder-open' : 'folder'"
-                  :size="18"
-                />
-                <span class="lore-tree-label">{{ volume.name }}</span>
-              </button>
-              <EntryMenu
-                :target="volumeTarget(book, volume.name, volume.relPath)"
-                @action="emitAction"
-              />
-            </div>
-            <ul v-if="isVolumeExpanded(book, volume)" class="lore-chapter-list">
-              <li v-for="chapter in volume.chapters" :key="chapter.relPath" class="lore-tree-row">
-                <button
-                  type="button"
-                  class="lore-chapter-item lore-tree-main"
-                  :class="{ active: activeId === chapter.relPath }"
-                  :aria-current="activeId === chapter.relPath ? 'page' : undefined"
-                  :title="chapterSubtitle(chapter)"
-                  @click="emit('selectChapter', chapter)"
-                >
-                  <span class="lore-tree-twisty" aria-hidden="true"></span>
-                  <UiIcon
-                    class="lore-tree-icon lore-tree-icon--chapter"
-                    name="article"
-                    :size="18"
-                  />
-                  <span class="lore-tree-label">{{ chapter.title }}</span>
-                </button>
-                <EntryMenu :target="chapterTarget(chapter)" @action="emitAction" />
-              </li>
-            </ul>
-          </div>
-
-          <section
-            v-if="book.directories.length > 0 || book.documents.length > 0"
-            class="lore-book-docs"
-          >
-            <h3 class="lore-tree-heading">书内文档</h3>
-            <ul class="lore-tree-list">
-              <DirectoryBranch
-                v-for="directory in book.directories"
-                :key="directory.relPath"
-                :directory="directory"
-                :book-rel-path="book.relPath"
-                @select-document="emit('openDocument', $event)"
-                @action="emitAction"
-              />
-              <li v-for="document in book.documents" :key="document.relPath" class="lore-tree-doc">
-                <div class="lore-tree-row">
-                  <button
-                    type="button"
-                    class="lore-tree-main lore-document-item"
-                    :class="{ active: activeId === document.relPath }"
-                    :aria-current="activeId === document.relPath ? 'page' : undefined"
-                    :title="document.fileName"
-                    @click="emit('openDocument', document)"
-                  >
-                    <span class="lore-tree-twisty" aria-hidden="true"></span>
-                    <UiIcon class="lore-tree-icon" name="file-text" :size="18" />
-                    <span class="lore-tree-label">{{ document.title }}</span>
-                  </button>
-                  <EntryMenu :target="documentTarget(document)" @action="emitAction" />
-                </div>
-              </li>
-            </ul>
-          </section>
-        </template>
-      </section>
-
-      <section
-        v-if="tree && (tree.directories.length > 0 || tree.documents.length > 0)"
-        class="lore-tree-section"
+      <ul
+        v-else-if="tree"
+        ref="listing"
+        class="lore-tree-list"
+        aria-label="书库文件"
+        @keydown="onTreeKey"
       >
-        <h2 class="lore-tree-heading">文档</h2>
-        <ul class="lore-tree-list">
-          <DirectoryBranch
-            v-for="directory in tree.directories"
-            :key="directory.relPath"
-            :directory="directory"
-            @select-document="emit('openDocument', $event)"
+        <TreeBranch
+          v-for="book in tree.books"
+          :key="book.relPath"
+          class="lore-book"
+          kind="book"
+          :path="book.relPath"
+          :label="book.name"
+          :count="bookChapterCount(book)"
+          :depth="0"
+        >
+          <template #actions>
+            <EntryMenu :target="bookTarget(book)" @action="emitAction" />
+          </template>
+          <TreeBranch kind="manuscript" :path="manuscriptPath(book)" label="正文" :depth="1">
+            <template #actions>
+              <UiMenu
+                label="正文操作"
+                :title="'正文操作：' + book.name"
+                icon="more-horizontal"
+                size="sm"
+                :items="manuscriptItems"
+                :disabled="busy"
+                @select="emitAction(bookTarget(book), $event)"
+              />
+            </template>
+            <li v-if="!book.chapters.length && !book.volumes.length" class="lore-tree-row">
+              <button
+                class="lore-tree-main lore-chapter-create"
+                type="button"
+                :disabled="busy"
+                @click="emitAction(bookTarget(book), 'new-chapter')"
+              >
+                新建第一章
+              </button>
+            </li>
+            <LeafEntries
+              kind="chapter"
+              :entries="book.chapters"
+              @open="emit('selectChapter', $event)"
+              @action="emitAction"
+            />
+            <TreeBranch
+              v-for="volume in book.volumes"
+              :key="volume.relPath"
+              class="lore-volume"
+              kind="volume"
+              :path="volume.relPath"
+              :label="volume.name"
+              :depth="2"
+            >
+              <template #actions>
+                <EntryMenu
+                  :target="volumeTarget(book, volume.name, volume.relPath)"
+                  @action="emitAction"
+                />
+              </template>
+              <LeafEntries
+                kind="chapter"
+                :entries="volume.chapters"
+                @open="emit('selectChapter', $event)"
+                @action="emitAction"
+              />
+            </TreeBranch>
+          </TreeBranch>
+          <FileEntries
+            :entries="book"
+            :depth="1"
+            @open="emit('openDocument', $event)"
             @action="emitAction"
           />
-          <li v-for="document in tree.documents" :key="document.relPath" class="lore-tree-doc">
-            <div class="lore-tree-row">
-              <button
-                type="button"
-                class="lore-tree-main lore-document-item"
-                :class="{ active: activeId === document.relPath }"
-                :aria-current="activeId === document.relPath ? 'page' : undefined"
-                :title="document.fileName"
-                @click="emit('openDocument', document)"
-              >
-                <span class="lore-tree-twisty" aria-hidden="true"></span>
-                <UiIcon class="lore-tree-icon" name="file-text" :size="18" />
-                <span class="lore-tree-label">{{ document.title }}</span>
-              </button>
-              <EntryMenu :target="documentTarget(document)" @action="emitAction" />
-            </div>
-          </li>
-        </ul>
-      </section>
+        </TreeBranch>
+        <FileEntries
+          :entries="tree"
+          :depth="0"
+          @open="emit('openDocument', $event)"
+          @action="emitAction"
+        />
+      </ul>
 
       <ul v-if="tree && tree.notices.length > 0" class="lore-scan-notices" aria-label="扫描提示">
         <li v-for="notice in tree.notices" :key="`${notice.code}:${notice.relPath}`">

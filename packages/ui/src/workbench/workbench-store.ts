@@ -8,7 +8,7 @@ import type { WorkbenchRuntime } from "../runtime";
 import { createExitGate } from "./exit-gate";
 import { errorText } from "./format";
 import { createWorkbenchSessions } from "./vault/sessions";
-import { bookChapterCount, bookChapters, findBook } from "./tree";
+import { bookChapters, findBook } from "./tree";
 import { createVaultActions } from "./vault/mutations";
 import { createVaultLifecycle } from "./vault/lifecycle";
 import { createVaultRefresh } from "./vault/refresh";
@@ -17,10 +17,6 @@ import { createVaultWatcher } from "./vault/watcher";
 import { draftExportAllowed } from "./vault/write-review";
 
 export type { PathChange } from "./vault/state";
-
-function chapterSubtitle(chapter: ChapterSummary): string {
-  return chapter.fileName;
-}
 
 export interface WorkbenchStoreOptions {
   readonly bridge?: HostBridge;
@@ -187,12 +183,9 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
     onQuitRequested: bridge.onQuitRequested,
     closeWindow,
     exitApp,
-    isBookExpanded: state.isBookExpanded,
-    toggleBook: state.toggleBook,
-    isVolumeExpanded: state.isVolumeExpanded,
-    toggleVolume: state.toggleVolume,
-    bookChapterCount,
-    chapterSubtitle,
+    isExpanded: state.isExpanded,
+    toggleBranch: state.toggleBranch,
+    revealAncestors: state.revealAncestors,
     tabs,
     activeId,
     activeTab,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import UiButton from "./UiButton.vue";
 import UiIcon from "./UiIcon.vue";
@@ -11,6 +11,8 @@ import type { MenuItem } from "./menu";
 const props = withDefaults(
   defineProps<{
     items: readonly MenuItem[];
+    /** A large list can mount one menu on demand beside its existing trigger. */
+    anchor?: HTMLButtonElement;
     label: string;
     title?: string;
     icon?: IconName;
@@ -28,7 +30,7 @@ const props = withDefaults(
   },
 );
 
-const emit = defineEmits<{ select: [id: string] }>();
+const emit = defineEmits<{ select: [id: string]; close: [] }>();
 const open = ref(false);
 const menuEl = ref<HTMLElement | null>(null);
 const triggerIcon = ref<InstanceType<typeof UiIconButton> | null>(null);
@@ -36,6 +38,7 @@ const triggerButton = ref<InstanceType<typeof UiButton> | null>(null);
 const menuStyle = ref<Record<string, string>>({});
 
 function triggerEl(): HTMLButtonElement | null {
+  if (props.anchor) return props.anchor;
   return props.text ? (triggerButton.value?.el ?? null) : (triggerIcon.value?.el ?? null);
 }
 
@@ -75,6 +78,7 @@ function close(restoreFocus: boolean): void {
   if (!open.value) return;
   open.value = false;
   if (restoreFocus) triggerEl()?.focus();
+  emit("close");
 }
 
 function toggle(): void {
@@ -89,8 +93,8 @@ function choose(item: MenuItem): void {
 }
 
 function onTriggerKeydown(event: KeyboardEvent): void {
+  if (isImeComposing(event)) return;
   if (open.value && event.key === "Escape") {
-    if (isImeComposing(event)) return;
     event.preventDefault();
     event.stopPropagation();
     close(true);
@@ -102,11 +106,11 @@ function onTriggerKeydown(event: KeyboardEvent): void {
 }
 
 function onMenuKeydown(event: KeyboardEvent): void {
+  if (isImeComposing(event)) return;
   const items = menuItems();
   if (items.length === 0) return;
   const current = items.indexOf(document.activeElement as HTMLButtonElement);
   if (event.key === "Escape") {
-    if (isImeComposing(event)) return;
     event.preventDefault();
     event.stopPropagation();
     close(true);
@@ -170,6 +174,10 @@ function onViewportChange(event?: Event): void {
   close(false);
 }
 
+onMounted(() => {
+  if (props.anchor) void show(true);
+});
+
 watch(open, (isOpen) => {
   if (isOpen) {
     document.addEventListener("pointerdown", onOutsidePointer, true);
@@ -190,7 +198,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span class="ui-menu-anchor">
+  <span v-if="!anchor" class="ui-menu-anchor">
     <UiIconButton
       v-if="!text"
       ref="triggerIcon"
@@ -220,32 +228,32 @@ onBeforeUnmount(() => {
       <UiIcon v-if="icon" :name="icon" :size="size === 'sm' ? 15 : 16" />
       <span>{{ text }}</span>
     </UiButton>
-    <Teleport to="body">
-      <div
-        v-if="open"
-        ref="menuEl"
-        class="ui-menu"
-        role="menu"
-        :aria-label="title ?? label"
-        :style="menuStyle"
-        @keydown="onMenuKeydown"
-        @focusout="onMenuFocusOut"
-      >
-        <button
-          v-for="item in items"
-          :key="item.id"
-          type="button"
-          class="ui-menu-item"
-          :class="{ 'is-danger': item.danger }"
-          role="menuitem"
-          tabindex="-1"
-          :disabled="item.disabled"
-          @click="choose(item)"
-        >
-          <UiIcon v-if="item.icon" :name="item.icon" :size="16" />
-          <span>{{ item.label }}</span>
-        </button>
-      </div>
-    </Teleport>
   </span>
+  <Teleport to="body">
+    <div
+      v-if="open"
+      ref="menuEl"
+      class="ui-menu"
+      role="menu"
+      :aria-label="title ?? label"
+      :style="menuStyle"
+      @keydown="onMenuKeydown"
+      @focusout="onMenuFocusOut"
+    >
+      <button
+        v-for="item in items"
+        :key="item.id"
+        type="button"
+        class="ui-menu-item"
+        :class="{ 'is-danger': item.danger }"
+        role="menuitem"
+        tabindex="-1"
+        :disabled="item.disabled"
+        @click="choose(item)"
+      >
+        <UiIcon v-if="item.icon" :name="item.icon" :size="16" />
+        <span>{{ item.label }}</span>
+      </button>
+    </div>
+  </Teleport>
 </template>
