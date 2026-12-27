@@ -25,7 +25,7 @@
 | 当天 20:27 `8559749`                                             | 本地草稿改成多份独立记录，按回执清理。文件保存和标题共用提交。改名、删除、改标题分开报告刷新 | 旧评审的单槽草稿覆盖结论已过时。其余五种新建和两种导入保留了旧结果结构    |
 | 当天 22:09 `dfaa2ba`                                             | 加强注册和草稿归属校验，官方 Mod 改成只读内嵌                                                | 旧版配置重建和官方 Mod 目录清理问题已有修复与复测，不能累计为当前问题     |
 
-一个能解释“测试都过了怎么还在修”的例子出现在 `fdb01b2`。当时的 ADR-0013 允许在成功保存当前版本后清理暂缓稿。内核测试还要求日志持续不可读时优先写入新稿并消除读错提示。若只有一个位置，保护新输入和保留未知原件就会互相挤占。现在[同一条测试](../../packages/kernel/src/__tests__/documents-recovery.test.ts#L368)要求独立写入后继续提示旧的读取失败。[ADR-0013](../adr/0013-data-safety-recovery-watch-conflict.md) 也将清理权限定到具体记录。**这次进步来自改变存储方式和验收条件。** 单纯补更多针对旧约定的测试，会进一步固化旧行为。
+一个能解释“测试都过了怎么还在修”的例子出现在 `fdb01b2`。当时的 ADR-0013 允许在成功保存当前版本后清理暂缓稿。内核测试还要求日志持续不可读时优先写入新稿并消除读错提示。若只有一个位置，保护新输入和保留未知原件就会互相挤占。现在[同一条测试](../../packages/kernel/src/documents/__tests__/recovery-records.test.ts#L9)要求独立写入后继续提示旧的读取失败。[ADR-0013](../adr/0013-data-safety-recovery-watch-conflict.md) 也将清理权限定到具体记录。**这次进步来自改变存储方式和验收条件。** 单纯补更多针对旧约定的测试，会进一步固化旧行为。
 
 可对照[文档状态重构](../development/spikes/2026-12-26-document-state-model.md)、[工作台重构](../development/spikes/2026-12-26-workbench.md)、[配置与官方 Mod 复测](../development/spikes/2026-12-26-config-mod-safety.md)和[开发期原件保护原则](../adr/0015-pre-release-compatibility.md)。
 
@@ -42,7 +42,7 @@
 | 改名对照                                          | 返回完成，提示列表刷新失败，活动标签已转到新名 | 无须再改名                                           |
 | 提交前同名文档已经存在                            | 拒绝新建                                       | 原稿字节不变，未请求刷新                             |
 
-[五个新建函数](../../crates/lore-vault/src/ops.rs#L152)在第 184、222、273、314、345 行构建结果。[普通导入](../../crates/lore-vault/src/import/document.rs#L64)和[整书导入](../../crates/lore-vault/src/import/mod.rs#L85)同样在发布后用 `?` 传播扫描错误。锁已经释放，扫描失败会使上层收不到路径和导入报告。[工作台的新建分支](../../packages/ui/src/workbench/vault-actions.ts#L93)期望一次收到整棵树，[改名分支](../../packages/ui/src/workbench/vault-actions.ts#L225)已经单独处理刷新。桌面和移动的普通导入都走自动命名入口，见[桌面](../../packages/ui/src/components/DesktopWorkbench.vue#L248)与[移动](../../packages/ui/src/components/MobileWorkbench.vue#L242)。重复文件由再次提交产生，首次调用没有自行重试。
+[五个新建函数](../../crates/lore-vault/src/ops.rs#L152)在第 184、222、273、314、345 行构建结果。[普通导入](../../crates/lore-vault/src/import/document.rs#L64)和[整书导入](../../crates/lore-vault/src/import/mod.rs#L85)同样在发布后用 `?` 传播扫描错误。锁已经释放，扫描失败会使上层收不到路径和导入报告。当时 `vault-actions.ts` 的新建分支期望一次收到整棵树，改名分支已经单独处理刷新。桌面和移动的普通导入都走自动命名入口，现已合并为[共用条目操作](../../packages/ui/src/workbench/useEntryActions.ts)。重复文件由再次提交产生，首次调用没有自行重试。
 
 **对照实验**只改临时 Rust 副本和测试加载的工作台逻辑。命令返回已提交路径和可选报告，工作台再扫描。相同故障下，七项全部报告已完成并提示刷新失败，两种导入均保留报告。恢复权限后只重扫，调用轨迹均为一次写入、两次扫描，目录内容不再增加。已存在目标仍然拒绝。两轮各 14 项，包括改名、草稿和冲突对照。变体没有改变同名归属问题，也没有覆盖提交后 IPC 回执丢失。
 
@@ -129,13 +129,13 @@
 
 ### 让后端差异留在适配器里
 
-[HostBridge](../../packages/host/src/bridge.ts#L390)在打开、保存、读取草稿、写草稿、清草稿五处识别 `content://`。[工作台适配器](../../packages/ui/src/workbench/document-store.ts#L16)再从路径派生 `requiresExplicitOverwrite`。[单文档状态](../../packages/kernel/src/documents/open-document.ts#L181)与[草稿队列](../../packages/kernel/src/documents/recovery-log.ts#L58)共有九处引用这个开关，涵盖保存前保护、回执缺失、恢复决策和重新加载。工作台还用它判断哪些目标标签要关闭。
+[HostBridge](../../packages/host/src/bridge.ts#L390)在打开、保存、读取草稿、写草稿、清草稿五处识别 `content://`。[工作台适配器](../../packages/ui/src/workbench/vault/document-store.ts)再从路径派生 `requiresExplicitOverwrite`。[单文档状态](../../packages/kernel/src/documents/open-document.ts#L181)与[草稿队列](../../packages/kernel/src/documents/recovery-log.ts#L58)共有九处引用这个开关，涵盖保存前保护、回执缺失、恢复决策和重新加载。工作台还用它判断哪些目标标签要关闭。
 
 这说明一个名为“需要显式覆盖”的选项同时表达了多种存储行为。最明显的例子是本地清理需要逐份回执，SAF 在桥上用固定字符串 `"saf"` 表示活动记录，清理时走另一条协议。两者表面上都是字符串，能够证明的事情却不同。这会增加修改清理逻辑时的理解成本。本轮没有观测到 SAF 误清理稿件的证据。
 
 建议打开书库时绑定具体存储适配器。在类型上区分“可以按回执处理的独立记录”和“需要核对的提供方检查点”。让适配器负责保存准备、结果验证、草稿处理与路径范围，让内核处理共同的编辑状态、冲突、等待和用户决定。UI 只显示明确的可用操作与原因。先把现有两个实现放到同一套行为测试下，再决定需要提取哪些共享代码。
 
-[SAF 新建](../../apps/app/src-tauri/src/commands/saf/android/operations.rs#L137)已有目标草稿检查，[未决计划](../../apps/app/src-tauri/src/commands/saf/journal/rename.rs#L44)也有可参考的证据与隔离机制。默认 Android 使用私有书库，SAF 仍按[独立验证包](../architecture/mobile.md#2-存储与-saf)推进。将本地与 SAF 的用户保障对齐，保留两者不同的写法、支持范围和成本。
+[SAF 新建](../../apps/app/src-tauri/src/commands/saf/android/operations.rs#L137)已有目标草稿检查，[未决计划](../../crates/lore-vault/src/saf/journal/rename.rs)也有可参考的证据与隔离机制。默认 Android 使用私有书库，SAF 仍按[独立验证包](../architecture/mobile.md#2-存储与-saf)推进。将本地与 SAF 的用户保障对齐，保留两者不同的写法、支持范围和成本。
 
 ### 哪些大改暂时不划算
 
@@ -174,7 +174,7 @@
 ## 证据范围和复核方法
 
 - 基线环境为 macOS 15.7.3 arm64、Node 26.11.1、pnpm 12.30.1、Rust 1.98.1。前端 390 项、Rust 229 项、Playwright 82 项通过。`pnpm lint:deps` 检查 172 个模块与 374 条依赖，`pnpm check:rust-deps` 确认 `crates/*` 不依赖 Tauri。静态依赖检查不验证跨调用的时序和磁盘语义。
-- 现有[工作台回归](../../packages/ui/src/workbench/__tests__/vault-actions.test.ts#L106)明确覆盖改名、改标题和删除后的刷新失败。[浏览器夹具](../../e2e/fixtures/tauri-mock.ts#L1018)自行模拟文件操作。两者都不能替代实际 Rust 发布后又扫描失败的测试。
+- 现有[工作台回归](../../packages/ui/src/workbench/vault/__tests__/mutations.test.ts#L279)明确覆盖改名、改标题和删除后的刷新失败。[浏览器夹具](../../e2e/fixtures/tauri/mutations.ts)自行模拟文件操作。两者都不能替代实际 Rust 发布后又扫描失败的测试。
 - 实验使用真实 WorkbenchStore、Kernel、HostBridge，以模拟 IPC 调用独立 Rust 子进程中的 `lore-vault` 与 `lore-core`，使用新建临时目录和人工文本。编辑器、选择器、监听环境简化，未启动真实 Tauri 窗口。目录实验先打开书库，再将测试根目录暂设为 `0300`，验证不能枚举，结束后恢复为 `0700`。需使用非特权账户。
 - 选名对照只运行 Rust 实现。中断对照在临时源码的 `migration::apply` 增加完成次数判断，指定步后令子进程退出，用无钩子程序再注册、扫描和读取两处草稿。历史对照另走一次正常删除。两轮独立目录的五组结果去除随机路径后相同。基线断言用于确认现象，正式回归测试应按目标行为改写断言。
 - 未验证真实断电、独立进程并发写、同步盘、各类提供方、Android 真机、打包和原生 IPC 失联。已有 [SAF 真机报告](../development/spikes/2026-12-26-android-saf-refactor.md)限于其记录的环境。本轮没有事故样本或用户遥测，无法量化发生率，也不对其他安全领域作整体评级。

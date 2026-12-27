@@ -20,10 +20,9 @@
 
 ## 测试
 
-- **前端单元测试**：`src/**/__tests__/*.test.ts`，优先与被测模块同目录；测试 import 使用相对路径指向 `../`。
-- **fixture**：放在使用它的 `__tests__/fixtures/` 下。
+- **前端单元测试**：`src/**/__tests__/*.test.ts`，优先与被测模块同目录；测试 import 使用相对路径指向 `../`。同一领域的用例较多时，按打开、保存、重载、恢复等行为划分，跨文件共用的测试准备放在就近的 `__tests__/fixtures/`。
 - **跨模块集成测试**：需要时放包级 `tests/`。
-- **端到端测试**：根目录 `e2e/`，按领域拆成 `*.spec.ts`；共享的 Tauri mock 放 `fixtures/`，通用操作放 `helpers.ts`。
+- **端到端测试**：根目录 `e2e/`，按领域拆成 `*.spec.ts`，通用操作放 `helpers.ts`。`fixtures/tauri-mock.ts` 在 Node 侧安装模拟宿主并拦截回执。`fixtures/tauri/browser.ts` 是浏览器入口，每个 Playwright worker 用 Vite 打包一次，通过一个同步初始化脚本注入，保证应用启动前所有模拟命令都可用。
 - **Rust**：单元测试用模块内 `#[cfg(test)] mod tests`（默认内联；测试多时用 `mod tests;` 拆到同模块目录的 `tests.rs`，如 `crates/lore-mods/src/tests.rs`，再多就按主题拆成 `tests/` 子目录，如 `crates/lore-vault/src/import/tests/`）；集成测试放 crate 根 `tests/`，只测公开 API。
 - `vitest.config.ts` 的 `include` 覆盖 `packages/*/src`、`apps/*/src`、`apps/*/scripts`、`mods/*/src`；新增测试目录时同步更新。
 
@@ -35,7 +34,8 @@ apps/app/
     __tests__/          应用侧单元测试
   scripts/              开发 / 构建脚本与测试
   src-tauri/src/
-    commands/           Tauri 命令：vault、library、data、mods 和独立 Android 验证包的 saf/
+    commands/           Tauri 命令，saf/ 只在独立 Android 验证包中连接系统选择器与提供方
+scripts/saf-spike.rs    应用与 lore-vault 共用的 Android SAF 构建条件
 crates/lore-core/src/
   text/                 文本读写：mod.rs（读取与类型）、decode.rs（探测编码、解码）、write.rs（原子写）、write/（提交与版本校验）、head.rs（只读文件头取标题）
   path.rs               章节路径、中文数字与自然排序
@@ -49,6 +49,7 @@ crates/lore-vault/src/
   journal.rs / journal/ 申请、执行与核对跨位置改名计划（含 intent / evidence）
   migration.rs          关联数据的路径映射、目标冲突检查与重命名回滚
   recovery.rs / recovery/ 独立恢复记录、回执核对、目录清单与另存
+  saf.rs / saf/         SAF 来源、目录树、私有检查点、改名与恢复规则（独立验证包和单元测试）
   paths/                路径解析、暂存、占用与快照工具
   self_writes.rs / watch.rs  自身写入登记与防抖文件监听
   test_support.rs       单测共用的临时书库
@@ -56,9 +57,13 @@ crates/lore-mods/src/   官方包读取、第三方包扫描与 tests.rs
 packages/kernel/src/
   loader/               Mod 加载（URL import、注册脚本执行 / 串行队列、导出规范化）与 Blob 执行器
   documents/            文档状态与持久化协调：store.ts（宿主文件访问的类型）、open-document.ts（单个打开的文档）、recovery-log.ts（恢复日志）、service.ts（标签会话与退出前保存）
-  __tests__/            单元测试与 fixtures
+    __tests__/          文档行为测试与 fixtures
+  __tests__/            内核其余单元测试与 fixtures
 packages/editor-kernel/src/
-                        core.ts（EditorCore）、chapter.ts（章节语法）、decorations.ts（装饰聚合）
+  core.ts               单一视图、每文档编辑状态、组字同步与标签切换
+  composition-events.ts DOM 与 EditContext 的组字事件监听与释放
+  viewport.ts           初始光标、滚动快照与视口恢复判断
+  chapter.ts / decorations.ts  章节语法与装饰聚合
   __tests__/            单元测试
 packages/ui/src/
   components/           外壳、对话框与 EditorMount 等组件
@@ -66,11 +71,13 @@ packages/ui/src/
     mobile/             移动端页面视图、列表行、编辑栏与底部 sheet
     ui/                 自建基础组件（UiIcon / UiButton / UiIconButton / UiMenu / UiSheet / PaneSeparator）
   styles/               主题 token 与 base / ui / desktop / mobile 样式
-  workbench/            状态、桌面布局、移动导航、动作、来源选择、写前提醒、格式化与对应单测
+  workbench/            工作台装配、桌面布局、移动导航、共享条目操作与弹窗
+    vault/              书库接入、刷新、会话、存储适配、来源确认、写入与未决操作核对
   __tests__/            运行时单元测试
 packages/host/src/
   bridge.ts             Tauri 宿主桥、打开帧解码与命令边界
   protocol.ts / storage.ts / write-outcome.ts  请求回执、按书库绑定存储适配器、写入结果校验
+  storage/              共享校验（protocol.ts）、本地草稿（records.ts）与 SAF 检查点（checkpoints.ts）
   generated/            ts-rs 生成类型（不手改）
 mods/<name>/src/        官方 Mod 源码
   __tests__/            单元测试
