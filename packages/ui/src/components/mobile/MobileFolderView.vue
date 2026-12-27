@@ -3,63 +3,58 @@ import { computed } from "vue";
 
 import type { DirectorySummary, DocumentSummary, SafActions } from "@loreapp/host";
 
-import { actionsFor, directoryTarget, type EntryTarget } from "../../workbench/actions";
+import { directoryTarget, type EntryTarget, type EntryActionGroup } from "../../workbench/actions";
 import MobileFileList from "./MobileFileList.vue";
 import MobileTopbar from "./MobileTopbar.vue";
-import UiButton from "../ui/UiButton.vue";
-import UiIcon from "../ui/UiIcon.vue";
-import UiIconButton from "../ui/UiIconButton.vue";
+import MobileFileTools from "./MobileFileTools.vue";
+import MobileEmptyFolder from "./MobileEmptyFolder.vue";
 
 const props = defineProps<{ allowed?: SafActions; folder: DirectorySummary; busy: boolean }>();
 const emit = defineEmits<{
   back: [];
   openFolder: [folder: DirectorySummary];
   openDocument: [document: DocumentSummary];
-  action: [target: EntryTarget];
+  action: [target: EntryTarget, group?: EntryActionGroup];
   create: [target: EntryTarget, id: string];
 }>();
 const target = computed(() => directoryTarget(props.folder));
-const actions = computed(() => actionsFor(target.value, props.allowed));
-const create = computed(() =>
-  actions.value.find(({ id }) => id === "new-document" || id === "new-directory"),
+const hasFiles = computed(
+  () => !!(props.folder.directories.length || props.folder.documents.length),
 );
+const parents = computed(() => props.folder.relPath.split("/").slice(0, -1));
 </script>
 
 <template>
   <MobileTopbar
     class="lore-folder-topbar"
     :title="folder.name"
+    :parent-path="parents"
     back-label="返回上一级"
     @back="emit('back')"
   >
-    <UiIconButton
-      v-if="actions.length"
-      label="更多操作"
-      :title="'更多操作：' + folder.name"
-      @click="emit('action', target)"
-    >
-      <UiIcon name="more-horizontal" :size="23" />
-    </UiIconButton>
+    <MobileFileTools
+      :target="target"
+      :allowed="allowed"
+      :busy="busy"
+      :has-files="hasFiles"
+      @action="(entry, group) => emit('action', entry, group)"
+    />
   </MobileTopbar>
   <main class="lore-mobile-page lore-library-page">
     <MobileFileList
-      v-if="folder.directories.length || folder.documents.length"
+      v-if="hasFiles"
       :entries="folder"
       :allowed="allowed"
       @open-folder="emit('openFolder', $event)"
       @open-document="emit('openDocument', $event)"
       @action="emit('action', $event)"
     />
-    <div v-else class="lore-library-empty">
-      <p>空目录</p>
-      <UiButton
-        v-if="create"
-        variant="primary"
-        :disabled="busy"
-        @click="emit('create', target, create.id)"
-      >
-        {{ create.label }}
-      </UiButton>
-    </div>
+    <MobileEmptyFolder
+      v-else
+      :target="target"
+      :allowed="allowed"
+      :busy="busy"
+      @create="emit('create', target, $event)"
+    />
   </main>
 </template>

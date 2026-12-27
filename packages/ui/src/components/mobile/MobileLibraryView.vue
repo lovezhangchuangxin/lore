@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed } from "vue";
 
 import type {
   BookSummary,
@@ -9,11 +9,11 @@ import type {
   VaultTree,
 } from "@loreapp/host";
 
-import { isImeComposing } from "../../ime";
 import { getWorkbenchRuntime } from "../../runtime";
 import type { EntryTarget } from "../../workbench/actions";
 import { bookChapterCount, pathBasename } from "../../workbench/tree";
 import MobileFileList from "./MobileFileList.vue";
+import MobileSectionTabs from "./MobileSectionTabs.vue";
 import MobileTopbar from "./MobileTopbar.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiIcon from "../ui/UiIcon.vue";
@@ -27,7 +27,7 @@ const props = defineProps<{
   loading: boolean;
   hasLocalRecovery: boolean;
 }>();
-const section = defineModel<"books" | "documents">("section", { required: true });
+const section = defineModel<"books" | "files">("section", { required: true });
 const emit = defineEmits<{
   openRootMenu: [menu: "create" | "more"];
   openLocalRecovery: [];
@@ -56,30 +56,20 @@ const canCreateDocument = computed(
 const canCreateFolder = computed(
   () => !props.allowed || props.allowed[""]?.includes("new-directory"),
 );
-const hasFiles = computed(() => !!(props.tree?.directories.length || props.tree?.documents.length));
+const hasFiles = computed(
+  () =>
+    !!(props.tree?.books.length || props.tree?.directories.length || props.tree?.documents.length),
+);
 const showCreateMenu = computed(
   () =>
     (canCreateDocument.value || canCreateFolder.value) &&
     (section.value === "books" ? props.tree?.books.length : hasFiles.value),
 );
 
-const page = ref<HTMLElement | null>(null);
 const tabs = [
-  { id: "books", label: "书籍" },
-  { id: "documents", label: "文档" },
+  { id: "books", label: "书架" },
+  { id: "files", label: "文件" },
 ] as const;
-watch(section, () => page.value?.scrollTo(0, 0));
-
-function onTabKey(event: KeyboardEvent): void {
-  if (isImeComposing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
-  if (event.key === "Home") section.value = "books";
-  else if (event.key === "End") section.value = "documents";
-  else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-    section.value = section.value === "books" ? "documents" : "books";
-  } else return;
-  event.preventDefault();
-  void nextTick(() => document.getElementById(`lore-library-${section.value}-tab`)?.focus());
-}
 </script>
 
 <template>
@@ -98,23 +88,9 @@ function onTabKey(event: KeyboardEvent): void {
       <UiIcon name="more-horizontal" :size="23" />
     </UiIconButton>
   </MobileTopbar>
-  <div class="lore-library-tabs" role="tablist" aria-label="书库内容" @keydown="onTabKey">
-    <button
-      v-for="tab in tabs"
-      :id="`lore-library-${tab.id}-tab`"
-      :key="tab.id"
-      type="button"
-      role="tab"
-      :aria-selected="section === tab.id"
-      :aria-controls="`lore-library-${tab.id}`"
-      :tabindex="section === tab.id ? 0 : -1"
-      @click="section = tab.id"
-    >
-      {{ tab.label }}
-    </button>
-  </div>
+  <MobileSectionTabs v-model="section" prefix="lore-library" label="书库内容" :tabs="tabs" />
 
-  <main ref="page" class="lore-mobile-page lore-library-page">
+  <main class="lore-mobile-page lore-library-page">
     <details v-if="tree?.notices.length" class="lore-scan-notices" open>
       <summary>书库有 {{ tree.notices.length }} 项需要核对</summary>
       <ul>
@@ -143,7 +119,7 @@ function onTabKey(event: KeyboardEvent): void {
         class="lore-mobile-bookshelf"
         aria-label="书籍"
       >
-        <li v-for="book in tree.books" :key="book.relPath">
+        <li v-for="book in tree.books" :key="book.relPath" :data-path="book.relPath">
           <button type="button" class="lore-mobile-book-row" @click="emit('openBook', book)">
             <span class="lore-mobile-book-name">{{ book.name }}</span>
             <span class="lore-mobile-book-count">{{ bookChapterCount(book) }} 章</span>
@@ -163,21 +139,23 @@ function onTabKey(event: KeyboardEvent): void {
       </div>
     </section>
     <section
-      id="lore-library-documents"
+      id="lore-library-files"
       role="tabpanel"
-      aria-labelledby="lore-library-documents-tab"
-      :hidden="section !== 'documents'"
+      aria-labelledby="lore-library-files-tab"
+      :hidden="section !== 'files'"
     >
       <MobileFileList
-        v-if="section === 'documents' && tree && hasFiles"
+        v-if="section === 'files' && tree && hasFiles"
         :entries="tree"
+        :books="tree.books"
+        @open-book="emit('openBook', $event)"
         :allowed="allowed"
         @open-folder="emit('openFolder', $event)"
         @open-document="emit('openDocument', $event)"
         @action="emit('action', $event)"
       />
-      <div v-else-if="section === 'documents'" class="lore-library-empty">
-        <p>暂无文档</p>
+      <div v-else-if="section === 'files'" class="lore-library-empty">
+        <p>暂无文件</p>
         <div v-if="canCreateDocument || canCreateFolder" class="lore-library-empty-actions">
           <UiButton
             v-if="canCreateDocument"
@@ -187,18 +165,18 @@ function onTabKey(event: KeyboardEvent): void {
             >新建文档</UiButton
           >
           <UiButton
-            v-if="!allowed"
-            variant="ghost"
-            :disabled="busy || loading"
-            @click="emit('importDocument')"
-            >导入文档</UiButton
-          >
-          <UiButton
             v-if="canCreateFolder"
-            :variant="canCreateDocument ? 'secondary' : 'primary'"
+            :variant="canCreateDocument ? 'ghost' : 'primary'"
             :disabled="busy || loading"
             @click="emit('newDirectory')"
             >新建目录</UiButton
+          >
+          <UiButton
+            v-if="!allowed"
+            variant="secondary"
+            :disabled="busy || loading"
+            @click="emit('importDocument')"
+            >导入文档</UiButton
           >
         </div>
       </div>

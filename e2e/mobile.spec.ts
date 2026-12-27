@@ -6,10 +6,12 @@ import {
   FIRST_CHAPTER_CONTENT,
   SECOND_VAULT,
   installTauriMock,
+  interceptNextReply,
 } from "./fixtures/tauri-mock";
 import {
   UNDO_KEY,
   chooseMockVault,
+  fillPrompt,
   mobileBooks,
   mockEmit,
   mockState,
@@ -57,10 +59,15 @@ test.describe("移动端外壳", () => {
             el.scrollHeight <= el.clientHeight,
         ),
       ).toBe(true);
-      const files = page.getByRole("tab", { name: "文档" });
+      const files = page.getByRole("tab", { name: "文件" });
       await files.tap();
-      const list = page.getByRole("list", { name: "目录和文档" });
-      await expect(list.getByRole("listitem")).toHaveCount(documents.length);
+      const list = page.getByRole("list", { name: "书库文件" });
+      await expect(list.getByRole("listitem")).toHaveCount(documents.length + 2);
+      await expect(list.getByRole("button", { name: /^资料 / })).toHaveCount(documents.length);
+      await expect(list.getByRole("button", { name, exact: true })).toBeVisible();
+      await expect(list.getByRole("button", { name: "资料 0", exact: true })).toBeInViewport({
+        ratio: 1,
+      });
       const main = page.getByRole("main");
       await main.evaluate((el) => el.scrollTo(0, el.scrollHeight));
       await expect(files).toBeInViewport({ ratio: 1 });
@@ -74,17 +81,73 @@ test.describe("移动端外壳", () => {
       await expect(page.getByRole("dialog", { name: "操作：资料 199" })).toBeVisible();
       await mockEmit(page, "backButton");
       await expect(more).toBeFocused();
-      await page.getByRole("tab", { name: "书籍" }).tap();
+      const finalAction = list.getByRole("button", { name: "更多操作：" + name, exact: true });
+      await expect(finalAction).toBeInViewport({ ratio: 1 });
+      const last = await finalAction.boundingBox();
+      expect(last!.y + last!.height).toBeLessThanOrEqual(740 - 24);
+      await finalAction.tap();
+      await expect(page.getByRole("dialog", { name: "操作：" + name })).toBeVisible();
+      await mockEmit(page, "backButton");
+      await expect(finalAction).toBeFocused();
+      const offset = await main.evaluate((el) => el.scrollTop);
+      await list.getByRole("button", { name, exact: true }).tap();
+      await expect(page.getByRole("tab", { name: "资料", selected: true })).toBeVisible();
+      await mockEmit(page, "backButton");
+      await expect(files).toHaveAttribute("aria-selected", "true");
+      await expect.poll(async () => main.evaluate((el) => el.scrollTop)).toBe(offset);
+      await page.getByRole("tab", { name: "书架" }).tap();
       await expect(books.first()).toBeInViewport({ ratio: 1 });
       expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       expect((await mockState(page)).mutations).toEqual([]);
     });
 
+    test("长资料列表改名时等待新树，保留滚动位置，新建目录后露出实际条目", async ({ page }) => {
+      const documents = Array.from({ length: 100 }, (_, i) => ({
+        title: "资料 " + i,
+        fileName: i + ".md",
+        relPath: "雾港来信/" + i + ".md",
+      }));
+      await installTauriMock(page, {
+        vaultTree: {
+          books: [{ name: "雾港来信", relPath: "雾港来信", chapters: [], volumes: [], documents }],
+        },
+      });
+      await chooseMockVault(page, "雾港来信");
+      await page.getByRole("tab", { name: "文件" }).tap();
+      await page.getByRole("button", { name: "雾港来信", exact: true }).tap();
+      const main = page.getByRole("main");
+      const offset = await main.evaluate((el) => (el.scrollTop = 3400));
+      await page.getByRole("button", { name: "书操作" }).tap();
+      await page.getByRole("button", { name: "重命名书" }).tap();
+      const release = await interceptNextReply(page, "scan_vault", { hold: true });
+      await fillPrompt(page, "重命名书", "名称", "港口往事");
+      await expect.poll(async () => (await mockState(page)).mutations.at(-1)?.kind).toBe("rename");
+      await expect(page.locator("h1")).toHaveText("雾港来信");
+      await expect(page.getByRole("tab", { name: "资料", selected: true })).toBeVisible();
+      await release();
+      await expect(page.locator("h1")).toHaveText("港口往事");
+      await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(offset);
+      await mockEmit(page, "backButton");
+      await page.getByRole("button", { name: "港口往事", exact: true }).tap();
+      await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(offset);
+      await page.getByRole("button", { name: "新建或导入" }).tap();
+      await page.getByRole("button", { name: "新建目录" }).tap();
+      await fillPrompt(page, "新建目录", "目录名", "第二部大纲");
+      await expect(page.getByRole("button", { name: "第二部大纲", exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+      expect((await mockState(page)).mutations.at(-1)).toEqual({
+        kind: "createDirectory",
+        parentRelPath: "港口往事",
+        name: "第二部大纲",
+      });
+    });
+
     test("分栏支持键盘且避让组字，取消切库保留分栏，成功切库更新标题和默认页", async ({ page }) => {
       await installTauriMock(page);
       await chooseMockVault(page);
-      const books = page.getByRole("tab", { name: "书籍" });
-      const files = page.getByRole("tab", { name: "文档" });
+      const books = page.getByRole("tab", { name: "书架" });
+      const files = page.getByRole("tab", { name: "文件" });
       await books.focus();
       await books.dispatchEvent("keydown", { key: "ArrowRight", isComposing: true });
       await expect(books).toHaveAttribute("aria-selected", "true");
@@ -115,7 +178,7 @@ test.describe("移动端外壳", () => {
     await expect(page.locator(".lore-mobile")).toBeVisible();
 
     await page.getByRole("button", { name: "选择书库文件夹" }).click();
-    await expect(page.getByRole("tab", { name: "书籍", selected: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "书架", selected: true })).toBeVisible();
     await expect(mobileBooks(page)).toHaveCount(1);
     await expect(mobileBooks(page)).toHaveAccessibleName("示例书 6 章");
 
@@ -156,7 +219,7 @@ test.describe("移动端外壳", () => {
     await page.getByRole("button", { name: "返回书页面" }).click();
     await expect(page.getByRole("heading", { name: "目录" })).toBeVisible();
     await page.getByRole("button", { name: "返回书库" }).click();
-    await expect(page.getByRole("tab", { name: "书籍", selected: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "书架", selected: true })).toBeVisible();
   });
 
   test("目录 sheet 锁定焦点，Escape 关闭后焦点回到目录按钮", async ({ page }) => {
@@ -216,7 +279,7 @@ test.describe("移动端外壳", () => {
 
     // Closing the last tab returns to the library page.
     await reopened.getByRole("button", { name: "关闭 第2章 夜雨" }).click();
-    await expect(page.getByRole("tab", { name: "书籍", selected: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "书架", selected: true })).toBeVisible();
     await expect(page.locator(".cm-content")).toHaveCount(0);
   });
 

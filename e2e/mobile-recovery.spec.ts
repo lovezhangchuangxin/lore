@@ -35,15 +35,24 @@ test.describe("移动端本机恢复中心", () => {
     await expect(page.getByRole("button", { name: "新建目录" })).toBeVisible();
     await expect(page.getByText(/导入|新建文档/)).toHaveCount(0);
     await mockEmit(page, "backButton");
-    await page.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("tab", { name: "文件" }).click();
+    await expect(page.getByRole("button", { name: "示例书", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "新建", exact: true }).click();
     await expect(page.getByRole("button", { name: "新建目录" })).toBeVisible();
     await expect(page.getByText(/导入|新建文档|新建书/)).toHaveCount(0);
-    await page.getByRole("tab", { name: "书籍" }).click();
+    await mockEmit(page, "backButton");
+    await page.getByRole("tab", { name: "书架" }).click();
     await mobileBooks(page).click();
     await expect(page.getByRole("button", { name: /更多操作/ })).toHaveCount(0);
     await page.getByRole("button", { name: "书操作" }).click();
     await expect(page.getByText("新建文档", { exact: true })).toBeVisible();
     await expect(page.getByText(/导入|新建章节|新建卷|删除书|重命名|新建目录/)).toHaveCount(0);
+    await mockEmit(page, "backButton");
+    await page.getByRole("tab", { name: "资料" }).click();
+    await expect(page.getByRole("button", { name: "新建文档", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /导入|删除|重命名|新建目录|书操作/ }),
+    ).toHaveCount(0);
   });
 
   test("未决操作只允许核对，核对成功后重新扫描才恢复文件菜单", async ({ page }) => {

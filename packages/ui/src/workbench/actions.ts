@@ -141,11 +141,22 @@ export function deleteConfirmOptions(target: EntryTarget): ConfirmOptions {
   };
 }
 
-export function actionsFor(target: EntryTarget, allowed?: SafActions): EntryAction[] {
-  const actions = entryActions(target);
-  if (!allowed) return actions;
-  const ids = Object.hasOwn(allowed, target.relPath) ? allowed[target.relPath] : undefined;
-  return actions.filter((action) => ids?.includes(action.id));
+export type EntryActionGroup = "all" | "files" | "manage";
+
+export function actionsFor(
+  target: EntryTarget,
+  allowed?: SafActions,
+  group: EntryActionGroup = "all",
+): EntryAction[] {
+  const ids =
+    allowed && Object.hasOwn(allowed, target.relPath) ? allowed[target.relPath] : undefined;
+  return entryActions(target).filter(({ id }) => {
+    if (allowed && !ids?.includes(id)) return false;
+    if (group === "files")
+      return id === "new-document" || id === "new-directory" || id === "import-document";
+    if (group === "manage") return id === "rename" || id === "delete";
+    return true;
+  });
 }
 
 export function hasActions(allowed: SafActions | undefined, path: string): boolean {

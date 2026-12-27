@@ -38,7 +38,7 @@ async function openRecovery(page: Page, trigger = "书库恢复") {
 
 async function submitNewDocument(page: Page, title: string, mobile = false) {
   if (mobile) {
-    await expect(page.getByRole("tab", { name: "文档", selected: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "文件", selected: true })).toBeVisible();
     await page.getByRole("button", { name: "新建文档", exact: true }).click();
   } else await chooseSidebarMenu(page, "新建", "新建文档");
   const dialog = page.getByRole("dialog", { name: "新建文档" });
@@ -653,7 +653,7 @@ test.describe("手机恢复入口", () => {
     await expect(notice.getByRole("button", { name: "前往核对" })).toBeInViewport({ ratio: 1 });
     await page.reload();
     await expect(notice).toContainText("上次草稿另存未收到完整回执");
-    await page.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("tab", { name: "文件" }).click();
     await expect(page.locator(".lore-mobile-row").filter({ hasText: "独立副本" })).toHaveCount(1);
     await openRecovery(page, "前往核对");
     await expectSheetWithinViewport(dialog);

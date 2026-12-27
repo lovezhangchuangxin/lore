@@ -1,168 +1,175 @@
 <script setup lang="ts">
-import type { SafActions } from "@loreapp/host";
 import { computed } from "vue";
 
-import type { BookSummary, ChapterSummary, DirectorySummary, DocumentSummary } from "@loreapp/host";
+import type {
+  BookSummary,
+  ChapterSummary,
+  DirectorySummary,
+  DocumentSummary,
+  SafActions,
+} from "@loreapp/host";
 
 import { getWorkbenchRuntime } from "../../runtime";
 import {
+  actionsFor,
   hasActions,
   bookTarget,
   chapterTarget,
-  directoryTarget,
-  documentTarget,
   volumeTarget,
   type EntryTarget,
+  type EntryActionGroup,
 } from "../../workbench/actions";
 import { bookChapterCount } from "../../workbench/tree";
+import MobileFileTools from "./MobileFileTools.vue";
+import MobileEmptyFolder from "./MobileEmptyFolder.vue";
 import MobileEntryRow from "./MobileEntryRow.vue";
+import MobileFileList from "./MobileFileList.vue";
+import MobileSectionTabs from "./MobileSectionTabs.vue";
 import MobileTopbar from "./MobileTopbar.vue";
+import UiButton from "../ui/UiButton.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
-const props = defineProps<{ allowed?: SafActions; book: BookSummary }>();
-
+const props = defineProps<{ allowed?: SafActions; book: BookSummary; busy: boolean }>();
+const section = defineModel<"manuscript" | "materials">("section", { required: true });
 const emit = defineEmits<{
   back: [];
   continue: [];
   openChapter: [chapter: ChapterSummary];
   openFolder: [folder: DirectorySummary];
   openDocument: [document: DocumentSummary];
-  action: [target: EntryTarget];
+  action: [target: EntryTarget, group?: EntryActionGroup];
+  create: [target: EntryTarget, id: string];
 }>();
 
-const runtime = getWorkbenchRuntime();
-const { SlotList } = runtime.slots;
-
+const { SlotList } = getWorkbenchRuntime().slots;
+const tabs = [
+  { id: "manuscript", label: "正文" },
+  { id: "materials", label: "资料" },
+] as const;
+const target = computed(() => bookTarget(props.book));
+const actions = computed(() => actionsFor(target.value, props.allowed));
+const canCreateChapter = computed(() => actions.value.some(({ id }) => id === "new-chapter"));
+const hasFiles = computed(() => !!(props.book.directories.length || props.book.documents.length));
 const chapterCount = computed(() => bookChapterCount(props.book));
-const hasChapters = computed(() => chapterCount.value > 0);
-
-function chapterAction(chapter: ChapterSummary): void {
-  emit("action", chapterTarget(chapter));
-}
-
-function folderAction(folder: DirectorySummary): void {
-  emit("action", directoryTarget(folder));
-}
-
-function documentAction(document: DocumentSummary): void {
-  emit("action", documentTarget(document));
-}
+const chapterGroups = computed(() => {
+  const { chapters, volumes } = props.book;
+  const groups = volumes.map((volume) => ({ volume, chapters: volume.chapters }));
+  return chapters.length ? [{ volume: null, chapters }, ...groups] : groups;
+});
 </script>
 
 <template>
-  <MobileTopbar :title="book.name" back-label="返回书库" @back="emit('back')">
+  <MobileTopbar
+    class="lore-folder-topbar lore-book-topbar"
+    :title="book.name"
+    back-label="返回书库"
+    @back="emit('back')"
+  >
+    <MobileFileTools
+      v-if="section === 'materials'"
+      :target="target"
+      :allowed="allowed"
+      :busy="busy"
+      :has-files="hasFiles"
+      @action="(entry, group) => emit('action', entry, group)"
+    />
     <UiIconButton
-      v-if="hasActions(allowed, book.relPath)"
+      v-else-if="actions.length"
       label="书操作"
-      title="书操作"
-      @click="emit('action', bookTarget(book))"
+      aria-haspopup="dialog"
+      :disabled="busy"
+      @click="emit('action', target)"
     >
-      <UiIcon name="more-horizontal" :size="19" />
+      <UiIcon name="more-horizontal" :size="23" />
     </UiIconButton>
   </MobileTopbar>
-
-  <main class="lore-mobile-page">
-    <section class="lore-mobile-book-header">
-      <div class="lore-mobile-book-cover large" aria-hidden="true">
-        {{ book.name.slice(0, 1) }}
-      </div>
-      <div class="lore-mobile-book-info">
-        <h1>{{ book.name }}</h1>
-        <p>{{ chapterCount }} 章</p>
-        <button
-          v-if="hasChapters"
-          type="button"
-          class="lore-primary-button"
-          @click="emit('continue')"
-        >
-          <UiIcon name="pen-line" :size="16" />
-          继续写作
-        </button>
-      </div>
-    </section>
-
-    <section class="lore-mobile-section">
-      <div class="lore-mobile-section-head">
-        <h2>目录</h2>
-        <button
-          v-if="hasActions(allowed, book.relPath)"
-          type="button"
-          class="lore-link-button"
-          @click="emit('action', bookTarget(book))"
-        >
-          管理
-        </button>
-      </div>
-      <ul v-if="book.chapters.length > 0" class="lore-mobile-chapter-list">
-        <MobileEntryRow
-          v-for="chapter in book.chapters"
-          :key="chapter.relPath"
-          :label="chapter.title"
-          icon="article"
-          :action-label="hasActions(allowed, chapter.relPath) ? '更多操作' : ''"
-          :action-title="`更多操作：${chapter.title}`"
-          @select="emit('openChapter', chapter)"
-          @action="chapterAction(chapter)"
-        />
-      </ul>
-      <div v-for="volume in book.volumes" :key="volume.relPath" class="lore-mobile-volume">
-        <div class="lore-mobile-volume-head">
-          <h3>
-            <UiIcon name="folder" :size="16" />
-            <span>{{ volume.name }}</span>
-          </h3>
-          <UiIconButton
-            v-if="hasActions(allowed, volume.relPath)"
-            label="更多操作"
-            :title="`更多操作：${volume.name}`"
-            @click="emit('action', volumeTarget(book, volume.name, volume.relPath))"
-          >
-            <UiIcon name="more-horizontal" :size="18" />
-          </UiIconButton>
-        </div>
-        <ul v-if="volume.chapters.length > 0" class="lore-mobile-chapter-list">
-          <MobileEntryRow
-            v-for="chapter in volume.chapters"
-            :key="chapter.relPath"
-            :label="chapter.title"
-            icon="article"
-            :action-label="hasActions(allowed, chapter.relPath) ? '更多操作' : ''"
-            :action-title="`更多操作：${chapter.title}`"
-            @select="emit('openChapter', chapter)"
-            @action="chapterAction(chapter)"
-          />
-        </ul>
-      </div>
-    </section>
-
+  <MobileSectionTabs v-model="section" prefix="lore-book" label="书籍内容" :tabs="tabs" />
+  <main class="lore-mobile-page lore-library-page lore-book-page">
     <section
-      v-if="book.directories.length > 0 || book.documents.length > 0"
-      class="lore-mobile-section"
+      id="lore-book-manuscript"
+      role="tabpanel"
+      aria-labelledby="lore-book-manuscript-tab"
+      :hidden="section !== 'manuscript'"
     >
-      <div class="lore-mobile-section-head"><h2>文档与目录</h2></div>
-      <ul class="lore-mobile-doc-list">
-        <MobileEntryRow
-          v-for="folder in book.directories"
-          :key="folder.relPath"
-          :label="folder.name"
-          icon="folder"
-          :action-label="hasActions(allowed, folder.relPath) ? '更多操作' : ''"
-          :action-title="`更多操作：${folder.name}`"
-          @select="emit('openFolder', folder)"
-          @action="folderAction(folder)"
-        />
-        <MobileEntryRow
-          v-for="document in book.documents"
-          :key="document.relPath"
-          :label="document.title"
-          icon="file-text"
-          :action-label="hasActions(allowed, document.relPath) ? '更多操作' : ''"
-          :action-title="`更多操作：${document.title}`"
-          @select="emit('openDocument', document)"
-          @action="documentAction(document)"
-        />
-      </ul>
+      <template v-if="section === 'manuscript'">
+        <div v-if="chapterCount" class="lore-book-actions">
+          <h2>目录 <span>{{ chapterCount }} 章</span></h2>
+          <UiButton
+            v-if="canCreateChapter"
+            variant="secondary"
+            :disabled="busy"
+            @click="emit('create', target, 'new-chapter')"
+            >新建章节</UiButton
+          >
+          <UiButton variant="primary" :disabled="busy" @click="emit('continue')">继续写作</UiButton>
+        </div>
+        <div v-else class="lore-library-empty" :class="{ 'has-volumes': book.volumes.length }">
+          <p>暂无章节</p>
+          <UiButton
+            v-if="canCreateChapter"
+            variant="primary"
+            :disabled="busy"
+            @click="emit('create', target, 'new-chapter')"
+            >新建第一章</UiButton
+          >
+        </div>
+        <div
+          v-for="{ volume, chapters } in chapterGroups"
+          :key="volume?.relPath ?? book.relPath"
+          class="lore-mobile-volume"
+        >
+          <div v-if="volume" class="lore-mobile-volume-head">
+            <h3>{{ volume.name }}</h3>
+            <UiIconButton
+              v-if="hasActions(allowed, volume.relPath)"
+              label="更多操作"
+              :title="'更多操作：' + volume.name"
+              aria-haspopup="dialog"
+              @click="emit('action', volumeTarget(book, volume.name, volume.relPath))"
+            >
+              <UiIcon name="more-horizontal" :size="18" />
+            </UiIconButton>
+          </div>
+          <ul
+            v-if="chapters.length"
+            class="lore-mobile-chapter-list"
+            :aria-label="volume?.name ?? '未分卷章节'"
+          >
+            <MobileEntryRow
+              v-for="chapter in chapters"
+              :key="chapter.relPath"
+              :label="chapter.title"
+              :action-label="hasActions(allowed, chapter.relPath) ? '更多操作' : ''"
+              :action-title="'更多操作：' + chapter.title"
+              @select="emit('openChapter', chapter)"
+              @action="emit('action', chapterTarget(chapter))"
+            />
+          </ul>
+        </div>
+      </template>
+    </section>
+    <section
+      id="lore-book-materials"
+      role="tabpanel"
+      aria-labelledby="lore-book-materials-tab"
+      :hidden="section !== 'materials'"
+    >
+      <MobileFileList
+        v-if="section === 'materials' && hasFiles"
+        :entries="book"
+        :allowed="allowed"
+        @open-folder="emit('openFolder', $event)"
+        @open-document="emit('openDocument', $event)"
+        @action="emit('action', $event)"
+      />
+      <MobileEmptyFolder
+        v-else-if="section === 'materials'"
+        :target="target"
+        :allowed="allowed"
+        :busy="busy"
+        @create="emit('create', target, $event)"
+      />
     </section>
     <SlotList
       name="book.page.sections"

@@ -1,11 +1,11 @@
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 
 import type { BookSummary, ChapterSummary, DocumentSummary, DirectorySummary } from "@loreapp/host";
 
-import { getWorkbenchRuntime } from "../runtime";
+import { getWorkbenchRuntime, type WorkbenchRuntime } from "../runtime";
 import { parseReadBlocks } from "./read-blocks";
 import { bookChapters, findBookForPath, findDirectory, mapPath, pathAffected } from "./tree";
-import { useWorkbench } from "./useWorkbench";
+import type { PathChange } from "./useWorkbench";
 
 export type MobileScreen =
   | { readonly name: "library" }
@@ -18,8 +18,7 @@ export type MobileScreen =
  * Mobile stack navigation. Desktop keeps its three-pane workspace, while the
  * phone shell moves through library → book/folder/chapter/document pages.
  */
-export function useMobileNavigation() {
-  const workbench = useWorkbench();
+export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
   const {
     busy,
     tree,
@@ -34,7 +33,9 @@ export function useMobileNavigation() {
   const runtime = getWorkbenchRuntime();
 
   const routeStack = ref<MobileScreen[]>([{ name: "library" }]);
+  const appliedPathChange = shallowRef<PathChange | null>(null);
   const bookRelPath = ref<string | null>(null);
+  const bookSection = ref<"manuscript" | "materials">("manuscript");
   const readMode = ref(false);
   const readRevision = ref(0);
   const tocOpen = ref(false);
@@ -46,8 +47,8 @@ export function useMobileNavigation() {
     () => routeStack.value[routeStack.value.length - 1] ?? { name: "library" },
   );
   const selectedBook = computed<BookSummary | undefined>(() => {
-    if (bookRelPath.value === null) return undefined;
-    return tree.value?.books.find((book) => book.relPath === bookRelPath.value);
+    const path = screen.value.name === "book" ? screen.value.bookRelPath : bookRelPath.value;
+    return tree.value?.books.find((book) => book.relPath === path);
   });
   const selectedFolder = computed<DirectorySummary | undefined>(() => {
     if (screen.value.name !== "folder") return undefined;
@@ -98,9 +99,7 @@ export function useMobileNavigation() {
     if (book) bookRelPath.value = book.relPath;
   }
 
-  function reconcilePathChange(): void {
-    const change = pathChange.value;
-    if (!change) return;
+  function reconcilePathChange(change: PathChange): void {
     const mapRoute = (route: MobileScreen): MobileScreen | null => {
       if (route.name === "book") {
         if (!pathAffected(route.bookRelPath, change.from)) return route;
@@ -145,12 +144,18 @@ export function useMobileNavigation() {
   watch(workbench.vaultPath, () => {
     routeStack.value = [{ name: "library" }];
     bookRelPath.value = null;
+    appliedPathChange.value = null;
+    bookSection.value = "manuscript";
     readMode.value = false;
     tocOpen.value = openTabsOpen.value = typographyOpen.value = false;
   });
 
-  watch(pathChange, (change) => {
-    if (change) reconcilePathChange();
+  // Keep the old route and tree together while the post-commit scan is in flight.
+  // A failed scan still needs to retire the old paths when the operation settles.
+  watch([tree, busy, pathChange], ([root, writing, change], [previous]) => {
+    if (!change || change === appliedPathChange.value || (writing && root === previous)) return;
+    reconcilePathChange(change);
+    appliedPathChange.value = change;
   });
 
   watch(
@@ -177,8 +182,9 @@ export function useMobileNavigation() {
     },
   );
 
-  function openBook(book: BookSummary): void {
+  function openBook(book: BookSummary, section: "manuscript" | "materials" = "manuscript"): void {
     bookRelPath.value = book.relPath;
+    bookSection.value = section;
     navigate({ name: "book", bookRelPath: book.relPath });
   }
 
@@ -237,9 +243,10 @@ export function useMobileNavigation() {
   function backToBook(): void {
     hideKeyboard();
     typographyOpen.value = false;
+    bookSection.value = "manuscript";
     if (routeStack.value.length > 1) {
       const previous = routeStack.value[routeStack.value.length - 2];
-      if (previous?.name === "book") {
+      if (previous?.name === "book" && previous.bookRelPath === bookRelPath.value) {
         goBack();
         tocOpen.value = false;
         return;
@@ -313,6 +320,8 @@ export function useMobileNavigation() {
 
   return {
     screen,
+    appliedPathChange,
+    bookSection,
     selectedBook,
     selectedFolder,
     flatChapters,

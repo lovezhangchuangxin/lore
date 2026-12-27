@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { BookSummary, DocumentSummary, VaultTree } from "@loreapp/host";
 
 import {
+  actionsFor,
   bookTarget,
   chapterTarget,
   deleteConfirmOptions,
@@ -88,6 +89,24 @@ describe("entry actions and prompts", () => {
       newChapterInVolume: "卷一",
       initialName: "卷一",
     });
+  });
+
+  it("keeps file creation and book management within the host's path-specific actions", () => {
+    const target = bookTarget(book);
+    expect(actionsFor(target, undefined, "files").map(({ id }) => id)).toEqual([
+      "new-document",
+      "new-directory",
+      "import-document",
+    ]);
+    expect(actionsFor(target, undefined, "manage").map(({ id }) => id)).toEqual([
+      "rename",
+      "delete",
+    ]);
+    const allowed = { "": ["new-directory"], 书: ["new-document"], "书/设定": ["rename"] };
+    expect(actionsFor(target, allowed, "files").map(({ id }) => id)).toEqual(["new-document"]);
+    expect(actionsFor(target, allowed, "manage")).toEqual([]);
+    expect(actionsFor({ ...target, relPath: "设定" }, allowed)).toEqual([]);
+    expect(actionsFor({ ...target, relPath: "constructor" }, allowed)).toEqual([]);
   });
 
   it("builds rename and delete copy from the entry kind", () => {

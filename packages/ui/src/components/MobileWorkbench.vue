@@ -18,8 +18,14 @@ import UiButton from "./ui/UiButton.vue";
 import MobilePanelSheet from "./mobile/MobilePanelSheet.vue";
 import MobileRootMenuSheet from "./mobile/MobileRootMenuSheet.vue";
 import { getWorkbenchRuntime } from "../runtime";
-import { actionsFor, type EntryAction, type EntryTarget } from "../workbench/actions";
+import {
+  actionsFor,
+  type EntryAction,
+  type EntryTarget,
+  type EntryActionGroup,
+} from "../workbench/actions";
 import { useEntryActions } from "../workbench/useEntryActions";
+import { useMobileLibraryLists } from "../workbench/useMobileLibraryLists";
 import { useMobileNavigation } from "../workbench/useMobileNavigation";
 import { useWorkbench } from "../workbench/useWorkbench";
 
@@ -56,8 +62,11 @@ const {
   dismissRecovery,
 } = workbench;
 
+const navigation = useMobileNavigation(workbench);
+const { shell, librarySection } = useMobileLibraryLists(workbench, navigation);
 const {
   screen,
+  bookSection,
   selectedBook,
   selectedFolder,
   flatChapters,
@@ -84,7 +93,7 @@ const {
   toggleTypography,
   switchToTab,
   closeOpenTab,
-} = useMobileNavigation();
+} = navigation;
 
 const runtime = getWorkbenchRuntime();
 const { modWarning } = runtime;
@@ -92,10 +101,10 @@ const panelEntries = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.pa
 const activePanel = ref<string | null>(null);
 const panelSheetOpen = ref(false);
 const rootMenu = ref<"create" | "more" | null>(null);
-const librarySection = ref<"books" | "documents">("books");
 const recoveryOpen = ref(false);
 const recoverySheet = ref<{ back(): void } | null>(null);
 const actionTarget = ref<EntryTarget | null>(null);
+const actionGroup = ref<EntryActionGroup>("all");
 const chapterViewRef = ref<InstanceType<typeof MobileChapterView> | null>(null);
 
 const {
@@ -121,8 +130,7 @@ const {
   openCreatedDocument,
   openCreatedChapter,
   // Android picker IDs and native import cache names are not user-facing filenames.
-  needsImportName: (source) =>
-    source.startsWith("content://") && (showLibrary.value || screen.value.name === "folder"),
+  needsImportName: (source) => source.startsWith("content://"),
 });
 
 watch(panelEntries, (entries) => {
@@ -161,41 +169,8 @@ function restoreActiveDraft(): void {
 
 const allowed = computed(() => (localRecovery ? (tree.value?.safActions ?? {}) : undefined));
 
-// A library section is a filter on the root page, never a new back-stack entry.
-watch(
-  vaultPath,
-  () => {
-    const root = tree.value;
-    librarySection.value =
-      root &&
-      !root.books.length &&
-      (root.documents.length || root.directories.length || localRecovery)
-        ? "documents"
-        : "books";
-  },
-  { immediate: true },
-);
-
-// Reveal a newly created root item only once it appears in the committed tree.
-watch(
-  () => {
-    const path = workbench.lastCreatedPath.value;
-    const root = tree.value;
-    if (!root || !path || path.includes("/")) return;
-    if (root.books.some((book) => book.relPath === path)) return "books";
-    if (
-      root.directories.some((folder) => folder.relPath === path) ||
-      root.documents.some((doc) => doc.relPath === path)
-    )
-      return "documents";
-  },
-  (section) => {
-    if (section) librarySection.value = section;
-  },
-);
-
 const actionItems = computed<readonly EntryAction[]>(() =>
-  actionTarget.value ? actionsFor(actionTarget.value, allowed.value) : [],
+  actionTarget.value ? actionsFor(actionTarget.value, allowed.value, actionGroup.value) : [],
 );
 
 function selectPanel(id: string): void {
@@ -228,8 +203,9 @@ function handleToggleRead(): void {
   }
 }
 
-function openTarget(target: EntryTarget): void {
-  if (busy.value || !actionsFor(target, allowed.value).length) return;
+function openTarget(target: EntryTarget, group: EntryActionGroup = "all"): void {
+  if (busy.value || !actionsFor(target, allowed.value, group).length) return;
+  actionGroup.value = group;
   hideKeyboard();
   actionTarget.value = target;
 }
@@ -340,7 +316,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="lore-mobile">
+  <div ref="shell" class="lore-mobile">
     <div v-if="errorMessage || modWarning" class="lore-error-banner" role="alert">
       <span>{{ errorMessage || modWarning }}</span>
       <button
@@ -375,7 +351,7 @@ onBeforeUnmount(() => {
       @new-document="newDocument(null)"
       @new-directory="newDirectory(null)"
       @import-document="importDocumentInto(null)"
-      @open-book="openBook"
+      @open-book="openBook($event, librarySection === 'files' ? 'materials' : 'manuscript')"
       @open-folder="openFolder"
       @open-document="openDocument"
       @action="openTarget"
@@ -384,7 +360,10 @@ onBeforeUnmount(() => {
     <MobileBookView
       :allowed="allowed"
       v-else-if="screen.name === 'book' && selectedBook"
+      v-model:section="bookSection"
       :book="selectedBook"
+      :busy="loading || busy"
+      @create="performAction"
       @back="backToLibrary"
       @continue="continueSelectedBook"
       @open-chapter="openChapter"
@@ -481,7 +460,9 @@ onBeforeUnmount(() => {
 
     <MobileActionSheet
       v-if="actionTarget"
-      :title="`操作：${actionTarget.title}`"
+      :title="
+        actionGroup === 'files' ? (allowed ? '新建' : '新建或导入') : `操作：${actionTarget.title}`
+      "
       :actions="actionItems"
       @select="chooseAction"
       @cancel="actionTarget = null"

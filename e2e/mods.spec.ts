@@ -203,6 +203,8 @@ test.describe("移动端书库 Mod", () => {
             apply(ctx) {
               ctx.slots.register({ name: "library.page.sections", id: "library-section",
                 value: ({ vaultPath }) => h("p", { class: "test-library" }, vaultPath + " · " + count.value) });
+              ctx.slots.register({ name: "book.page.sections", id: "book-section",
+                value: ({ bookRelPath, bookName }) => h("p", { class: "test-book" }, bookRelPath + " · " + bookName) });
               ctx.slots.register({ name: "shell.topbar.actions", id: "library-action",
                 value: ({ shell }) => h("button", { onClick: () => count.value++ }, "书库扩展 " + shell) });
             },
@@ -213,7 +215,7 @@ test.describe("移动端书库 Mod", () => {
     await chooseMockVault(page);
     const section = page.locator("main .test-library");
     await expect(section).toHaveText(FIRST_VAULT + " · 0");
-    await page.getByRole("tab", { name: "文档" }).tap();
+    await page.getByRole("tab", { name: "文件" }).tap();
     const more = page.getByRole("button", { name: "书库更多操作" });
     await more.tap();
     const action = page.getByRole("dialog").getByRole("button", { name: "书库扩展 mobile" });
@@ -230,6 +232,16 @@ test.describe("移动端书库 Mod", () => {
     await mockEmit(page, "backButton");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(more).toBeFocused();
+    await page.getByRole("button", { name: "示例书", exact: true }).tap();
+    const bookSection = page.locator("main .test-book");
+    await expect(page.getByRole("tab", { name: "资料", selected: true })).toBeVisible();
+    await expect(bookSection).toHaveText("示例书 · 示例书");
+    await page.getByRole("tab", { name: "正文" }).tap();
+    await expect(bookSection).toHaveCount(1);
+    await setVanilla(page, true);
+    await expect(bookSection).toHaveCount(0);
+    await setVanilla(page, false);
+    await expect(bookSection).toHaveCount(1);
     expect(await runtimeErrors(page)).toEqual([]);
   });
 });

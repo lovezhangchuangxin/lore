@@ -6,7 +6,8 @@ import UiIconButton from "../ui/UiIconButton.vue";
 withDefaults(
   defineProps<{
     label: string;
-    icon: IconName;
+    description?: string;
+    icon?: IconName;
     active?: boolean;
     actionLabel?: string;
     actionTitle?: string;
@@ -29,15 +30,17 @@ const emit = defineEmits<{ select: []; action: [] }>();
       type="button"
       class="lore-mobile-entry"
       :class="{ active }"
+      :aria-description="description"
       :aria-current="active ? 'page' : undefined"
       @click="emit('select')"
     >
-      <UiIcon class="lore-mobile-row-icon" :name="icon" :size="18" />
+      <UiIcon v-if="icon" class="lore-mobile-row-icon" :name="icon" :size="18" />
       <span class="lore-mobile-row-label">{{ label }}</span>
     </button>
     <UiIconButton
       v-if="actionLabel"
       :label="actionLabel"
+      :aria-haspopup="actionIcon === 'more-horizontal' ? 'dialog' : undefined"
       :title="actionTitle || actionLabel"
       @click="emit('action')"
     >
