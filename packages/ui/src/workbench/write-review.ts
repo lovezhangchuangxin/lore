@@ -19,7 +19,7 @@ export function readReview(vault: AttachedVault): string | null {
 }
 
 const known =
-  /^1:[a-zA-Z0-9-]+:(新建书|新建目录|新建文档|新建章节|新建卷|导入书|导入文档|重命名|修改章节标题|删除|删除草稿|草稿另存)$/u;
+  /^1:[a-zA-Z0-9-]+:(新建书|新建目录|新建文档|新建章节|新建卷|导入书|导入文档|重命名|修改章节标题|删除|删除草稿|草稿另存|另存为文档)$/u;
 
 export function reviewAction(value: string | null): string | null {
   return value === null ? null : (known.exec(value)?.[1] ?? null);

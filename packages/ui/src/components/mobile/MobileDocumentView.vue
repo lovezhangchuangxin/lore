@@ -16,6 +16,7 @@ const props = defineProps<{
   tab: DocumentStatus;
   tabs: readonly DocumentStatus[];
   openTabsOpen: boolean;
+  canSaveAs?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -27,6 +28,7 @@ const emit = defineEmits<{
   retry: [id: string];
   overwrite: [id: string];
   reload: [id: string];
+  saveAs: [id: string];
 }>();
 
 function tabActionTarget(): EntryTarget {
@@ -59,9 +61,11 @@ function tabActionTarget(): EntryTarget {
 
   <MobileEditorBar
     :tab="tab"
+    :can-save-as="canSaveAs"
     @retry="emit('retry', $event)"
     @overwrite="emit('overwrite', $event)"
     @reload="emit('reload', $event)"
+    @save-as="emit('saveAs', $event)"
   />
 
   <MobileOpenTabsSheet

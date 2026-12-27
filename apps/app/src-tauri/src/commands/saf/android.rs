@@ -376,16 +376,20 @@ pub async fn save_file(
             (!overwrite).then_some(baseline.hash.as_str()),
             load,
             |hash, text| {
-                let slot = Slot::new(&data(&app)?, SEGMENT)?;
+                let not_started = |message: String| {
+                    CommandError::new("write-not-started", format!("尚未开始写入：{message}"))
+                };
+                let slot = Slot::new(&data(&app)?, SEGMENT).map_err(|e| not_started(e.message))?;
                 slot.writer()?
                     .write_all(text.as_bytes())
-                    .map_err(|e| CommandError::new("io", e.to_string()))?;
+                    .map_err(|e| not_started(format!("本机暂存写入失败：{e}")))?;
+                verify_registration(&app, &vault_path, &vault_id)
+                    .map_err(|e| not_started(e.message))?;
                 let args = json!({
                     "tree": vault_path, "op": "replace", "rel": rel_path,
                     "expected": hash, "identity": expected_identity,
                     "token": slot.token, "length": text.len(), "hash": sha256_hex(text.as_bytes())
                 });
-                verify_registration(&app, &vault_path, &vault_id)?;
                 access::<bool>(&app, args)?;
                 Ok(())
             },

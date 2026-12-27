@@ -25,6 +25,7 @@ defineProps<{
   tocOpen: boolean;
   tocSection: "toc" | "open";
   typographyOpen: boolean;
+  canSaveAs?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -41,6 +42,7 @@ const emit = defineEmits<{
   retry: [id: string];
   overwrite: [id: string];
   reload: [id: string];
+  saveAs: [id: string];
 }>();
 
 const editorRef = ref<InstanceType<typeof EditorMount> | null>(null);
@@ -91,10 +93,12 @@ defineExpose({ focusEditor });
   <MobileEditorBar
     :tab="tab"
     contents-button
+    :can-save-as="canSaveAs"
     @toc="emit('toggleToc')"
     @retry="emit('retry', $event)"
     @overwrite="emit('overwrite', $event)"
     @reload="emit('reload', $event)"
+    @save-as="emit('saveAs', $event)"
   />
 
   <MobileContentsSheet

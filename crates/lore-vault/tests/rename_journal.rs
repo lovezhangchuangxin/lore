@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use lore_core::read_text_file;
 use lore_vault::{
-    SaveMode, VaultMutation, VaultWriter, clear_recovery, pending_rename, read_recovery,
-    reconcile_rename, register_vault, write_recovery,
+    SaveMode, VaultMutation, VaultWriter, abandon_rename, clear_recovery, list_rename_abandons,
+    pending_rename, read_recovery, reconcile_rename, register_vault, write_recovery,
 };
 
 struct Library {
@@ -193,8 +193,9 @@ fn symlinked_intent_parent_is_never_used_even_before_first_move() {
     fs::write(&original, "外部文件").unwrap();
     std::os::unix::fs::symlink(&original, slot.join("plan.json")).unwrap();
     let blocked = pending_rename(&v.data, &v.root, &v.id).unwrap().unwrap();
-    assert!(blocked.token.is_none());
+    assert!(blocked.token.is_none() && blocked.abandon.is_none());
     assert!(reconcile_rename(&v.data, &v.root, &v.id, "", &[]).is_err());
+    assert!(abandon_rename(&v.data, &v.root, &v.id, "any").is_err());
     assert!(v.writer.apply(rename.clone()).is_err());
     assert_eq!(fs::read_to_string(&original).unwrap(), "外部文件");
     assert!(
@@ -235,4 +236,105 @@ fn reject_a_write_only_parent_before_moving_any_drafts_when_sync_is_unavailable(
     assert_eq!(drafts.records[0].info.log.content, "草稿");
     assert_eq!(drafts.records[0].token == token, !can_sync);
     assert!(pending_rename(&v.data, &v.root, &v.id).unwrap().is_none());
+}
+
+#[test]
+fn abandoned_damaged_preparation_archives_exact_bytes_and_unblocks_the_vault() {
+    let v = Library::new();
+    let path = v.root.join("原件.md");
+    fs::write(&path, "正文").unwrap();
+    let version = read_text_file(&path).unwrap().version();
+    let draft = write_recovery(&v.data, &v.root, &v.id, "原件.md", "草稿", &version).unwrap();
+    let slot = v.data.join("rename").join(&v.id);
+    fs::create_dir_all(&slot).unwrap();
+    let bytes = b"{\"format\":\"lore.local.rename\",\"version\":1,\"sha256\"";
+    fs::write(slot.join("preparing.json"), bytes).unwrap();
+    let pending = pending_rename(&v.data, &v.root, &v.id).unwrap().unwrap();
+    assert!(pending.token.is_none() && pending.from.is_none() && pending.to.is_none());
+    let offer = pending
+        .abandon
+        .expect("owned preparation must offer abandon");
+    assert!(abandon_rename(&v.data, &v.root, &v.id, "stale").is_err());
+    assert_eq!(fs::read(slot.join("preparing.json")).unwrap(), bytes);
+
+    let receipt = abandon_rename(&v.data, &v.root, &v.id, &offer.token).unwrap();
+    assert_eq!(receipt.record.source, "preparing.json");
+    assert_eq!(
+        receipt.record.evidence_sha256,
+        lore_core::text::sha256_hex(bytes)
+    );
+    assert_eq!(receipt.record.evidence_bytes, bytes.len() as u64);
+    assert_eq!(receipt.warning, None);
+    let evidence = v
+        .data
+        .join("rename-abandoned")
+        .join(&v.id)
+        .join(format!("{}.bin", receipt.record.id));
+    assert_eq!(fs::read(evidence).unwrap(), bytes);
+    assert!(!slot.exists());
+    assert!(pending_rename(&v.data, &v.root, &v.id).unwrap().is_none());
+    let catalog = list_rename_abandons(&v.data, &v.root, &v.id).unwrap();
+    assert!(catalog.warnings.is_empty());
+    assert_eq!(catalog.entries.len(), 1);
+    assert_eq!(catalog.entries[0].id, receipt.record.id);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "正文");
+    let records = read_recovery(&v.data, &v.root, &v.id, "原件.md").unwrap();
+    assert_eq!(records.records.len(), 1);
+    assert_eq!(records.records[0].token, draft);
+    assert_eq!(records.records[0].info.log.content, "草稿");
+
+    let expected = v
+        .writer
+        .source_token(
+            &lore_vault::SourceSelection::read(&v.root, "原件.md").unwrap(),
+            &[],
+        )
+        .unwrap();
+    v.writer
+        .apply(VaultMutation::Delete {
+            rel_path: "原件.md".into(),
+            expected,
+        })
+        .unwrap_or_else(|error| panic!("path operations must unblock: {error}"));
+    assert!(!path.exists());
+}
+
+#[test]
+fn foreign_or_unknown_slot_content_is_not_offered_for_abandon() {
+    let v = Library::new();
+    let slot = v.data.join("rename").join(&v.id);
+    fs::create_dir_all(&slot).unwrap();
+    let foreign = serde_json::json!({
+        "format": "lore.local.rename",
+        "version": 1,
+        "sha256": "unused",
+        "plan": { "root": v.parent.join("other"), "vault_id": v.id },
+    });
+    let bytes = serde_json::to_vec(&foreign).unwrap();
+    fs::write(slot.join("plan.json"), &bytes).unwrap();
+    let pending = pending_rename(&v.data, &v.root, &v.id).unwrap().unwrap();
+    assert!(pending.token.is_none() && pending.from.is_none() && pending.to.is_none());
+    assert!(pending.abandon.is_none());
+    assert_eq!(
+        abandon_rename(&v.data, &v.root, &v.id, "any")
+            .unwrap_err()
+            .code(),
+        "conflict"
+    );
+    assert_eq!(fs::read(slot.join("plan.json")).unwrap(), bytes);
+    assert!(!v.data.join("rename-abandoned").exists());
+    assert!(
+        list_rename_abandons(&v.data, &v.root, &v.id)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+
+    fs::write(slot.join("unknown.json"), b"keep").unwrap();
+    let pending = pending_rename(&v.data, &v.root, &v.id).unwrap().unwrap();
+    assert!(pending.abandon.is_none());
+    assert!(abandon_rename(&v.data, &v.root, &v.id, "any").is_err());
+    assert_eq!(fs::read(slot.join("plan.json")).unwrap(), bytes);
+    assert_eq!(fs::read(slot.join("unknown.json")).unwrap(), b"keep");
+    assert!(!v.data.join("rename-abandoned").exists());
 }

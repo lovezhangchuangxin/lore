@@ -20,7 +20,11 @@ pub use config::{
     valid_tree_uri,
 };
 pub use error::VaultError;
-pub use journal::{PendingRename, RenameResolution, pending_rename, reconcile_rename};
+pub use journal::{
+    PendingRename, RenameAbandonCatalog, RenameAbandonOffer, RenameAbandonReceipt,
+    RenameAbandonRecord, RenameResolution, abandon_rename, list_rename_abandons, pending_rename,
+    reconcile_rename,
+};
 pub use model::{
     BookSummary, ChapterSummary, DirectorySummary, DocumentSummary, ImportReport, ScanNotice,
     VaultTree, VolumeSummary,

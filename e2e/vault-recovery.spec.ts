@@ -355,6 +355,96 @@ test("无法核实的改名计划只能查看，不能强行继续或用普通�
   expect(await calledCommands(page)).not.toContain("mutate_vault");
 });
 
+test("可归属但无法核对的改名计划二次确认后归档证据，解除路径暂停并保留正文", async ({ page }) => {
+  const abandon = {
+    from: null,
+    to: null,
+    token: null,
+    message: "无法核实改名计划，已暂停本书库写入。",
+    abandon: {
+      token: "offer-token",
+      message: "计划损坏，确认放弃会先把原始字节保留为证据，再结束未决状态。",
+    },
+  };
+  await installTauriMock(page, { pendingRename: abandon });
+  await chooseMockVault(page);
+  const blocked = await page.evaluate(async () => {
+    const { workbench } = (window as unknown as { __loreWorkbench: { runtime: any } })
+      .__loreWorkbench.runtime;
+    return workbench.createDocument(null, "放弃前新建");
+  });
+  expect(blocked).toBe(false);
+  expect(await publishedText(page, "放弃前新建.md")).toBeUndefined();
+  const dialog = await openRecovery(page, "前往核对");
+  await expect(dialog).toContainText(abandon.message);
+  expect(await calledCommands(page)).not.toContain("abandon_rename");
+  const offer = dialog.getByRole("button", { name: "放弃未完成改名" });
+  await expect(offer).toBeVisible();
+  await offer.click();
+  await expect(dialog).toContainText(abandon.abandon.message);
+  await expect(dialog).toContainText("原始计划字节会先归档到本机证据目录");
+  expect(await calledCommands(page)).not.toContain("abandon_rename");
+  await dialog.getByRole("button", { name: "取消放弃" }).click();
+  await expect(dialog.getByRole("button", { name: "确认放弃并保存证据" })).toHaveCount(0);
+  await offer.click();
+  await dialog.getByRole("button", { name: "确认放弃并保存证据" }).click();
+  await expect(dialog.getByRole("status")).toContainText("已放弃未完成改名");
+  const state = await mockState(page);
+  expect(state.pendingRename).toBeNull();
+  expect(state.renameAbandons).toHaveLength(1);
+  const record = state.renameAbandons[0]!;
+  expect(record).toMatchObject({
+    source: "preparing.json",
+    from: null,
+    to: null,
+    evidenceSha256: "b".repeat(64),
+    evidenceBytes: 0,
+  });
+  await expect(dialog).toContainText(record.id);
+  await expect(dialog).toContainText("已放弃的改名记录");
+  await expect(dialog).toContainText(record.evidenceSha256);
+  const calls = await calledCommands(page);
+  expect(calls.filter((name) => name === "abandon_rename")).toHaveLength(1);
+  expect(calls).toContain("list_rename_abandons");
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await expect(dialog).toHaveCount(0);
+  await submitNewDocument(page, "放弃后新建");
+  expect(await publishedText(page, "放弃后新建.md")).toBe("");
+  const after = await mockState(page);
+  expect(after.mutations).toEqual([
+    { kind: "createDocument", parentRelPath: null, title: "放弃前新建" },
+    { kind: "createDocument", parentRelPath: null, title: "放弃后新建" },
+  ]);
+});
+
+test("来源不明或无放弃凭据的改名计划保留原件，不显示放弃入口也不解除路径暂停", async ({ page }) => {
+  const plan = {
+    from: null,
+    to: null,
+    token: null,
+    message: "改名计划声明属于另一书库，无法确认归属，原件已保留。",
+  };
+  await installTauriMock(page, { pendingRename: plan });
+  await chooseMockVault(page);
+  const dialog = await openRecovery(page, "前往核对");
+  await expect(dialog).toContainText(plan.message);
+  await expect(dialog.getByRole("button", { name: "放弃未完成改名" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  const blocked = await page.evaluate(async () => {
+    const { workbench } = (window as unknown as { __loreWorkbench: { runtime: any } })
+      .__loreWorkbench.runtime;
+    const ok = await workbench.createDocument(null, "不得新建");
+    return { ok, error: workbench.errorMessage.value };
+  });
+  expect(blocked.ok).toBe(false);
+  expect(blocked.error).toContain("无法核实改名计划");
+  expect(await publishedText(page, "不得新建.md")).toBeUndefined();
+  const state = await mockState(page);
+  expect(state.pendingRename).toEqual(plan);
+  expect(state.renameAbandons).toEqual([]);
+  expect(await calledCommands(page)).not.toContain("abandon_rename");
+});
+
 test("新建回执丢失后重启不会重放，扫描或计划读取失败不能解除暂停", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
@@ -622,8 +712,8 @@ test.describe("手机恢复入口", () => {
 
 test("无法核实的改名计划上仍可核对并完整另存长草稿，不新建或清除原有提示", async ({ page }) => {
   const plan = {
-    from: null,
-    to: null,
+    from: "示例书/正文/旧章.md",
+    to: "示例书/正文/新章.md",
     token: null,
     message: "无法核实改名计划，原件已保留。",
   };

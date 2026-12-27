@@ -178,6 +178,12 @@ describe("checked and explicit saves", () => {
       const failure = { code: "io", message: "磁盘已满" };
       ipc.mockResolvedValueOnce({ status: "rejected", ...failure });
       await expect(storage.save(input)).rejects.toMatchObject(failure);
+      const notStarted = {
+        code: "write-not-started",
+        message: "尚未开始写入：无法打开提供方输出流。",
+      };
+      ipc.mockResolvedValueOnce({ status: "rejected", ...notStarted });
+      await expect(storage.save(input)).rejects.toMatchObject(notStarted);
       ipc.mockRejectedValueOnce(failure);
       await expect(storage.save(input)).rejects.toMatchObject({ code: "unconfirmed" });
       ipc.mockResolvedValueOnce({ status: "unconfirmed", message: "回读失败" });
@@ -185,7 +191,7 @@ describe("checked and explicit saves", () => {
         code: "unconfirmed",
         message: "回读失败",
       });
-      expect(ipc).toHaveBeenCalledTimes(3);
+      expect(ipc).toHaveBeenCalledTimes(4);
     },
   );
 

@@ -73,6 +73,7 @@ const {
   pickImportFile,
   importBook,
   importDocument,
+  saveAsTab,
 } = useWorkbench();
 
 const {
@@ -226,6 +227,20 @@ function newRootDirectory(): void {
 function newRootDocument(): void {
   openPrompt({ title: "新建文档", label: "文档名", initial: "", confirmLabel: "新建" }, (name) =>
     createDocumentAndOpen(null, name),
+  );
+}
+
+function promptSaveAs(id: string, title = ""): void {
+  const tab = tabs.value.find((entry) => entry.id === id);
+  if (!tab) return;
+  openPrompt(
+    {
+      title: "另存为新文档",
+      label: "文档名",
+      initial: title || tab.title,
+      confirmLabel: "另存为",
+    },
+    (next) => saveAsTab(id, next),
   );
 }
 
@@ -483,6 +498,7 @@ onBeforeUnmount(() => {
       :toc-open="tocOpen"
       :toc-section="tocSection"
       :typography-open="typographyOpen"
+      :can-save-as="recoveryKind === 'records'"
       @back="backToBook"
       @toggle-panel="togglePanelSheet"
       @toggle-read="handleToggleRead"
@@ -496,6 +512,7 @@ onBeforeUnmount(() => {
       @retry="retryTab"
       @overwrite="overwriteTab"
       @reload="reloadTab"
+      @save-as="promptSaveAs($event)"
     />
 
     <MobileDocumentView
@@ -504,6 +521,7 @@ onBeforeUnmount(() => {
       :tab="activeTab"
       :tabs="tabs"
       :open-tabs-open="openTabsOpen"
+      :can-save-as="recoveryKind === 'records'"
       @back="goBack"
       @toggle-open-tabs="toggleOpenTabs"
       @switch-tab="switchToTab"
@@ -512,6 +530,7 @@ onBeforeUnmount(() => {
       @retry="retryTab"
       @overwrite="overwriteTab"
       @reload="reloadTab"
+      @save-as="promptSaveAs($event)"
     />
 
     <MobileRootMenuSheet

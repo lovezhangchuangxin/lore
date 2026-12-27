@@ -3,6 +3,8 @@ import type {
   DraftRecords,
   HostBridge,
   MutationReceipt,
+  RenameAbandonCatalog,
+  RenameAbandonReceipt,
   SaveResult,
   SourceSelection,
   SourceVersion,
@@ -60,6 +62,7 @@ const labels = {
   delete: "删除",
   saveDraftAs: "草稿另存",
   discardDraft: "删除草稿",
+  saveDocumentAs: "另存为文档",
 } as const satisfies Record<VaultMutation["kind"], string>;
 
 type EntryChange = Extract<VaultMutation, { relPath: string }>;
@@ -302,6 +305,8 @@ export function createVaultActions(deps: VaultActionsDeps) {
       case "retitle":
       case "discardDraft":
         return true;
+      case "saveDocumentAs":
+        break;
     }
     return openEntry(
       relPath,
@@ -511,6 +516,17 @@ export function createVaultActions(deps: VaultActionsDeps) {
     return current.value === vault && committed;
   }
 
+  /** Save the active editor text to a fresh root document without touching
+   * the conflicted original, its other tabs or its recovery records. */
+  async function saveAsTab(id: DocumentId, title: string): Promise<boolean> {
+    const vault = current.value;
+    if (!vault || !documents.snapshot().tabs.some((tab) => tab.id === id)) {
+      if (vault && current.value === vault) errorMessage.value = "文档标签已关闭，未能另存。";
+      return false;
+    }
+    return run({ kind: "saveDocumentAs", title, content: documents.getText(id) });
+  }
+
   async function review() {
     const vault = current.value;
     if (!vault || busy.value || loading.value) return false;
@@ -603,10 +619,61 @@ export function createVaultActions(deps: VaultActionsDeps) {
     }
   }
 
+  /** Retire one explicitly offered unreconcilable rename without touching
+   * manuscript files or drafts. The original plan bytes become evidence. */
+  async function abandonRename(token: string): Promise<RenameAbandonReceipt | null> {
+    const vault = current.value;
+    const plan = pendingRename.value;
+    if (
+      !vault ||
+      !plan?.abandon ||
+      !token ||
+      token !== plan.abandon.token ||
+      busy.value ||
+      loading.value
+    )
+      return null;
+    ++planRequest;
+    busy.value = true;
+    const warnings: string[] = [];
+    try {
+      const result = await records(vault).abandon(token);
+      if (current.value !== vault) return null;
+      if (result.status === "unconfirmed") {
+        await uncertain(vault, "放弃改名", result.message);
+        return null;
+      }
+      if (result.status === "rejected") {
+        warnings.push(result.message);
+      } else {
+        pendingRename.value = null;
+        warnings.push("已放弃未完成的改名，原始计划已保留为证据。");
+        if (result.value.warning) warnings.push(result.value.warning);
+      }
+      await reviewPlan(vault, warnings);
+      if (current.value !== vault) return null;
+      await refresh(vault, warnings);
+      if (current.value !== vault) return null;
+      errorMessage.value = warnings.join(" ") || null;
+      return result.status === "committed" ? result.value : null;
+    } catch (error) {
+      if (current.value === vault) errorMessage.value = "放弃改名失败：" + errorText(error);
+      return null;
+    } finally {
+      busy.value = false;
+    }
+  }
+
   return {
     async listDrafts() {
       const vault = current.value;
       const catalog = await records(vault).list();
+      if (current.value !== vault) throw new Error("书库已切换，请重新核对。");
+      return catalog;
+    },
+    async listRenameAbandons(): Promise<RenameAbandonCatalog> {
+      const vault = current.value;
+      const catalog = await records(vault).renameAbandons();
       if (current.value !== vault) throw new Error("书库已切换，请重新核对。");
       return catalog;
     },
@@ -624,6 +691,7 @@ export function createVaultActions(deps: VaultActionsDeps) {
     },
     prepareEntry,
     reconcileRename,
+    abandonRename,
     acknowledgeUncertain: review,
     async pickImportFile(kind: "book" | "document") {
       const vault = current.value;
@@ -651,5 +719,6 @@ export function createVaultActions(deps: VaultActionsDeps) {
     saveDraftAs: (id: string, title: string) => run({ kind: "saveDraftAs", id, title }),
     discardDraft: (id: string, draftRelPath: string) =>
       run({ kind: "discardDraft", id, draftRelPath }),
+    saveAsTab,
   };
 }

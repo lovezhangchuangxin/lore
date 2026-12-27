@@ -8,11 +8,15 @@ import { newlineLabel, saveStateLabel } from "../../workbench/format";
 import UiIcon from "../ui/UiIcon.vue";
 import type { IconName } from "../../icons";
 
-const props = defineProps<{ activeTab: DocumentStatus | null }>();
+const props = withDefaults(
+  defineProps<{ activeTab: DocumentStatus | null; canSaveAs?: boolean }>(),
+  { canSaveAs: false },
+);
 const emit = defineEmits<{
   retry: [id: string];
   overwrite: [id: string];
   reload: [id: string];
+  saveAs: [id: string];
 }>();
 
 const runtime = getWorkbenchRuntime();
@@ -82,6 +86,14 @@ const stateIcon = computed<IconName>(() => {
             </button>
             <button type="button" class="lore-link-button" @click="emit('reload', activeTab.id)">
               加载磁盘版本
+            </button>
+            <button
+              v-if="canSaveAs"
+              type="button"
+              class="lore-link-button"
+              @click="emit('saveAs', activeTab.id)"
+            >
+              另存为新文档
             </button>
           </template>
           <button

@@ -87,9 +87,13 @@ internal fun ContentResolver.write(
   info: TransferInfo,
   fault: String? = null,
 ) {
-  check(!file.directory && file.flags and Doc.FLAG_SUPPORTS_WRITE != 0) { "文档不支持写入" }
+  if (file.directory || file.flags and Doc.FLAG_SUPPORTS_WRITE == 0) {
+    throw WriteNotStarted("尚未开始写入：文档不支持写入。")
+  }
   provider.await { active ->
-    val stream = openOutputStream(file.uri, "wt") ?: throw IOException("无法打开写入流")
+    // A timeout before opening must remain uncertain, not become "not started".
+    active()
+    val stream = openWriteStream { openOutputStream(file.uri, "wt") }
     stream.use {
       if (fault == "pause") {
         android.util.Log.i("LoreSAF", "paused after provider truncate")

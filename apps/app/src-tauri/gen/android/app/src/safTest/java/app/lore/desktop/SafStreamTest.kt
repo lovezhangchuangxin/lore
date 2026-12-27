@@ -2,6 +2,7 @@ package app.lore.desktop
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -110,6 +111,54 @@ class SafStreamTest {
       assertThrows(IllegalStateException::class.java) { transferSlot(root, link) }
     } finally {
       root.deleteRecursively()
+    }
+  }
+
+  @Test fun openingTheOutputStreamClassifiesOnlyPreWriteFailuresAsNotStarted() {
+    val stream = ByteArrayOutputStream()
+    assertSame(stream, openWriteStream { stream })
+    for (error in listOf(IOException("no stream"), FileNotFoundException("gone"), SecurityException("revoked"))) {
+      val wrapped = assertThrows(WriteNotStarted::class.java) { openWriteStream<String> { throw error } }
+      assertSame(error, wrapped.cause)
+      assertTrue(wrapped.message!!.contains("尚未开始写入"))
+    }
+    val missing = assertThrows(WriteNotStarted::class.java) { openWriteStream<String> { null } }
+    assertTrue(missing.message!!.contains("尚未开始写入"))
+
+    // Failures after open are never reclassified as pre-write rejections.
+    val bytes = byteArrayOf(1, 2, 3)
+    assertThrows(IOException::class.java) {
+      val output = openWriteStream { object : OutputStream() {
+        override fun write(b: Int) { throw IOException("short write") }
+        override fun write(buffer: ByteArray, offset: Int, length: Int) { throw IOException("short write") }
+      } }
+      bytes.inputStream().transfer(DOCUMENT_LIMIT, bytes.size.toLong(), output)
+    }.also { assertFalse(it is WriteNotStarted) }
+  }
+
+  @Test fun timeoutWhileOpeningTheOutputStreamIsNotReportedAsPreWrite() {
+    val release = CountDownLatch(1)
+    val finish = CountDownLatch(1)
+    ProviderCalls(timeoutMs = 250).use { calls ->
+      try {
+        assertThrows(IOException::class.java) {
+          calls.await { active ->
+            try {
+              active()
+              openWriteStream {
+                release.await(5, TimeUnit.SECONDS)
+                ByteArrayOutputStream()
+              }
+            } finally {
+              finish.countDown()
+            }
+          }
+        }.also { assertFalse(it is WriteNotStarted) }
+        assertThrows(IOException::class.java) { calls.await { "still pending" } }
+      } finally {
+        release.countDown()
+      }
+      assertTrue(finish.await(5, TimeUnit.SECONDS))
     }
   }
 

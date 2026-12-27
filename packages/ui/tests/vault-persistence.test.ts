@@ -103,6 +103,11 @@ const scenarios: Record<Exclude<VaultMutation["kind"], "discardDraft">, Omit<Cha
       return store.saveDraftAs(entries[0]!.id, "抢救稿");
     },
   },
+  saveDocumentAs: {
+    target: "独立副本.md",
+    content: "第一份正文。",
+    action: ({ store }) => store.saveAsTab(original, "独立副本"),
+  },
 };
 const changes = Object.entries(scenarios).map(([name, spec]) => ({ name, ...spec }));
 
@@ -115,7 +120,10 @@ async function prepare(change: Change) {
     fixture.store.dismissRecovery(original);
     await fixture.docs.close(original);
   } else fixture = await start();
-  if (change.open) expect(await fixture.store.openEntry(change.open, change.open)).toBe(true);
+  if (change.open || change.name === "saveDocumentAs")
+    expect(await fixture.store.openEntry(change.open ?? original, change.open ?? original)).toBe(
+      true,
+    );
   fixture.trace.length = 0;
   return fixture;
 }
@@ -239,9 +247,12 @@ describe.each(changes)("workbench → Rust · $name", (change) => {
     expect(writes()).toEqual(["mutate_vault"]);
     expect(store.operationUncertain.value).toBe(true);
     expect(store.errorMessage.value).toContain("核对");
+    if (change.name === "saveDocumentAs") expect(store.needsReview.value).toContain("另存为文档");
     expect(store.lastCreatedPath.value).toBeNull();
     expect(store.pathChange.value).toBeNull();
-    expect(store.tabs.value).toEqual([]);
+    expect(store.tabs.value.map((tab) => tab.id)).toEqual(
+      change.name === "saveDocumentAs" ? [original] : [],
+    );
     expect(trace).not.toContain("open_file");
     expect(await change.action(fixture)).toBe(false);
     expect(writes()).toEqual(["mutate_vault"]);
@@ -584,4 +595,37 @@ describe.each(["rename", "delete"] as const)("confirmed %s source", (action) => 
     expect(snapshot(other)).toEqual(second);
     expect(writes()).toEqual([]);
   });
+});
+
+it("restores a lost save-as review hint and keeps the source tab and draft intact", async () => {
+  const { store, docs, hooks, root, read, close, attach, writes, trace } = await start();
+  expect(await store.openEntry(original, original)).toBe(true);
+  docs.updateContent(original, "冲突中的本地正文");
+  trace.length = 0;
+  hooks.set("mutate_vault", dropReply);
+  expect(await store.saveAsTab(original, "独立副本")).toBe(false);
+  expect(store.operationUncertain.value).toBe(true);
+  expect(store.needsReview.value).toContain("另存为文档");
+  expect(store.activeId.value).toBe(original);
+  expect(store.docFor(original)).toBe("冲突中的本地正文");
+  expect(read("独立副本.md")).toBe("冲突中的本地正文");
+  expect(trace).not.toContain("open_file");
+  await vi.waitFor(async () => {
+    expect((await store.listDrafts()).entries.length).toBeGreaterThan(0);
+  });
+  await close();
+  const next = await attach();
+  expect(next.store.operationUncertain.value).toBe(true);
+  expect(next.store.needsReview.value).toContain("另存为文档");
+  const prepared = await next.store.prepareEntry(original, "delete");
+  expect(prepared).toBeNull();
+  expect(next.store.errorMessage.value).toContain("上次另存为文档");
+  expect(await next.store.createDocument(null, "核对前")).toBe(false);
+  expect(await next.store.acknowledgeUncertain()).toBe(true);
+  expect(next.store.operationUncertain.value).toBe(false);
+  expect(await next.store.createDocument(null, "核对后")).toBe(true);
+  expect(read("核对后.md")).toBe("");
+  expect(read("独立副本.md")).toBe("冲突中的本地正文");
+  expect(existsSync(join(root, original))).toBe(true);
+  expect(writes().filter((cmd) => cmd === "mutate_vault")).toHaveLength(2);
 });

@@ -211,6 +211,46 @@ pub async fn reconcile_rename(
 }
 
 #[tauri::command]
+pub async fn abandon_rename(
+    request: lore_core::ipc::Request,
+    app: tauri::AppHandle,
+    vault_path: String,
+    vault_id: String,
+    token: String,
+) -> lore_core::ipc::Reply<lore_vault::WriteOutcome<lore_vault::RenameAbandonReceipt>> {
+    let target = None;
+    let result = super::write_task(move || {
+        let data = match app_data_dir(&app) {
+            Ok(data) => data,
+            Err(err) => return err.rejected(),
+        };
+        lore_vault::WriteOutcome::from(lore_vault::abandon_rename(
+            &data,
+            Path::new(&vault_path),
+            &vault_id,
+            &token,
+        ))
+    })
+    .await;
+    request.reply(target, result)
+}
+
+#[tauri::command]
+pub async fn list_rename_abandons(
+    app: tauri::AppHandle,
+    vault_path: String,
+    vault_id: String,
+) -> Result<lore_vault::RenameAbandonCatalog, CommandError> {
+    let data = app_data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        lore_vault::list_rename_abandons(&data, Path::new(&vault_path), &vault_id)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(CommandError::from)
+}
+
+#[tauri::command]
 pub async fn start_watching(app: tauri::AppHandle, vault_path: String) -> Result<(), CommandError> {
     // Drop any watcher for the previous vault and mark this start as current.
     // A concurrent start / stop bumps the generation; when this build finishes

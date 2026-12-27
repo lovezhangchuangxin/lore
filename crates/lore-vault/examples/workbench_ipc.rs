@@ -76,6 +76,13 @@ fn execute(cmd: &str, args: &Value) -> Result<Value, VaultError> {
             get("token"),
             &paths()
         ))),
+        "abandon_rename" => json!(WriteOutcome::from(vault::abandon_rename(
+            &data,
+            root,
+            id(),
+            get("token")
+        ))),
+        "list_rename_abandons" => json!(vault::list_rename_abandons(&data, root, id())?),
         "list_drafts" => json!(vault::list_drafts(&data, root, id())?),
         "inspect_draft" => json!(vault::inspect_draft(&data, root, id(), get("id"))?),
         "read_recovery" => json!(vault::read_recovery(&data, root, id(), rel())?),

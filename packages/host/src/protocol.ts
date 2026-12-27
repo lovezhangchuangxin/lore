@@ -17,6 +17,7 @@ export async function exchange<T>(
     | "save_file"
     | "mutate_vault"
     | "reconcile_rename"
+    | "abandon_rename"
     | "read_recovery"
     | "write_recovery"
     | "clear_recovery",

@@ -118,6 +118,12 @@ const cases: Array<{ change: VaultMutation; effect: MutationEffect; path: string
       path: "旧稿.md",
       wrong: "子目录/旧稿.md",
     },
+    {
+      change: { kind: "saveDocumentAs", title: "独立副本", content: "冲突时的本地正文" },
+      effect: { kind: "exported" },
+      path: "独立副本.md",
+      wrong: "子目录/独立副本.md",
+    },
   ];
 
 beforeEach(() => {
@@ -368,6 +374,15 @@ describe("structural command boundary", () => {
         [],
       ),
     ).toMatchObject({ status: "rejected", code: "protocol" });
+    for (const bad of [
+      { kind: "saveDocumentAs", title: " ", content: "" },
+      { kind: "saveDocumentAs", title: "副本", content: null },
+    ]) {
+      expect(await desktop.mutate(bad as unknown as VaultMutation, [])).toMatchObject({
+        status: "rejected",
+        code: "protocol",
+      });
+    }
     expect(ipc).not.toHaveBeenCalled();
   });
 
@@ -413,8 +428,14 @@ describe("structural command boundary", () => {
     expect(desktop.affectedPaths(create)).toBeNull();
     expect(desktop.affectedPaths(retitle)).toEqual([chapter]);
     expect(desktop.affectedPaths(remove)).toEqual([relPath]);
+    expect(
+      desktop.affectedPaths({ kind: "saveDocumentAs", title: "独立副本", content: "" }),
+    ).toBeNull();
     expect(saf.affectedPaths(rename)).toEqual([rename.relPath, "草稿/新名", "草稿/新名.md"]);
     expect(saf.affectedPaths(create)).toEqual(["草稿/新文档.md"]);
+    expect(saf.affectedPaths({ kind: "saveDocumentAs", title: "独立副本", content: "" })).toEqual([
+      "独立副本.md",
+    ]);
     const receipt = committed({
       relPath: "草稿/新名.md",
       effect: { kind: "renamed" },

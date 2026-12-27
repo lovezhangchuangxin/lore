@@ -86,6 +86,10 @@ pub enum VaultMutation {
         id: String,
         draft_rel_path: String,
     },
+    SaveDocumentAs {
+        title: String,
+        content: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -291,6 +295,9 @@ impl VaultWriter {
             SaveDraftAs { id, title } => recovery::save_draft_as(&self.lock()?, &id, &title),
             DiscardDraft { id, draft_rel_path } => {
                 recovery::discard_draft(&self.lock()?, &id, &draft_rel_path)
+            }
+            SaveDocumentAs { title, content } => {
+                ops::save_document_as(&self.lock()?, &title, &content)
             }
         }
     }

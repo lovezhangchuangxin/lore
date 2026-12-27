@@ -209,3 +209,66 @@ fn the_wire_contract_rejects_unknown_mutation_and_baseline_fields() {
     baseline["overwrite"] = true.into();
     assert!(serde_json::from_value::<SaveResult>(baseline).is_err());
 }
+
+#[test]
+fn save_document_as_creates_an_exclusive_root_document_without_touching_the_source() {
+    let lib = Library::new();
+    let source = "原稿.md";
+    let version = lib.put(source, "原稿正文");
+    let token = lib.draft(source, "冲突时的本地修改", &version);
+    let writer = lib.writer();
+    let receipt = writer
+        .apply(SaveDocumentAs {
+            title: "独立副本".into(),
+            content: "# 独立副本\n\n本地修改。\n".into(),
+        })
+        .unwrap();
+    assert_eq!(receipt.rel_path, "独立副本.md");
+    assert!(matches!(
+        receipt.effect,
+        lore_vault::MutationEffect::Exported
+    ));
+    assert_eq!(receipt.warning, None);
+    assert_eq!(
+        fs::read_to_string(lib.root.join("独立副本.md")).unwrap(),
+        "# 独立副本\n\n本地修改。\n"
+    );
+    assert_eq!(
+        fs::read_to_string(lib.root.join(source)).unwrap(),
+        "原稿正文"
+    );
+    let records = read_recovery(&lib.data, &lib.root, &lib.id, source).unwrap();
+    assert_eq!(records.records.len(), 1);
+    assert_eq!(records.records[0].token, token);
+    assert_eq!(records.records[0].info.log.content, "冲突时的本地修改");
+
+    // Never choose a numeric suffix or overwrite an occupied root name.
+    let error = writer
+        .apply(SaveDocumentAs {
+            title: "独立副本".into(),
+            content: "应被拒绝".into(),
+        })
+        .unwrap_err();
+    assert_eq!(error.code(), "already-exists");
+    assert_eq!(
+        fs::read_to_string(lib.root.join("独立副本.md")).unwrap(),
+        "# 独立副本\n\n本地修改。\n"
+    );
+    assert!(!lib.root.join("独立副本 (2).md").exists());
+    // A generated name cannot escape the root through separators.
+    let sanitized = writer
+        .apply(SaveDocumentAs {
+            title: "清算/副本".into(),
+            content: "安全路径".into(),
+        })
+        .unwrap();
+    assert_eq!(sanitized.rel_path, "清算_副本.md");
+    assert!(matches!(
+        sanitized.effect,
+        lore_vault::MutationEffect::Exported
+    ));
+    assert_eq!(
+        fs::read_to_string(lib.root.join("清算_副本.md")).unwrap(),
+        "安全路径"
+    );
+}

@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -21,6 +23,26 @@ import { createRuntime } from "../src/workbench/__tests__/fixtures/workbench";
 import { createWorkbenchStore } from "../src/workbench/workbench-store";
 
 let executable: string;
+const snapshots = mkdtempSync(join(tmpdir(), "lore-cargo-binaries-"));
+process.once("exit", () => rmSync(snapshots, { recursive: true, force: true }));
+
+/** Cargo replaces executables when another worker refreshes the same target;
+ * run each test from a private snapshot so concurrent builds cannot remove
+ * the binary while it is being spawned. */
+function snapshotExecutable(path: string, target: string): string {
+  const copy = join(snapshots, `${target}-${process.pid}`);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      copyFileSync(path, copy);
+      chmodSync(copy, 0o755);
+      return copy;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code !== "ENOENT" && code !== "ETXTBSY") || attempt >= 200) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+}
 
 // Ask Cargo for the artifact path so custom target directories work as well.
 export function cargoExecutable(target: "workbench_ipc" | "lore_vault"): string {
@@ -43,7 +65,9 @@ export function cargoExecutable(target: "workbench_ipc" | "lore_vault"): string 
   );
   for (const line of output.trim().split("\n")) {
     const artifact = JSON.parse(line);
-    if (artifact.target?.name === target && artifact.executable) return artifact.executable;
+    if (artifact.target?.name === target && artifact.executable) {
+      return snapshotExecutable(artifact.executable, target);
+    }
   }
   throw new Error("Cargo did not produce " + target);
 }
@@ -206,7 +230,9 @@ export async function start() {
     holdDispatch: (cmd: string) => pause(cmd, "dispatch"),
     read: (rel: string) => readFileSync(join(root, rel), "utf8"),
     writes: () =>
-      trace.filter((cmd) => ["mutate_vault", "save_file", "reconcile_rename"].includes(cmd)),
+      trace.filter((cmd) =>
+        ["mutate_vault", "save_file", "reconcile_rename", "abandon_rename"].includes(cmd),
+      ),
   };
 }
 

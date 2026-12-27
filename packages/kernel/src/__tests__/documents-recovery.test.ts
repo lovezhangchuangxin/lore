@@ -574,6 +574,44 @@ describe("DocumentsService recovery logs and external changes", () => {
     await kernel.dispose();
   });
 
+  it("treats a confirmed write-not-started rejection as an ordinary failed save with a retry", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原稿" } });
+    const save = store.save.bind(store);
+    let reject = true;
+    store.save = async (input) => {
+      if (reject) {
+        throw { code: "write-not-started", message: "尚未开始写入：提供方未返回输出流。" };
+      }
+      return save(input);
+    };
+    documents.attachVault("content://provider/tree/1", {
+      ...store,
+      open: store.openProvider,
+      recovery: store.checkpoint,
+    });
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "保留这份草稿");
+    expect(await documents.save(CHAPTER_A)).toBe(false);
+    await flushMicrotasks();
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "error",
+      conflict: false,
+      unconfirmed: false,
+      hasUnsaved: true,
+      saveError: "尚未开始写入：提供方未返回输出流。",
+    });
+    expect(store.files[CHAPTER_A]?.content).toBe("原稿");
+    expect(store.logs[CHAPTER_A]?.content).toBe("保留这份草稿");
+    expect(store.saved).toHaveLength(0);
+    reject = false;
+    expect(await documents.retry(CHAPTER_A)).toBe(true);
+    await flushMicrotasks();
+    expect(store.files[CHAPTER_A]?.content).toBe("保留这份草稿");
+    expect(store.saved).toHaveLength(1);
+    await kernel.dispose();
+  });
+
   it("does not claim the disk is intact after an unverified write", async () => {
     const { kernel, documents } = setup();
     const store = createStore({ [CHAPTER_A]: { content: "原稿" } });

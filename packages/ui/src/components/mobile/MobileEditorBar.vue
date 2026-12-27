@@ -11,8 +11,9 @@ const props = withDefaults(
   defineProps<{
     tab: DocumentStatus;
     contentsButton?: boolean;
+    canSaveAs?: boolean;
   }>(),
-  { contentsButton: false },
+  { contentsButton: false, canSaveAs: false },
 );
 
 const emit = defineEmits<{
@@ -20,6 +21,7 @@ const emit = defineEmits<{
   retry: [id: string];
   overwrite: [id: string];
   reload: [id: string];
+  saveAs: [id: string];
 }>();
 
 const runtime = getWorkbenchRuntime();
@@ -54,6 +56,15 @@ const slotProps = computed(() => ({ shell: "mobile" as const, tabId: props.tab.i
         @click="emit('reload', tab.id)"
       >
         加载磁盘
+      </button>
+      <button
+        v-if="canSaveAs"
+        type="button"
+        class="lore-mobile-bar-button"
+        aria-label="将当前内容另存为新的文档"
+        @click="emit('saveAs', tab.id)"
+      >
+        另存为新文档
       </button>
     </span>
     <button v-else type="button" class="lore-mobile-bar-button" @click="emit('retry', tab.id)">

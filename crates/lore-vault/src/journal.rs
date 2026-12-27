@@ -6,6 +6,7 @@
 //! may acknowledge either terminal state or undo a verified partial prefix.
 //! It never replays the original request or writes a book marker.
 
+mod abandon;
 mod evidence;
 mod intent;
 #[cfg(test)]
@@ -24,6 +25,9 @@ use crate::migration::{PathMove, move_path};
 use crate::paths::snapshot;
 use crate::paths::{LORE_DIR, canonical_root, check_no_symlink, overlaps, validate_rel};
 use crate::recovery::rename_slots;
+pub use abandon::{
+    RenameAbandonCatalog, RenameAbandonOffer, RenameAbandonReceipt, RenameAbandonRecord,
+};
 use evidence::{BookUpdate, Side, side};
 use intent::{Intent, sync_directory};
 
@@ -39,6 +43,10 @@ pub struct PendingRename {
     // Present only when the current evidence permits the described action.
     pub token: Option<String>,
     pub message: String,
+    // Only offered when the attributed plan/preparation cannot be reconciled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub abandon: Option<RenameAbandonOffer>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -399,15 +407,23 @@ pub fn pending_rename(data: &Path, root: &Path, id: &str) -> Result<Option<Pendi
         Ok(None) => return Ok(None),
         Ok(Some(intent)) => intent,
         Err(error) => {
+            let abandon = abandon::damaged_candidate(&scope, &error)
+                .ok()
+                .flatten()
+                .map(|candidate| RenameAbandonOffer {
+                    token: candidate.token,
+                    message: candidate.message,
+                });
             return Ok(Some(PendingRename {
                 from: None,
                 to: None,
                 token: None,
                 message: format!("无法核实改名计划，已暂停本书库写入。{error}"),
+                abandon,
             }));
         }
     };
-    let (token, message) = match intent.inspect(&scope) {
+    let (token, message, abandon) = match intent.inspect(&scope) {
         Ok(state) => {
             let message = if state.committed {
                 "正文和关联数据已在新名下。确认后保留新名并结束计划。"
@@ -419,19 +435,84 @@ pub fn pending_rename(data: &Path, root: &Path, id: &str) -> Result<Option<Pendi
             (
                 Some(intent.token(state.moved, state.committed)),
                 message.to_string(),
+                None,
             )
         }
-        Err(error) => (
-            None,
-            format!("无法确认改名结果，已保留计划。请先另存稿件并核对新旧位置。{error}"),
-        ),
+        Err(error) => {
+            let candidate = abandon::valid_candidate(&scope, &intent);
+            (
+                None,
+                format!("无法确认改名结果，已保留计划。请先另存稿件并核对新旧位置。{error}"),
+                Some(RenameAbandonOffer {
+                    token: candidate.token,
+                    message: candidate.message,
+                }),
+            )
+        }
     };
     Ok(Some(PendingRename {
         from: Some(intent.plan.from),
         to: Some(intent.plan.to),
         token,
         message,
+        abandon,
     }))
+}
+
+/// Explicitly retire an attributed plan/preparation that cannot continue.
+/// Manuscripts and drafts stay exactly where they are; original plan bytes
+/// are archived first and listed as evidence in the recovery center.
+pub fn abandon_rename(
+    data: &Path,
+    root: &Path,
+    id: &str,
+    token: &str,
+) -> Result<RenameAbandonReceipt> {
+    let _guard = crate::mutation_lock();
+    let root = canonical_root(root)?;
+    registered_device(data, &root, id)?;
+    let scope = Scope {
+        data,
+        root: &root,
+        id,
+    };
+    let candidate = match scope.load() {
+        Ok(Some(intent)) => match intent.inspect(&scope) {
+            Ok(_) => {
+                return Err(VaultError::Conflict(
+                    "改名结果仍可按计划核对，请先使用核对流程。".into(),
+                ));
+            }
+            Err(_) => abandon::valid_candidate(&scope, &intent),
+        },
+        Ok(None) => {
+            return Err(VaultError::Conflict("没有待放弃的改名计划。".into()));
+        }
+        Err(error) => abandon::damaged_candidate(&scope, &error)?.ok_or_else(|| {
+            VaultError::Conflict(format!(
+                "改名记录无法归属或包含无法识别的内容，已保留原件。{error}"
+            ))
+        })?,
+    };
+    if token.is_empty() || candidate.token != token {
+        return Err(VaultError::Conflict(
+            "放弃凭据已过期，请重新核对改名状态。".into(),
+        ));
+    }
+    abandon::abandon(&scope, &candidate)
+}
+
+/// Read-only evidence history for abandoned plans/preparations.
+pub fn list_rename_abandons(data: &Path, root: &Path, id: &str) -> Result<RenameAbandonCatalog> {
+    let _guard = crate::mutation_lock();
+    let root = canonical_root(root)?;
+    registered_device(data, &root, id)?;
+    let scope = Scope {
+        data,
+        root: &root,
+        id,
+    };
+    abandon::list(&scope)
 }
 
 pub fn reconcile_rename(

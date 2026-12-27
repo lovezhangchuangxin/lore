@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import type { DraftCatalog, DraftEntry, DraftPreview, DraftState } from "@loreapp/host";
+import type {
+  DraftCatalog,
+  DraftEntry,
+  DraftPreview,
+  DraftState,
+  RenameAbandonCatalog,
+} from "@loreapp/host";
 import { getWorkbenchRuntime } from "../runtime";
 import { errorText, formatRecoveryTime, sourceStem } from "../workbench/format";
 import { useModalFocus } from "./modal-focus";
@@ -21,6 +27,7 @@ const labels = {
 } as const satisfies Record<DraftState, string>;
 const root = ref<HTMLElement | null>(null);
 const catalog = shallowRef<DraftCatalog>();
+const abandonCatalog = shallowRef<RenameAbandonCatalog>();
 const preview = shallowRef<DraftPreview>();
 const selected = ref<string>();
 const title = ref("");
@@ -31,6 +38,7 @@ const message = ref("");
 const error = ref("");
 const composing = ref(false);
 const confirmDiscard = ref(false);
+const confirmAbandon = ref(false);
 let task = 0;
 let disposed = false;
 const locked = computed(() => busy.value || loading.value);
@@ -55,6 +63,12 @@ const entries = computed(() => {
 watch(query, () => {
   limit.value = 40;
 });
+watch(
+  () => pendingRename.value?.abandon?.token,
+  () => {
+    confirmAbandon.value = false;
+  },
+);
 watch(loading, (value) => {
   if (value) emit("close");
 });
@@ -69,6 +83,7 @@ function back() {
   scanning.value = false;
   error.value = "";
   confirmDiscard.value = false;
+  confirmAbandon.value = false;
   void nextTick(() => {
     const button = Array.from(
       root.value?.querySelectorAll<HTMLButtonElement>("[data-draft]") ?? [],
@@ -91,14 +106,21 @@ async function refresh() {
   error.value = "";
   scanning.value = true;
   catalog.value = undefined;
+  abandonCatalog.value = undefined;
   preview.value = undefined;
   selected.value = undefined;
   confirmDiscard.value = false;
-  const [plan, drafts] = await Promise.allSettled([store.refreshPlan(), store.listDrafts()]);
+  confirmAbandon.value = false;
+  const [plan, drafts, abandons] = await Promise.allSettled([
+    store.refreshPlan(),
+    store.listDrafts(),
+    store.listRenameAbandons(),
+  ]);
   if (current !== task) return;
   scanning.value = false;
   if (drafts.status === "fulfilled") catalog.value = drafts.value;
-  for (const result of [plan, drafts]) {
+  if (abandons.status === "fulfilled") abandonCatalog.value = abandons.value;
+  for (const result of [plan, drafts, abandons]) {
     if (result.status === "rejected") error.value += errorText(result.reason) + " ";
   }
 }
@@ -133,6 +155,32 @@ async function resolvePlan() {
     message.value = store.errorMessage.value ?? "已核对改名结果。请检查目录和草稿位置。";
     await refresh();
   } else error.value = store.errorMessage.value ?? "核对未完成，原件已保留。";
+}
+
+async function abandonPlan() {
+  const offer = pendingRename.value?.abandon;
+  if (!offer || locked.value || scanning.value || !confirmAbandon.value) return;
+  const result = await store.abandonRename(offer.token);
+  if (disposed) return;
+  confirmAbandon.value = false;
+  if (result) {
+    const summary = `已放弃未完成改名。原始计划已保存为证据 ${result.record.id}（${result.record.evidenceBytes} 字节，SHA-256 ${result.record.evidenceSha256}）。正文和草稿未改动。`;
+    await refresh();
+    if (disposed) return;
+    message.value = summary;
+    if (result.warning) {
+      error.value = [error.value, result.warning].filter(Boolean).join(" ");
+    }
+    return;
+  }
+  const reason = store.errorMessage.value ?? "未能放弃改名，原件已保留。";
+  await refresh();
+  if (disposed) return;
+  if (operationUncertain.value) {
+    message.value = reason;
+  } else {
+    error.value = [reason, error.value].filter(Boolean).join(" ");
+  }
 }
 
 async function acknowledge() {
@@ -227,6 +275,51 @@ async function exportDraft() {
           <UiButton v-if="pendingRename.token" :disabled="locked || scanning" @click="resolvePlan"
             >按计划核对并完成恢复</UiButton
           >
+          <template v-if="pendingRename.abandon">
+            <template v-if="confirmAbandon">
+              <p role="alert">{{ pendingRename.abandon.message }}</p>
+              <p>
+                原始计划字节会先归档到本机证据目录，再解除写入隔离；不会移动或删除当前正文和草稿。
+              </p>
+              <UiButton variant="danger" :disabled="locked || scanning" @click="abandonPlan"
+                >确认放弃并保存证据</UiButton
+              >
+              <UiButton
+                variant="ghost"
+                :disabled="locked || scanning"
+                @click="confirmAbandon = false"
+                >取消放弃</UiButton
+              >
+            </template>
+            <UiButton
+              v-else
+              variant="danger-ghost"
+              :disabled="locked || scanning"
+              @click="confirmAbandon = true"
+              >放弃未完成改名</UiButton
+            >
+          </template>
+        </section>
+        <section
+          v-if="abandonCatalog && (abandonCatalog.entries.length || abandonCatalog.warnings.length)"
+          class="lore-recovery-task"
+        >
+          <strong>已放弃的改名记录</strong>
+          <p>原始计划字节保存在本机证据目录；当前正文和草稿未被移动或删除。</p>
+          <p v-for="(warning, index) in abandonCatalog.warnings" :key="index" role="alert">
+            {{ warning }}
+          </p>
+          <ul class="lore-draft-list">
+            <li v-for="entry in abandonCatalog.entries" :key="entry.id">
+              <strong>{{ entry.source }} · {{ entry.id }}</strong>
+              <span v-if="entry.from && entry.to">{{ entry.from }} → {{ entry.to }}</span>
+              <small
+                >{{ formatRecoveryTime(entry.abandonedAtMs) }} · {{ entry.evidenceBytes }} 字节 ·
+                SHA-256 {{ entry.evidenceSha256 }}</small
+              >
+              <small>{{ entry.message }}</small>
+            </li>
+          </ul>
         </section>
         <section v-if="operationUncertain" class="lore-recovery-task">
           <strong>操作结果待核对</strong>

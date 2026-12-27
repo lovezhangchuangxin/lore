@@ -306,7 +306,13 @@ pub fn registered_tree_uri(
 // Resolve known names through the filesystem so case and normalization follow
 // the volume. Also retain numbered or otherwise suffixed backup copies.
 fn check_first_registration(data: &Path, path: &Path) -> Result<(), VaultError> {
-    for name in ["recovery", "rename", "saf", "saf-rename"] {
+    for name in [
+        "recovery",
+        "rename",
+        "rename-abandoned",
+        "saf",
+        "saf-rename",
+    ] {
         match fs::symlink_metadata(data.join(name)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(invalid(path, e)),

@@ -12,10 +12,10 @@ use super::{Plan, Result, Scope, changed};
 use crate::VaultError;
 use crate::migration::{move_path, validate_vault_id};
 
-const LIMIT: u64 = 64 * 1024;
-const PREPARING: &str = "preparing.json";
-const ACTIVE: &str = "plan.json";
-const RETIRING: &str = "retiring.json";
+pub(super) const LIMIT: u64 = 64 * 1024;
+pub(super) const PREPARING: &str = "preparing.json";
+pub(super) const ACTIVE: &str = "plan.json";
+pub(super) const RETIRING: &str = "retiring.json";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,7 +47,7 @@ fn unknown(path: &Path) -> VaultError {
     ))
 }
 
-fn directory(path: &Path) -> Result<bool> {
+pub(super) fn directory(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => Ok(true),
         Ok(_) => Err(unknown(path)),
@@ -81,8 +81,14 @@ pub(super) fn require_no_intents(data: &Path) -> Result<()> {
 
 pub(super) struct Intent {
     pub plan: Plan,
-    bytes: Vec<u8>,
-    name: &'static str,
+    pub(super) bytes: Vec<u8>,
+    pub(super) name: &'static str,
+}
+
+pub(super) enum SlotEntry {
+    Empty,
+    File { name: &'static str, path: PathBuf },
+    Unrecognized(VaultError),
 }
 
 impl Scope<'_> {
@@ -90,28 +96,47 @@ impl Scope<'_> {
         self.data.join("rename").join(self.id)
     }
 
-    pub(super) fn load(&self) -> Result<Option<Intent>> {
+    /// Inspect the private per-vault slot without following links or guessing
+    /// that an arbitrary entry belongs to this vault.
+    pub(super) fn slot_entry(&self) -> Result<SlotEntry> {
         validate_vault_id(self.id)?;
         let dir = self.slot();
         if !directory(self.data)? || !directory(&self.data.join("rename"))? || !directory(&dir)? {
-            return Ok(None);
+            return Ok(SlotEntry::Empty);
         }
         let mut entries = fs::read_dir(&dir)?;
         let Some(item) = entries.next().transpose()? else {
-            return Ok(None);
+            return Ok(SlotEntry::Empty);
         };
         let path = item.path();
-        if entries.next().is_some() || !item.file_type()?.is_file() {
-            return Err(unknown(&dir));
+        if entries.next().is_some() {
+            return Ok(SlotEntry::Unrecognized(unknown(&dir)));
         }
-        let name = [PREPARING, ACTIVE, RETIRING]
+        if !item.file_type()?.is_file() {
+            return Ok(SlotEntry::Unrecognized(unknown(&dir)));
+        }
+        let Some(name) = [PREPARING, ACTIVE, RETIRING]
             .into_iter()
             .find(|name| item.file_name() == *name)
-            .ok_or_else(|| unknown(&path))?;
+        else {
+            return Ok(SlotEntry::Unrecognized(unknown(&path)));
+        };
+        Ok(SlotEntry::File { name, path })
+    }
+
+    pub(super) fn load(&self) -> Result<Option<Intent>> {
+        let (name, path) = match self.slot_entry()? {
+            SlotEntry::Empty => return Ok(None),
+            SlotEntry::File { name, path } => (name, path),
+            SlotEntry::Unrecognized(error) => return Err(error),
+        };
         let mut bytes = Vec::new();
         fs::File::open(&path)?
             .take(LIMIT + 1)
             .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(unknown(&path));
+        }
         let Envelope::<Plan> { plan, .. } =
             serde_json::from_slice(&bytes).map_err(|_| unknown(&path))?;
         // Exact re-encoding rejects partial files, duplicates, tuple syntax,

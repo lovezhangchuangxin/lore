@@ -33,6 +33,21 @@ internal fun snapshotIdentity(uri: String, directory: Boolean, markedBook: Boole
 
 internal data class TransferInfo(val length: Long, val hash: String)
 
+/** No provider output stream was opened, so no bytes could have been written. */
+internal class WriteNotStarted(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** Only the open call is classified; a timeout or failure after open stays uncertain. */
+internal inline fun <T : Any> openWriteStream(open: () -> T?): T {
+  try {
+    return open() ?: throw WriteNotStarted("尚未开始写入：提供方未返回输出流。")
+  } catch (error: WriteNotStarted) {
+    throw error
+  } catch (error: Exception) {
+    val reason = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+    throw WriteNotStarted("尚未开始写入：无法打开提供方输出流。$reason", error)
+  }
+}
+
 /** A short stream or a stream lying about its length is not a completed transfer. */
 internal fun InputStream.transfer(
   limit: Long,

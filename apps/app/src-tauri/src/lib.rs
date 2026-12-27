@@ -191,6 +191,8 @@ pub fn run() {
         commands::data::inspect_draft,
         commands::data::pending_rename,
         commands::data::reconcile_rename,
+        commands::data::abandon_rename,
+        commands::data::list_rename_abandons,
         commands::mods::list_mods,
         commands::mods::read_mod_file
     ]);

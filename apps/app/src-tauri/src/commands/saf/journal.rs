@@ -247,13 +247,27 @@ impl PreparedSave<'_> {
                 format!("文件可能只写入了一部分。已保留原文和草稿，请核对后再覆盖。{message}"),
             )
         };
-        replace(&hash, text).map_err(|e| {
-            if e.code == "conflict" {
-                e
-            } else {
-                uncertain(&e.message)
+        match replace(&hash, text) {
+            Ok(()) => {}
+            Err(error) if error.code == "write-not-started" => {
+                // The provider confirmed no output stream was opened. Remove
+                // only this attempt's pending record so an ordinary retry is
+                // not blocked by an apparent unresolved write; prior drafts
+                // and earlier pending archives remain intact.
+                return Err(match journal.remove(&pending) {
+                    Ok(()) => error,
+                    Err(cleanup) => CommandError::new(
+                        "write-not-started",
+                        format!(
+                            "{} 本次未写入提供方；本机检查点暂未清理，请核对：{}",
+                            error.message, cleanup.message
+                        ),
+                    ),
+                });
             }
-        })?;
+            Err(error) if error.code == "conflict" => return Err(error),
+            Err(error) => return Err(uncertain(&error.message)),
+        }
         if read().map_err(|e| uncertain(&e.message))? != text.as_bytes() {
             return Err(uncertain("回读字节不同。"));
         }

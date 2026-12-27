@@ -253,6 +253,11 @@ pub async fn mutate_vault(
     open_paths: Vec<String>,
 ) -> lore_core::ipc::Reply<WriteOutcome<MutationReceipt>> {
     let target = None;
+    if let VaultMutation::SaveDocumentAs { content, .. } = &change
+        && let Err(error) = crate::commands::check_content(&request, content)
+    {
+        return request.reply(target, error.rejected());
+    }
     let result = tauri::async_runtime::spawn_blocking(move || {
         self::change(&app, &vault_path, &vault_id, change, &open_paths)
     })

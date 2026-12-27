@@ -28,10 +28,12 @@
 
 ## 3.1 结构变更与来源确认
 
-- 新建、导入、改名、改标题、删除、草稿另存和草稿删除都经 `VaultMutation` 进入同一锁与注册校验。导入先在独立暂存目录写全并核对路径、内容与编码，再整体改名发布；发布前失败或被拒绝时不留下可见条目，发布后扫描失败只作为回执警告，不算写入失败。
+- 新建、导入、改名、改标题、删除、草稿另存、草稿删除和文档另存都经 `VaultMutation` 进入同一锁与注册校验。导入先在独立暂存目录写全并核对路径、内容与编码，再整体改名发布；发布前失败或被拒绝时不留下可见条目，发布后扫描失败只作为回执警告，不算写入失败。
 - 删除、改名与改标题先用 `source_token` 绑定 [SourceSelection](data-model.md#文档身份与重命名)（树中条目的类型、路径、文件身份、标题和覆盖的文稿范围）与已打开文档的已接受版本。宿主在提交锁内重新核对路径、条目身份、标题、文稿范围、书籍标记和关联数据槽位，并检查锁定范围内仍打开 / 加载中 / 刚关闭的候选路径以及文件 / 草稿占用。任何一项变化都返回冲突，用户必须刷新后重新确认，不能沿用旧确认。
 - 改名和删除的 `expected` 是来源凭据；改标题同时携带来源凭据与编辑器接受版本的基线版本。目标占用检查覆盖书内 `.lore/`、应用数据 `recovery/`、未知旧格式位置和未决改名计划；自动命名逐个验证候选并报告实际路径。
 - 跨多个位置（正文、关联草稿、书籍标记）的改名在首次移动前把带版本、操作标识、双侧路径、对象证据和标记摘要的计划写入应用数据 `rename/<书库ID>/` 并同步。计划无法写入则不改名；重启后先读计划，核对两侧与标记全部一致才允许显式完成或撤销，损坏或范围不明时保留原件并拒绝继续写入受影响路径。
+- 归属本机书库的单一已知计划或准备文件无法继续核对时，经恢复入口二次确认后显式放弃（`abandon_rename` / `list_rename_abandons`）：先把原始字节原样归档到 `rename-abandoned/<书库ID>/` 并持久化回执，再清除活动槽位与写入隔离，正文、草稿和其他记录保持原状。显式声明属于另一书库或路径的计划、未知文件名、多项条目或非普通文件拒绝放弃并原样保留。
+- 本地恢复记录模式的冲突标签可把当前正文经 `saveDocumentAs` 另存为书库根目录的新普通文档，独占新建、不覆盖已有文件；不关闭或改写原冲突标签、原稿和草稿，成功后工作台打开新文档。`mutate_vault` 同时核对请求携带的正文摘要，覆盖失败保留原冲突提示并附宿主实际拒绝文本。
 
 ## 4. 恢复日志
 
@@ -60,8 +62,8 @@
 ## 6. Tauri 命令与事件
 
 - 写命令通过 `Request` / `Reply<T>` 与 `WriteOutcome<T>` 收口。`save_file` 精确区分 `checked` 基线与 `overwrite` 覆盖，并校验文件身份；`open_file`、`save_file`、`read_recovery`、`write_recovery`、`clear_recovery`、`mutate_vault`、`reconcile_rename` 都有请求标识与目标路径核对，缺字段、迟到或不匹配的响应不当作成功或拒绝。
-- 本地结构变更统一走 `mutate_vault`（对应 `VaultMutation`）：`createBook`、`createVolume`、`createChapter`、`createDirectory`、`createDocument`、`importBook`、`importDocument`、`rename`、`retitle`、`delete`、`saveDraftAs`、`discardDraft`。`source_token` 先用工作台提交的 `SourceSelection`（当前显示树中的条目、文件身份、标题与覆盖文稿范围）和已接受版本书库侧核对，再签发提交锁内复核的来源凭据；公开命令不再保留独立的改名、改标题、删除或新建入口。
-- 恢复相关命令：`register_vault`、`read_recovery`、`write_recovery`、`clear_recovery`、`pending_rename`、`reconcile_rename`、`list_drafts`、`inspect_draft`，以及 SAF 验证包的恢复中心命令。清理 / 核对回执绑定具体记录、书库身份与目标；`lore://vault-changed` 只携带书库、变更路径和类型，事件监听由宿主校验载荷后再交给界面。
+- 本地结构变更统一走 `mutate_vault`（对应 `VaultMutation`）：`createBook`、`createVolume`、`createChapter`、`createDirectory`、`createDocument`、`importBook`、`importDocument`、`rename`、`retitle`、`delete`、`saveDraftAs`、`discardDraft`、`saveDocumentAs`，其中文档另存还核对请求正文摘要。`source_token` 先用工作台提交的 `SourceSelection`（当前显示树中的条目、文件身份、标题与覆盖文稿范围）和已接受版本书库侧核对，再签发提交锁内复核的来源凭据；公开命令不再保留独立的改名、改标题、删除或新建入口。
+- 恢复相关命令：`register_vault`、`read_recovery`、`write_recovery`、`clear_recovery`、`pending_rename`、`reconcile_rename`、`abandon_rename`、`list_rename_abandons`、`list_drafts`、`inspect_draft`，以及 SAF 验证包的恢复中心命令。清理 / 核对回执绑定具体记录、书库身份与目标；`lore://vault-changed` 只携带书库、变更路径和类型，事件监听由宿主校验载荷后再交给界面。
 - 本地正文保存、结构变更与恢复日志写入共用书库锁，提交后的扫描和标签协调由工作台负责；提交结果与扫描结果分开报告。
 
 ## 7. 平台差异
@@ -71,6 +73,7 @@
 - SAF 的 `mutate_vault` 使用同一套 `VaultMutation` 与 `SourceSelection`；来源凭据额外绑定提供方返回的条目 / 子项身份与类型。删除在验证包中关闭，普通目录 / 文档的创建与同级改名仍按持久计划执行。`read_recovery` / `write_recovery` 以检查点修订（草稿摘要与未决操作摘要）读写：写草稿不能清除或替换读取后出现的未决计划，回读失败或短写时保留检查点。
 - Kotlin 负责系统选择器、授权、枚举和流。Rust 负责归属、范围、写前保护和提交。正文与备份通过 Rust 预留的 `saf-transfer/` 文件交接，双方检查长度和摘要，原生桥不搬运整份正文。预留总量上限为一份异常原件加两份最大归档。操作结束释放本次暂存，启动时只回收该目录中符合传输命名的普通文件。恢复目录内未发布的暂存保留供核对。
 - `saf/` 下按树 URI 和相对路径分别取 SHA-256 隔离活动草稿、检查点和归档。写入同目录独占暂存，同步并回读，已存在的活动记录先复核，新增归档、导入与迁移副本禁止替换。遇到未完成写入，重试或清理前先归档。未知格式、位置不符、配置注册或保护失败都不能放行覆盖。容器边界见 [ADR-0016](../adr/0016-saf-recovery-container.md)。
+- 保存先发布私有待写记录，再打开提供方输出流。仅输出流尚未打开时的失败（本机暂存、提供方注册或能力检查、打开流失败）归为 `write-not-started`：明确拒绝并移除本次新建的待写记录，保留此前草稿与归档，普通重试不会被卡住；输出流打开后的短写、超时、回读不符或未知结果仍是 `write-uncertain`，保留原文、草稿与检查点并禁止静默覆盖。
 - 保存、结构操作和清理串行。仅在计划发布、迁移和操作证据更新时独占路径，等待 provider 时允许不受影响的草稿落盘。`saf-rename/` 中记录[新建与改名计划](../adr/0014-document-identity-and-rename.md)。结构操作前作废旧关联，阻止迟到的写入借用旧身份。
 - [本机恢复中心](mobile.md#本机恢复中心)按需扫描文件头，选择后复查标识。预览和导出按段验摘要，另存原稿不经过文本解码。`saf-imports/` 按清单摘要存放独立副本，外部声明不用于注册或定位。选择目录期间不持保存锁。只有完整备份的身份、内容和本机原件全部复核成功才能移除所选归档或导入副本。
 - macOS 原生全屏过渡：AppKit 改完窗口尺寸后不到 1 毫秒内，`contentLayoutRect` 还是过渡前的旧值，WebKit 据此给页面算出错误的顶部留白；页面随即被系统动画挂起，纠正后的那一帧来不及提交，于是动画全程错位、结束才跳回。过渡期间窗口改为报告目标布局矩形（由当前 frame 与窗口样式算出），只在 AppKit 的值与它不一致的那一瞬间生效；原生动画、Space 行为、焦点和输入法路径都不变。只对启动时已存在的窗口登记过渡，范围与限制见 `apps/app/src-tauri/src/macos_fullscreen.rs` 的模块文档。

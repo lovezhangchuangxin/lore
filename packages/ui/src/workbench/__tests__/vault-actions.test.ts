@@ -120,6 +120,34 @@ function setup(initialTabs: DocumentStatus[]) {
 
 describe("createVaultActions", () => {
   beforeEach(() => localStorage.clear());
+  it("saves conflicted editor text as a fresh document without closing the old tab", async () => {
+    const id = "书/正文/初稿.md";
+    const context = setup([
+      tab(id, { kind: "chapter", conflict: true, saveState: "error", hasUnsaved: true }),
+    ]);
+    context.documents.getText.mockReturnValue("本地待保存正文");
+    context.mutate.mockResolvedValueOnce(committed("副本.md", { kind: "exported" }));
+    const actions = createVaultActions(context.deps);
+    expect(await actions.saveAsTab(id, "副本")).toBe(true);
+    expect(context.mutate).toHaveBeenCalledExactlyOnceWith(
+      { kind: "saveDocumentAs", title: "副本", content: "本地待保存正文" },
+      [id],
+    );
+    expect(context.documents.close).not.toHaveBeenCalled();
+    expect(context.deps.openEntry).toHaveBeenCalledExactlyOnceWith("副本.md", "副本");
+    expect(context.deps.state.lastCreatedPath.value).toBe("副本.md");
+    expect(context.deps.state.tree.value).not.toBeNull();
+    expect(context.documents.snapshot().tabs.map((entry) => entry.id)).toEqual([id]);
+  });
+
+  it("does not submit save-as after its source tab was closed", async () => {
+    const context = setup([]);
+    const actions = createVaultActions(context.deps);
+    expect(await actions.saveAsTab("已关闭.md", "副本")).toBe(false);
+    expect(context.mutate).not.toHaveBeenCalled();
+    expect(context.errorMessage.value).toContain("已关闭");
+  });
+
   it("submits the accepted editor baseline for title changes and reopens on conflict", async () => {
     const id = "书/正文/初稿.md";
     const context = setup([tab(id, { kind: "chapter" })]);

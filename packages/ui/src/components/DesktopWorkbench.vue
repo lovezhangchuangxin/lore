@@ -37,6 +37,7 @@ const {
   vaultPath,
   loading,
   operationUncertain,
+  recoveryKind,
   busy,
   tree,
   importReport,
@@ -82,6 +83,7 @@ const {
   pickImportFile,
   importBook,
   importDocument,
+  saveAsTab,
 } = useWorkbench();
 
 const recoveryOpen = ref(false);
@@ -211,6 +213,15 @@ function newRootDirectory(): void {
 function newRootDocument(): void {
   askPrompt({ title: "新建文档", label: "文档名", initial: "", confirmLabel: "新建" }, (name) =>
     createDocument(null, name),
+  );
+}
+
+function promptSaveAs(id: string): void {
+  const tab = tabs.value.find((entry) => entry.id === id);
+  if (!tab) return;
+  askPrompt(
+    { title: "另存为新文档", label: "文档名", initial: tab.title, confirmLabel: "另存为" },
+    (title) => saveAsTab(id, title),
   );
 }
 
@@ -399,9 +410,11 @@ onBeforeUnmount(() => {
           </div>
           <WorkbenchStatusBar
             :active-tab="activeTab"
+            :can-save-as="recoveryKind === 'records'"
             @retry="retryTab"
             @overwrite="overwriteTab"
             @reload="reloadTab"
+            @save-as="promptSaveAs"
           />
         </main>
 

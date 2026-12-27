@@ -139,6 +139,8 @@ class SafPlugin(activity: Activity) : Plugin(activity) {
       }
       try {
         invoke.resolveObject(block())
+      } catch (e: WriteNotStarted) {
+        invoke.reject(e.message ?: "尚未开始写入。", "write-not-started")
       } catch (e: UncertainChange) {
         invoke.reject(e.message, "operation-uncertain")
       } catch (e: SecurityException) {

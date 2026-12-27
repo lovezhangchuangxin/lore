@@ -342,6 +342,18 @@ pub(crate) fn publish_document(
     )))
 }
 
+/// Explicit exit for unsaved editor text: publish a fresh root document
+/// without touching the conflicted original, its tabs or its drafts.
+pub(crate) fn save_document_as(
+    scope: &WriteScope<'_>,
+    title: &str,
+    content: &str,
+) -> Result<MutationReceipt, VaultError> {
+    let title = clean_title(title, "文档")?;
+    let rel = publish_document(scope, None, &title, false, content)?;
+    Ok(MutationReceipt::new(rel, MutationEffect::Exported))
+}
+
 pub(crate) fn rename_entry(
     scope: &WriteScope<'_>,
     rel_path: &str,

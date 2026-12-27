@@ -259,6 +259,56 @@ fn readback_failure_keeps_all_versions_and_edits_during_io_win_without_clock_ord
 }
 
 #[test]
+fn prewrite_provider_failure_is_rejected_and_does_not_leave_a_pending_write() {
+    let (data, journal) = fixture();
+    journal.write("较早草稿").unwrap();
+    let disk = RefCell::new(b"old".to_vec());
+    let read = || Ok(disk.borrow().clone());
+    let error = journal
+        .prepare_save()
+        .unwrap()
+        .commit(
+            "待写正文",
+            false,
+            Some(&sha256_hex(b"old")),
+            read,
+            |_, _| {
+                assert!(journal.dir.join("pending.lore").is_file());
+                Err(CommandError::new(
+                    "write-not-started",
+                    "尚未开始写入：提供方未返回输出流。",
+                ))
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "write-not-started");
+    assert_eq!(error.message, "尚未开始写入：提供方未返回输出流。");
+    assert!(!journal.dir.join("pending.lore").exists());
+    assert_eq!(journal.read().unwrap().unwrap().log.content, "较早草稿");
+    assert_eq!(disk.borrow().as_slice(), b"old");
+
+    // A normal retry after the provider is available must proceed instead of
+    // being blocked by a phantom pending operation.
+    journal
+        .prepare_save()
+        .unwrap()
+        .commit(
+            "重试正文",
+            false,
+            Some(&sha256_hex(b"old")),
+            read,
+            |_, text| {
+                disk.replace(text.as_bytes().to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(!journal.dir.join("pending.lore").exists());
+    assert_eq!(disk.borrow().as_slice(), "重试正文".as_bytes());
+    fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
 fn provider_failure_preserves_checkpoint_even_without_debounced_draft() {
     let (data, journal) = fixture();
     let result = journal.prepare_save().unwrap().commit(

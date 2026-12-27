@@ -26,9 +26,16 @@ export function mockExchange(perform: (name: string, args: unknown) => Promise<u
       return frame;
     }
     if (!request) return result;
+    const change = args.change as { content?: unknown } | undefined;
+    const submitted =
+      typeof args.content === "string"
+        ? args.content
+        : typeof change?.content === "string"
+          ? change.content
+          : null;
     if (
       !/^[a-f0-9]{32}$/.test(request.id) ||
-      request.contentHash !== (typeof args.content === "string" ? textHash(args.content) : null)
+      request.contentHash !== (submitted === null ? null : textHash(submitted))
     )
       throw new Error("Invalid submission");
     return { requestId: request.id, relPath: args.relPath ?? null, result };

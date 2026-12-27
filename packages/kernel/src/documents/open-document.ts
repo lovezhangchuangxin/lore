@@ -289,9 +289,18 @@ export class OpenDocument {
           { kind: "unconfirmed", message: "上次写入结果仍待核对。" + errorText(error) },
           "failed",
         );
-      } else if (previous?.kind === "review" && hasCode(error, "conflict")) {
-        // Refusing an explicit overwrite cannot reopen ordinary retries.
-        this.fail(previous, "failed");
+      } else if (
+        previous &&
+        (previous.kind === "review" || previous.kind === "conflict") &&
+        input.expectedMtimeMs === null &&
+        hasCode(error, "conflict")
+      ) {
+        // Refusing an explicit overwrite cannot reopen ordinary retries, and
+        // the host's concrete refusal stays visible beside the conflict context.
+        this.fail(
+          { kind: previous.kind, message: `${previous.message} 覆盖失败：${errorText(error)}` },
+          "failed",
+        );
       } else {
         this.fail(
           hasCode(error, "conflict")

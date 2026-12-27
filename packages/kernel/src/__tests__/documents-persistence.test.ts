@@ -132,6 +132,12 @@ describe("recovery ownership follows the accepted version", () => {
     expect(refused).toHaveBeenCalledTimes(1);
     expect(documents.getDiskVersion(id)).toEqual(original);
     expect(documents.snapshot().tabs[0]?.saveError).toContain("文件身份已变化");
+    expect(documents.snapshot().tabs[0]?.saveError).toContain("覆盖失败：另一个对象");
+    expect(documents.snapshot().tabs[0]).toMatchObject({
+      conflict: true,
+      hasUnsaved: true,
+      saveState: "error",
+    });
     await kernel.dispose();
   });
 

@@ -84,6 +84,11 @@ pub async fn mutate_vault(
     open_paths: Vec<String>,
 ) -> lore_core::ipc::Reply<WriteOutcome<MutationReceipt>> {
     let target = None;
+    if let VaultMutation::SaveDocumentAs { content, .. } = &change
+        && let Err(error) = crate::commands::check_content(&request, content)
+    {
+        return request.reply(target, error.rejected());
+    }
     let result = write_task(move || {
         let data = match super::data::app_data_dir(&app) {
             Ok(data) => data,

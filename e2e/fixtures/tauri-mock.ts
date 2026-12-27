@@ -7,6 +7,9 @@ import type {
   MutationReceipt,
   PendingRename,
   RecoveryLog,
+  RenameAbandonCatalog,
+  RenameAbandonReceipt,
+  RenameAbandonRecord,
   RenameResolution,
   SaveMode,
   SaveReceipt,
@@ -57,6 +60,7 @@ export interface MockState {
   }>;
   mutations: VaultMutation[];
   pendingRename: PendingRename | null;
+  renameAbandons: RenameAbandonRecord[];
   /** When set, the next save is refused the way Rust refuses a stale mtime. */
   conflictNext: boolean;
   /** Path returned by the next folder picker call; `null` keeps the first vault. */
@@ -317,6 +321,7 @@ export async function installTauriMock(
         saved: [],
         mutations: [],
         pendingRename: pendingRename ?? null,
+        renameAbandons: [],
         conflictNext: false,
         nextVaultPath: null,
         deleted: [],
@@ -351,6 +356,7 @@ export async function installTauriMock(
       const diskKey = "__loreMockDisk";
       const disk = JSON.parse(localStorage.getItem(diskKey) ?? "{}");
       if ("pendingRename" in disk) state.pendingRename = disk.pendingRename;
+      if (Array.isArray(disk.renameAbandons)) state.renameAbandons = disk.renameAbandons;
       const providerIds = new Map<string, string>(disk.providerIds);
       const providerIdentity = (vaultPath: string, relPath: string) => {
         if (!vaultPath.startsWith("content://")) return undefined;
@@ -553,6 +559,7 @@ export async function installTauriMock(
             externalSeq,
             providerIds: [...providerIds],
             pendingRename: state.pendingRename,
+            renameAbandons: state.renameAbandons,
           }),
         );
       const treeCopy = (): any => JSON.parse(JSON.stringify(tree));
@@ -925,7 +932,12 @@ export async function installTauriMock(
           expectedIdentity !== file?.identity ||
           baseline.fileKey !== meta.fileKey
         )
-          throw { code: "conflict", message: "文件身份已变化" };
+          throw {
+            code: "conflict",
+            message: checked
+              ? "文件身份已变化"
+              : "原位置已是另一文件，不能覆盖。请另存或重新打开核对。",
+          };
         if (file) {
           const issued =
             file.checked?.identity === file.identity && file.checked.kind === file.kind
@@ -1077,6 +1089,12 @@ export async function installTauriMock(
         ) {
           throw { code: "conflict", message: "原位置已变化，请重新核对" };
         }
+        if (state.pendingRename && (!state.pendingRename.from || !state.pendingRename.to)) {
+          throw {
+            code: "conflict",
+            message: "无法核实改名计划，已暂停书库写入。请先核对或放弃未完成的改名。",
+          };
+        }
         const receipt = (
           relPath: string,
           effect: MutationReceipt["effect"] = { kind: "created" },
@@ -1176,6 +1194,24 @@ export async function installTauriMock(
               documents: [],
             });
             return receipt(relPath);
+          }
+          case "saveDocumentAs": {
+            const stem = safeStem(change.title.replace(/\.md$/i, ""));
+            const relPath = stem + ".md";
+            vacancy(relPath);
+            files[relPath] = {
+              content: change.content,
+              encoding: "UTF-8",
+              newline: "lf",
+              bom: false,
+            };
+            addDocument(null, {
+              entryKey: firstVersion.fileKey,
+              title: change.title,
+              relPath,
+              fileName: relPath,
+            });
+            return receipt(relPath, { kind: "exported" });
           }
           case "createDocument":
           case "saveDraftAs":
@@ -1317,7 +1353,12 @@ export async function installTauriMock(
           const forced = state.failNext[cmd];
           if (forced) {
             delete state.failNext[cmd];
-            if (cmd === "save_file" || cmd === "mutate_vault" || cmd === "reconcile_rename")
+            if (
+              cmd === "save_file" ||
+              cmd === "mutate_vault" ||
+              cmd === "reconcile_rename" ||
+              cmd === "abandon_rename"
+            )
               return { status: "rejected", ...forced };
             throw forced;
           }
@@ -1452,6 +1493,38 @@ export async function installTauriMock(
                 state.pendingRename = null;
                 return { relPath: plan.from, warning: null };
               });
+            case "abandon_rename": {
+              const vaultPath = String(args.vaultPath);
+              if (args.vaultId !== vaultIdFor(vaultPath))
+                throw { code: "conflict", message: "书库不匹配，已取消放弃。" };
+              const offer = state.pendingRename?.abandon;
+              if (!offer || offer.token !== args.token)
+                throw { code: "conflict", message: "放弃凭据已过期，请重新核对。" };
+              return publish<RenameAbandonReceipt>(() => {
+                const plan = state.pendingRename!;
+                const record: RenameAbandonRecord = {
+                  id: crypto.randomUUID().replaceAll("-", ""),
+                  source: plan.from && plan.to ? "plan.json" : "preparing.json",
+                  from: plan.from,
+                  to: plan.to,
+                  abandonedAtMs: Date.now(),
+                  evidenceSha256: "b".repeat(64),
+                  evidenceBytes: plan.from && plan.to ? 128 : 0,
+                  message: "已保留原始计划字节并解除未决状态；正文和草稿未被移动或删除。",
+                };
+                state.renameAbandons = [...state.renameAbandons, record];
+                state.pendingRename = null;
+                return { record, warning: null };
+              });
+            }
+            case "list_rename_abandons": {
+              if (args.vaultId !== vaultIdFor(String(args.vaultPath)))
+                throw { code: "conflict", message: "书库不匹配，请重新核对。" };
+              return {
+                entries: state.renameAbandons,
+                warnings: [],
+              } satisfies RenameAbandonCatalog;
+            }
             case "list_drafts":
               return {
                 entries: draftsFor(String(args.vaultPath)).map(({ entry }) => entry),
@@ -1684,10 +1757,14 @@ export async function installTauriMock(
         invoke: async (cmd: string, { request, ...args }: Record<string, unknown> = {}) => {
           if (!request) return invoke(cmd, args);
           const { id, contentHash } = request as { id: string; contentHash: string | null };
-          if (
-            typeof args.content === "string" &&
-            contentHash !== (await digest(encoder.encode(args.content)))
-          )
+          const change = args.change as { content?: unknown } | undefined;
+          const submitted =
+            typeof args.content === "string"
+              ? args.content
+              : typeof change?.content === "string"
+                ? change.content
+                : null;
+          if (submitted !== null && contentHash !== (await digest(encoder.encode(submitted))))
             throw new Error("body mismatch");
           return { requestId: id, relPath: args.relPath ?? null, result: await invoke(cmd, args) };
         },

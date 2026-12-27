@@ -9,6 +9,10 @@ import type { DraftPreview } from "./generated/DraftPreview";
 import type { MutationReceipt } from "./generated/MutationReceipt";
 import type { PendingRename } from "./generated/PendingRename";
 import type { RecoveryInfo } from "./generated/RecoveryInfo";
+import type { RenameAbandonCatalog } from "./generated/RenameAbandonCatalog";
+import type { RenameAbandonOffer } from "./generated/RenameAbandonOffer";
+import type { RenameAbandonReceipt } from "./generated/RenameAbandonReceipt";
+import type { RenameAbandonRecord } from "./generated/RenameAbandonRecord";
 import type { RecoverySet } from "./generated/RecoverySet";
 import type { RenameResolution } from "./generated/RenameResolution";
 import type { SaveMode } from "./generated/SaveMode";
@@ -47,6 +51,8 @@ export interface DraftRecords {
   inspect(id: string): Promise<DraftPreview>;
   pendingRename(): Promise<PendingRename | null>;
   reconcile(token: string, openPaths: readonly string[]): Promise<WriteOutcome<RenameResolution>>;
+  abandon(token: string): Promise<WriteOutcome<RenameAbandonReceipt>>;
+  renameAbandons(): Promise<RenameAbandonCatalog>;
 }
 
 interface CheckpointSource {
@@ -137,8 +143,30 @@ function validDraft(entry: DraftEntry): boolean {
   );
 }
 
+function validAbandonOffer(offer: RenameAbandonOffer): boolean {
+  return !!offer && nonempty(offer.token) && nonempty(offer.message);
+}
+
+function validAbandonRecord(record: RenameAbandonRecord): boolean {
+  return (
+    !!record &&
+    /^[a-f0-9]{32}$/.test(record.id) &&
+    ["preparing.json", "plan.json", "retiring.json"].includes(record.source) &&
+    (record.from === null || isRelativePath(record.from)) &&
+    (record.to === null || isRelativePath(record.to)) &&
+    Number.isSafeInteger(record.abandonedAtMs) &&
+    record.abandonedAtMs >= 0 &&
+    isCanonicalDigest(record.evidenceSha256) &&
+    Number.isSafeInteger(record.evidenceBytes) &&
+    record.evidenceBytes >= 0 &&
+    nonempty(record.message)
+  );
+}
+
 function validPlan(plan: PendingRename): boolean {
   if (!nonempty(plan?.message)) return false;
+  if (plan.abandon !== undefined && (!validAbandonOffer(plan.abandon) || plan.token !== null))
+    return false;
   if (plan.from === null && plan.to === null) return plan.token === null;
   return (
     isRelativePath(plan.from) &&
@@ -234,6 +262,28 @@ function draftRecords(call: Call, scope: { vaultPath: string; vaultId: string })
           }),
         (result) => hasWarningField(result) && isRelativePath(result.relPath),
       );
+    },
+    async abandon(token) {
+      if (!nonempty(token)) return rejected("缺少放弃改名凭据。");
+      return dispatch<RenameAbandonReceipt>(
+        () =>
+          exchange<WriteOutcome<RenameAbandonReceipt>>(call, "abandon_rename", {
+            ...scope,
+            token,
+          }),
+        (result) => hasWarningField(result) && validAbandonRecord(result.record),
+      );
+    },
+    async renameAbandons() {
+      const catalog = await call<RenameAbandonCatalog>("list_rename_abandons", scope);
+      if (
+        !Array.isArray(catalog?.entries) ||
+        !validWarnings(catalog.warnings) ||
+        !catalog.entries.every(validAbandonRecord) ||
+        new Set(catalog.entries.map((entry) => entry.id)).size !== catalog.entries.length
+      )
+        throw new HostError("protocol", "已放弃改名清单不完整或标识重复，请重新核对。");
+      return catalog;
     },
   };
 }
@@ -348,6 +398,8 @@ function exactPaths(change: VaultMutation, provider: boolean): readonly string[]
       return [under(change.parentRelPath) + trimName(change.name)];
     case "createDocument":
       return [under(change.parentRelPath) + trimName(change.title) + ".md"];
+    case "saveDocumentAs":
+      return [trimName(change.title) + ".md"];
     default:
       return null;
   }
@@ -456,13 +508,19 @@ export function bindStorage(
       // A rename reservation includes the source, which cannot attest the
       // provider returned the requested destination.
       const targets = change.kind === "rename" ? exact?.slice(1) : exact;
+      const contentHash = change.kind === "saveDocumentAs" ? textHash(change.content) : null;
       return dispatch<MutationReceipt>(
         () =>
-          exchange<WriteOutcome<MutationReceipt>>(call, "mutate_vault", {
-            ...scope,
-            change,
-            openPaths,
-          }),
+          exchange<WriteOutcome<MutationReceipt>>(
+            call,
+            "mutate_vault",
+            {
+              ...scope,
+              change,
+              openPaths,
+            },
+            contentHash,
+          ),
         (receipt) => accepts(change, receipt) && (!targets || targets.includes(receipt.relPath)),
       );
     },

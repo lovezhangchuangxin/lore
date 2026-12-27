@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { beforeAll, expect, it } from "vitest";
 
@@ -144,4 +144,87 @@ it("does not retry a completed rollback when its receipt is lost", async () => {
   expect((await store.listDrafts()).entries).toMatchObject([
     { relPath: original, state: "matching" },
   ]);
+});
+
+it("abandons an unreconcilable rename only after its offer and unblocks later path operations", async () => {
+  const { root, data, attach, read, writes, trace } = await writeDraft(original);
+  interrupt(root, "after-move-1");
+  writeFileSync(join(root, renamed), "同步盘写入的外部稿件。");
+  const before = snapshot(root);
+  const { store, docs } = await attach();
+  const pending = store.pendingRename.value;
+  expect(pending?.token).toBeNull();
+  expect(pending?.abandon?.token).toBeTruthy();
+  expect(pending?.abandon?.message).toContain("保留");
+  expect(await store.abandonRename("stale")).toBeNull();
+  expect(await store.abandonRename(pending!.abandon!.token)).not.toBeNull();
+  expect(store.pendingRename.value).toBeNull();
+  expect(store.errorMessage.value).toContain("已放弃");
+  expect(snapshot(root)).toEqual(before);
+  expect(read(original)).toBe("第一份正文。");
+  expect(read(renamed)).toBe("同步盘写入的外部稿件。");
+  const catalog = await store.listRenameAbandons();
+  expect(catalog.warnings).toEqual([]);
+  expect(catalog.entries).toHaveLength(1);
+  expect(catalog.entries[0]).toMatchObject({
+    source: "plan.json",
+    from: original,
+    to: renamed,
+    evidenceBytes: expect.any(Number),
+    evidenceSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  const vaultId = JSON.parse(readFileSync(join(data, "config.json"), "utf8")).vaults[0]
+    .id as string;
+  const evidence = join(data, "rename-abandoned", vaultId, `${catalog.entries[0]!.id}.bin`);
+  expect(existsSync(evidence)).toBe(true);
+  expect(await store.createDocument(null, "放弃后新建")).toBe(true);
+  expect(read("放弃后新建.md")).toBe("");
+  expect(trace).toContain("abandon_rename");
+  expect(writes()).toEqual(["abandon_rename", "mutate_vault"]);
+  // The original draft remains recoverable at its renamed location.
+  const drafts = await store.listDrafts();
+  expect(drafts.entries).toMatchObject([{ relPath: renamed }]);
+  expect((await store.inspectDraft(drafts.entries[0]!.id)).content).toBe(draft);
+  await docs.close(renamed);
+});
+
+it("archives a damaged owned preparation but preserves foreign or unknown slot files without abandon", async () => {
+  const damaged = await writeDraft(original);
+  const vaultId = JSON.parse(damaged.bytes.toString()).vaultId as string;
+  const slot = join(damaged.data, "rename", vaultId);
+  mkdirSync(slot, { recursive: true });
+  writeFileSync(join(slot, "preparing.json"), "");
+  const { store } = await damaged.attach();
+  expect(store.pendingRename.value?.token).toBeNull();
+  expect(store.pendingRename.value?.abandon?.token).toBeTruthy();
+  expect(await store.createDocument(null, "放弃前新建")).toBe(false);
+  expect(existsSync(join(damaged.root, "放弃前新建.md"))).toBe(false);
+  expect(await store.abandonRename(store.pendingRename.value!.abandon!.token)).not.toBeNull();
+  expect(store.pendingRename.value).toBeNull();
+  expect(await store.createDocument(null, "损坏准备放弃后")).toBe(true);
+  expect((await store.listRenameAbandons()).entries).toMatchObject([
+    { source: "preparing.json", evidenceBytes: 0 },
+  ]);
+
+  const foreign = await writeDraft(original);
+  const foreignId = JSON.parse(foreign.bytes.toString()).vaultId as string;
+  const foreignSlot = join(foreign.data, "rename", foreignId);
+  mkdirSync(foreignSlot, { recursive: true });
+  const foreignBytes = Buffer.from(
+    JSON.stringify({
+      format: "lore.local.rename",
+      version: 1,
+      sha256: "unused",
+      plan: { root: join(foreign.root, "..", "other"), vault_id: foreignId },
+    }),
+  );
+  writeFileSync(join(foreignSlot, "plan.json"), foreignBytes);
+  const next = await foreign.attach();
+  expect(next.store.pendingRename.value).toMatchObject({ from: null, to: null, token: null });
+  expect(next.store.pendingRename.value?.abandon).toBeUndefined();
+  expect(await next.store.abandonRename("anything")).toBeNull();
+  expect(readFileSync(join(foreignSlot, "plan.json"))).toEqual(foreignBytes);
+  expect((await next.store.listRenameAbandons()).entries).toEqual([]);
+  expect(await next.store.createDocument(null, "仍被隔离")).toBe(false);
+  expect(existsSync(join(foreign.root, "仍被隔离.md"))).toBe(false);
 });

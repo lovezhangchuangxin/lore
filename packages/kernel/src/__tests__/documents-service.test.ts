@@ -734,6 +734,45 @@ describe("DocumentsService", () => {
     await kernel.dispose();
   });
 
+  it("surfaces the concrete overwrite refusal while keeping the external conflict retry blocked", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "本地");
+    const open = store.open;
+    store.open = async (relPath) => ({
+      ...(await open(relPath)),
+      content: "外部",
+      mtimeMs: 2000,
+      fileKey: "replacement",
+    });
+    await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind: "modified" }]);
+    expect(statusOf(documents.snapshot().tabs, CHAPTER_A)).toMatchObject({
+      saveState: "error",
+      conflict: true,
+      hasUnsaved: true,
+    });
+    store.save = async (input) => {
+      store.saved.push(input);
+      throw { code: "conflict", message: "原位置已是另一文件，不能覆盖。请另存或重新打开核对。" };
+    };
+    expect(await documents.save(CHAPTER_A, { overwrite: true })).toBe(false);
+    const failed = statusOf(documents.snapshot().tabs, CHAPTER_A);
+    expect(failed).toMatchObject({
+      saveState: "error",
+      conflict: true,
+      hasUnsaved: true,
+    });
+    expect(failed.saveError).toContain("文件身份已变化");
+    expect(failed.saveError).toContain(
+      "覆盖失败：原位置已是另一文件，不能覆盖。请另存或重新打开核对。",
+    );
+    expect(await documents.retry(CHAPTER_A)).toBe(false);
+    expect(store.saved).toHaveLength(1);
+    await kernel.dispose();
+  });
+
   it("does not ask again about a conversion whose accepted write failed", async () => {
     const { kernel, documents } = setup();
     const store = createStore({

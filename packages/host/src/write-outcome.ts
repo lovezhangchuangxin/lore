@@ -148,6 +148,8 @@ export function validMutation(change: VaultMutation): boolean {
       return nonempty(change.id) && nonempty(change.title);
     case "discardDraft":
       return nonempty(change.id) && isRelativePath(change.draftRelPath);
+    case "saveDocumentAs":
+      return nonempty(change.title) && typeof change.content === "string";
     default:
       return false;
   }
@@ -215,6 +217,8 @@ export function accepts(change: VaultMutation, receipt: MutationReceipt): boolea
       return effect.kind === "exported" && markdown && !directory;
     case "discardDraft":
       return effect.kind === "discarded" && markdown && relPath === change.draftRelPath;
+    case "saveDocumentAs":
+      return effect.kind === "exported" && markdown && !directory;
   }
 }
 

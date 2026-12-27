@@ -15,6 +15,16 @@ import {
 
 const ipc = vi.fn();
 const record = { token: "receipt", verified: true, baseline, info: recoveryInfo() };
+const abandonRecord = {
+  id: "a".repeat(32),
+  source: "plan.json",
+  from: "旧名.md",
+  to: "新名.md",
+  abandonedAtMs: 1000,
+  evidenceSha256: "b".repeat(64),
+  evidenceBytes: 42,
+  message: "无法核对，已保留原件。",
+};
 const bridge = createHostBridge();
 
 function localRecords() {
@@ -377,6 +387,100 @@ it.each([null, undefined, 0, 1, "true", {}])(
 );
 
 describe("rename review", () => {
+  it("allows abandoning only an explicit offer and validates its evidence receipts", async () => {
+    const recovery = localRecords();
+    const offer = { token: "c".repeat(64), message: "确认放弃会保存原计划字节。" };
+    ipc.mockResolvedValueOnce({
+      from: null,
+      to: null,
+      token: null,
+      message: "无法核实改名计划",
+      abandon: offer,
+    });
+    const plan = await recovery.pendingRename();
+    expect(plan?.abandon).toEqual(offer);
+    expect(await recovery.abandon(" ")).toMatchObject({ status: "rejected", code: "protocol" });
+    expect(ipc).toHaveBeenCalledTimes(1);
+    const receipt = { record: abandonRecord, warning: "原件已保留" };
+    ipc
+      .mockResolvedValueOnce({ status: "committed", value: receipt })
+      .mockResolvedValueOnce({ status: "rejected", code: "conflict", message: "凭据已过期" })
+      .mockResolvedValueOnce({ status: "unconfirmed", message: "回执丢失" });
+    expect(await recovery.abandon(offer.token)).toEqual({ status: "committed", value: receipt });
+    expect(await recovery.abandon(offer.token)).toEqual({
+      status: "rejected",
+      code: "conflict",
+      message: "凭据已过期",
+    });
+    expect(await recovery.abandon(offer.token)).toEqual({
+      status: "unconfirmed",
+      message: "回执丢失",
+    });
+    expect(ipc).toHaveBeenNthCalledWith(2, "abandon_rename", {
+      ...local,
+      token: offer.token,
+    });
+    for (const reply of [
+      { status: "committed", value: { ...receipt, warning: undefined } },
+      { status: "committed", value: { ...receipt, record: { ...abandonRecord, id: "short" } } },
+      {
+        status: "committed",
+        value: { ...receipt, record: { ...abandonRecord, source: "other.json" } },
+      },
+      {
+        status: "committed",
+        value: { ...receipt, record: { ...abandonRecord, evidenceBytes: -1 } },
+      },
+      receipt,
+    ]) {
+      ipc.mockResolvedValueOnce(reply);
+      expect(await recovery.abandon(offer.token)).toMatchObject({ status: "unconfirmed" });
+    }
+    const catalog = { entries: [abandonRecord], warnings: ["另有未知原件保留"] };
+    ipc.mockResolvedValueOnce(catalog);
+    expect(await recovery.renameAbandons()).toEqual(catalog);
+    expect(ipc).toHaveBeenLastCalledWith("list_rename_abandons", local);
+    for (const bad of [
+      null,
+      {},
+      { entries: [abandonRecord, abandonRecord], warnings: [] },
+      { entries: [], warnings: [1] },
+      { entries: [{ ...abandonRecord, evidenceSha256: "A".repeat(64) }], warnings: [] },
+      { entries: [{ ...abandonRecord, from: "../越界.md" }], warnings: [] },
+    ]) {
+      ipc.mockResolvedValueOnce(bad);
+      await expect(recovery.renameAbandons()).rejects.toMatchObject({ code: "protocol" });
+    }
+  });
+
+  it("rejects malformed abandon offers and contradictory authority in pending plans", async () => {
+    const recovery = localRecords();
+    for (const offer of [
+      null,
+      {},
+      { token: "", message: "说明" },
+      { token: "c".repeat(64), message: " " },
+      { token: 1, message: "说明" },
+    ]) {
+      ipc.mockResolvedValueOnce({
+        from: "a.md",
+        to: "b.md",
+        token: "reviewed",
+        message: "核对",
+        abandon: offer,
+      });
+      await expect(recovery.pendingRename()).rejects.toMatchObject({ code: "protocol" });
+    }
+    ipc.mockResolvedValueOnce({
+      from: "a.md",
+      to: "b.md",
+      token: "reviewed",
+      message: "核对",
+      abandon: { token: "c".repeat(64), message: "说明" },
+    });
+    await expect(recovery.pendingRename()).rejects.toMatchObject({ code: "protocol" });
+  });
+
   it("does not mint authority for a missing or damaged plan", async () => {
     const recovery = localRecords();
     const damaged = { token: null, from: null, to: null, message: "保留原件" };

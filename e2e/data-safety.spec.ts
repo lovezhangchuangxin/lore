@@ -9,6 +9,7 @@ import {
   installTauriMock,
   interceptNextReply,
   type MockEmitter,
+  type MockState,
 } from "./fixtures/tauri-mock";
 import {
   chooseMockVault,
@@ -23,6 +24,13 @@ import {
   storedRecoveryLogs,
   tab,
 } from "./helpers";
+
+async function publishedText(page: Page, relPath: string) {
+  return page.evaluate(
+    (path) => JSON.parse(localStorage.getItem("__loreMockDisk") ?? "{}").files?.[path]?.content,
+    relPath,
+  );
+}
 
 async function chooseProvider(page: Page, vault: string): Promise<void> {
   await page.addInitScript(() => {
@@ -160,7 +168,32 @@ test("外部同名重建时拒绝覆盖，加载替代文件后本地修改继�
   await expect(page.locator(".lore-status-save-error")).toContainText("文件身份已变化");
   await page.getByRole("button", { name: "覆盖磁盘" }).click();
   await expect(status).toHaveText("保存失败");
+  await expect(page.locator(".lore-status-save-error")).toContainText("同一路径的文件身份已变化");
+  await expect(page.locator(".lore-status-save-error")).toContainText(
+    "覆盖失败：原位置已是另一文件，不能覆盖。请另存或重新打开核对。",
+  );
   await expect(page.locator(".cm-content")).toContainText("尚未保存的结尾");
+  const local = FIRST_CHAPTER_CONTENT + "尚未保存的结尾";
+  const originals = await storedRecoveryLogs(page);
+  await page.getByRole("button", { name: "另存为新文档" }).click();
+  const saveAs = page.getByRole("dialog", { name: "另存为新文档" });
+  await expect(saveAs.getByLabel("文档名")).toHaveValue("第1章 初入");
+  await saveAs.getByLabel("文档名").fill("冲突副本");
+  await saveAs.getByRole("button", { name: "另存为", exact: true }).click();
+  await expect(saveAs).toHaveCount(0);
+  await expect(page.locator(".lore-tab")).toHaveCount(2);
+  await expect(page.locator(".cm-content")).toContainText("尚未保存的结尾");
+  expect(await publishedText(page, "冲突副本.md")).toBe(local);
+  const state = await mockState(page);
+  expect(state.mutations).toEqual([{ kind: "saveDocumentAs", title: "冲突副本", content: local }]);
+  expect(state.saved).toMatchObject([{ mode: { overwrite: FIRST_VERSION } }]);
+  expect(await storedRecoveryLogs(page)).toEqual(originals);
+  await page.getByRole("button", { name: "关闭 冲突副本" }).click();
+  await expect(page.locator(".lore-tab")).toHaveCount(1);
+  await expect(page.locator(".lore-status-save")).toHaveText("保存失败");
+  await expect(page.locator(".lore-status-save-error")).toContainText("覆盖失败");
+  await expect(page.locator(".cm-content")).toContainText("尚未保存的结尾");
+  expect(await storedRecoveryLogs(page)).toEqual(originals);
   await page.getByRole("button", { name: "加载磁盘版本" }).click();
   await expect(page.locator(".cm-content")).toContainText("替代正文");
   await expect(page.locator(".lore-status-recovery-error")).toContainText("书库恢复");
@@ -1000,6 +1033,46 @@ test.describe("移动端前台重扫与恢复提示", () => {
     ]);
   });
 
+  test("SAF 输出流尚未打开即拒绝时显示保存失败并可重试，不丢草稿", async ({ page }) => {
+    const vault = "content://provider/tree/prewrite";
+    await installTauriMock(page);
+    await chooseProvider(page, vault);
+    await page.locator(".lore-mobile-book-card").click();
+    await page.getByRole("button", { name: "继续写作" }).click();
+    await expect(page.locator(".cm-content")).toContainText("正文第一行。");
+    await page.locator(".cm-line").filter({ hasText: "正文第一行。" }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.insertText("尚未写入");
+    const status = page.locator(".lore-status-save");
+    await expect(status).toHaveText("未保存");
+    await page.evaluate(() => {
+      const mock = (window as unknown as { __loreMock: MockState }).__loreMock;
+      mock.failNext.save_file = {
+        code: "write-not-started",
+        message: "尚未开始写入：无法打开提供方输出流。",
+      };
+    });
+    await expect(status).toHaveText("保存失败", { timeout: 5000 });
+    await expect(status).not.toHaveText("写入待核对");
+    await expect(page.locator(".lore-mobile-save-error-text")).toContainText(
+      "尚未开始写入：无法打开提供方输出流。",
+    );
+    await expect(page.locator(".cm-content")).toContainText("尚未写入");
+    await expect
+      .poll(async () =>
+        Object.values(await storedRecoveryLogs(page)).some((log) =>
+          log.content.includes("尚未写入"),
+        ),
+      )
+      .toBe(true);
+    expect(await page.getByRole("button", { name: "另存为新文档" }).count()).toBe(0);
+    await page.getByRole("button", { name: "重试", exact: true }).click();
+    await expect(status).toHaveText("已保存");
+    expect((await mockState(page)).saved.at(-1)).toMatchObject({
+      content: FIRST_CHAPTER_CONTENT + "尚未写入",
+    });
+  });
+
   test("SAF 同路径重建即使正文相同也保留冲突，显式覆盖仍核对原文件身份", async ({ page }) => {
     const vault = "content://provider/tree/replaced";
     await installTauriMock(page);
@@ -1019,6 +1092,7 @@ test.describe("移动端前台重扫与恢复提示", () => {
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(page.locator(".lore-mobile-save-error-text")).toContainText("文件身份已变化");
     expect((await mockState(page)).saved).toHaveLength(0);
+    await expect(page.getByRole("button", { name: "另存为新文档" })).toHaveCount(0);
     await page.getByRole("button", { name: "用当前内容替换磁盘上的文件" }).click();
     await expect(page.locator(".lore-status-save")).toHaveText("保存失败");
     expect((await mockState(page)).saved).toMatchObject([
