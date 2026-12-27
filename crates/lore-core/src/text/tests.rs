@@ -81,11 +81,11 @@ fn atomic_write_checks_mtime_and_normalizes() {
     fs::write(&path, "old").unwrap();
     let opened = read_text_file(&path).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(5));
-    let saved = write_text_atomic(&path, "新内容\r\n第二行", Some(&opened.version())).unwrap();
+    let saved = write_text_atomic(&path, "新内容\r\n第二行", &opened.version()).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "新内容\n第二行");
     assert_eq!(saved.mtime_ms, mtime_ms(&path).unwrap());
     // A second write with the stale mtime is a conflict.
-    let conflict = write_text_atomic(&path, "x", Some(&opened.version())).unwrap_err();
+    let conflict = write_text_atomic(&path, "x", &opened.version()).unwrap_err();
     assert!(matches!(conflict, crate::CoreError::Conflict { .. }));
     fs::remove_dir_all(dir).unwrap();
 }
@@ -230,7 +230,7 @@ fn hash_catches_same_mtime_content_changes_and_allows_matching_hash() {
         .unwrap();
     drop(file);
     assert_eq!(mtime_ms(&path).unwrap(), opened.mtime_ms);
-    let conflict = write_text_atomic(&path, "本地修改", Some(&opened.version())).unwrap_err();
+    let conflict = write_text_atomic(&path, "本地修改", &opened.version()).unwrap_err();
     assert!(matches!(conflict, crate::CoreError::Conflict { .. }));
     assert_eq!(fs::read_to_string(&path).unwrap(), "外部修改");
 
@@ -238,14 +238,14 @@ fn hash_catches_same_mtime_content_changes_and_allows_matching_hash() {
     let saved = write_text_atomic(
         &path,
         "本地修改\r\n第二行",
-        Some(&read_text_file(&path).unwrap().version()),
+        &read_text_file(&path).unwrap().version(),
     )
     .unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "本地修改\n第二行");
     assert_eq!(saved.hash, read_text_file(&path).unwrap().hash);
 
-    // The overwrite semantics skip both checks.
-    let overwrite = write_text_atomic(&path, "覆盖", None).unwrap();
+    // Explicit overwrites also require a newly checked baseline.
+    let overwrite = write_text_atomic(&path, "覆盖", &saved).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "覆盖");
     assert_eq!(overwrite.hash, read_text_file(&path).unwrap().hash);
     fs::remove_dir_all(dir).unwrap();
@@ -258,7 +258,7 @@ fn missing_file_on_save_is_a_conflict() {
     fs::write(&path, "old").unwrap();
     let opened = read_text_file(&path).unwrap();
     fs::remove_file(&path).unwrap();
-    let conflict = write_text_atomic(&path, "x", Some(&opened.version())).unwrap_err();
+    let conflict = write_text_atomic(&path, "x", &opened.version()).unwrap_err();
     assert!(matches!(
         conflict,
         crate::CoreError::Conflict { actual_ms: 0, .. }
@@ -273,20 +273,28 @@ fn concurrent_atomic_writes_do_not_collide_or_leave_temp_files() {
     let dir = temp_dir("concurrent");
     let path = dir.join("a.md");
     fs::write(&path, "seed").unwrap();
+    let baseline = read_text_file(&path).unwrap().version();
     let barrier = Arc::new(Barrier::new(8));
     let handles: Vec<_> = (0..8)
         .map(|index| {
             let path = path.clone();
             let barrier = Arc::clone(&barrier);
+            let version = baseline.clone();
             std::thread::spawn(move || {
                 barrier.wait();
-                write_text_atomic(&path, &format!("内容 {index}"), None).unwrap();
+                write_text_atomic(&path, &format!("内容 {index}"), &version)
             })
         })
         .collect();
+    let mut winners = Vec::new();
     for handle in handles {
-        handle.join().unwrap();
+        match handle.join().unwrap() {
+            Ok(receipt) => winners.push(receipt),
+            Err(crate::CoreError::Conflict { .. }) => {}
+            Err(other) => panic!("unexpected failure: {other}"),
+        }
     }
+    assert_eq!(winners, [disk_version(&path).unwrap()]);
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.starts_with("内容 "));
     let leftovers = fs::read_dir(&dir)

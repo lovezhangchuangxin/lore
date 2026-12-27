@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 
-const pkg = "app.lore.desktop.saf1226";
+const installId = process.env.LORE_TEST_INSTALL_ID;
+if (installId !== undefined) assert.match(installId, /^[a-z0-9]{6,24}$/);
+const pkg = "app.lore.desktop.saf1226" + (installId ? ".test" + installId : "");
 const vaultPath = process.env.SAF_PATH;
 const [op = "inspect", text] = process.argv.slice(2);
 const chapter = "试验书/正文/第1章.md";

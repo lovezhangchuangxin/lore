@@ -14,9 +14,17 @@ import type {
 import type { Kernel } from "../kernel";
 import { MAX_FLUSH_PASSES, OpenDocument, type DocumentUpdate } from "./open-document";
 import { readRecovery, type RecoverySource } from "./recovery-log";
-import type { DocumentStore, ExternalChange, ExternalChangeGuard, StoredDocument } from "./store";
+import type {
+  DocumentSourceVersion,
+  DocumentStore,
+  ExternalChange,
+  ExternalChangeGuard,
+  StoredDocument,
+} from "./store";
 
 const MAX_RESTORED_TABS = 20;
+/** A forced teardown belongs only to the Cordis root, never a vault switch. */
+export const disposeDocuments = Symbol("disposeDocuments");
 
 export interface DocumentsSession {
   readonly tabs: readonly DocumentId[];
@@ -26,13 +34,17 @@ export interface DocumentsSession {
 export type FlushResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 export type FlushPurpose = "switch-vault" | "exit";
 
+type PathOperation = "重命名" | "删除" | "删除草稿" | "新建" | "导入" | "修改章节标题" | "核对";
+type PathPredicate = (id: DocumentId) => boolean;
+
 interface Vault {
   readonly path: string;
   readonly store: DocumentStore;
-  closedPaths?: {
-    readonly affected: (id: DocumentId) => boolean;
-    readonly operation: "重命名" | "删除" | "新建" | "修改章节标题";
-  };
+}
+
+interface ReservedPaths {
+  readonly affected: PathPredicate;
+  readonly operation: PathOperation;
 }
 
 interface PendingOpen {
@@ -48,6 +60,10 @@ function retireKey(vault: string | undefined, id: DocumentId): string {
   return JSON.stringify([vault, id]);
 }
 
+function sourceChanged(): Error {
+  return new Error("文档状态已变化，请重新核对后重试。");
+}
+
 /** Owns the tab session and publishes immutable snapshots and Mod events (ADR-0012). */
 export class DocumentsService extends Service implements DocumentsApi {
   readonly events: EventsEmitter<DocumentsEvents>;
@@ -61,6 +77,8 @@ export class DocumentsService extends Service implements DocumentsApi {
   private tabs: OpenDocument[] = [];
   private active: OpenDocument | null = null;
   private readonly pendingOpens = new Map<DocumentId, PendingOpen>();
+  // A new session on the same vault cannot race a mutation already dispatched.
+  private readonly reservations = new Map<string, ReservedPaths>();
   /** Includes writes already handed to the host, even after detaching and reattaching a vault. */
   private readonly retiring = new Map<
     string,
@@ -70,6 +88,7 @@ export class DocumentsService extends Service implements DocumentsApi {
   private navigations = 0;
   private wanted: PendingOpen | null = null;
   private sessionEpoch = 0;
+  private exitLock?: symbol;
 
   constructor(ctx: Context, kernel: Kernel) {
     super(ctx, "documents");
@@ -124,7 +143,7 @@ export class DocumentsService extends Service implements DocumentsApi {
   private readonly onUpdate = (doc: OpenDocument, event: DocumentUpdate): void => {
     if (!this.tabs.includes(doc)) return;
     this.publish();
-    if (event === "status") return;
+    if (event === "status" || !this.tabs.includes(doc)) return;
     if (event === "reload") this.events.emit("reload", doc.id);
     if (event === "saved" || event === "failed") this.events.emit("save", doc.id, event);
     if (this.tabs.includes(doc)) this.events.emit("change", doc.id, doc.status());
@@ -133,10 +152,12 @@ export class DocumentsService extends Service implements DocumentsApi {
   // ---- Opening and activation -------------------------------------------
 
   async open(id: DocumentId, options: OpenDocumentOptions = {}): Promise<void> {
+    this.assertEditable();
     const vault = this.vault;
     if (!vault) throw new Error("documents: no vault is open");
-    if (vault.closedPaths?.affected(id)) {
-      throw new Error(`正在${vault.closedPaths.operation}此路径，请稍后再打开。`);
+    const reserved = this.reservations.get(vault.path);
+    if (reserved?.affected(id)) {
+      throw new Error(`正在${reserved.operation}此路径，请稍后再打开。`);
     }
     const activate = options.activate ?? true;
     const existing = this.find(id);
@@ -168,7 +189,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     request: PendingOpen,
   ): Promise<void> {
     const read = await this.readForOpen(vault, id, request);
-    if (!read) return;
+    if (!read || this.pendingOpens.get(id) !== request || this.vault !== vault) return;
     // From here nothing awaits: the tab exists before any other request can run.
     this.pendingOpens.delete(id);
     const doc = new OpenDocument(
@@ -183,6 +204,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     const index = this.tabs.findIndex((tab) => tab.seq > doc.seq);
     this.tabs.splice(index < 0 ? this.tabs.length : index, 0, doc);
     this.publish();
+    if (!this.tabs.includes(doc)) return;
     this.events.emit("open", id);
     if (this.wanted === request && this.tabs.includes(doc)) {
       this.wanted = null;
@@ -207,7 +229,7 @@ export class DocumentsService extends Service implements DocumentsApi {
       if (!current()) return null;
       const stored = await vault.store.open(id);
       if (!current()) return null;
-      const log = await readRecovery(vault.store, id);
+      const log = await readRecovery(vault.store, id, stored);
       return current() ? { stored, log } : null;
     } catch (error) {
       if (!current()) return null;
@@ -235,25 +257,85 @@ export class DocumentsService extends Service implements DocumentsApi {
     }
   }
 
-  /** A tab can already be gone while its last log write or clear is still queued. */
-  async withClosedPaths<T>(
-    affected: (id: DocumentId) => boolean,
-    change: () => Promise<T>,
-    operation: "重命名" | "删除" | "新建" | "修改章节标题" = "重命名",
-  ): Promise<T> {
-    const vault = this.vault;
+  /** Prepare a whole set before closing any tab. The published status can lag
+   * the last edit, so both checks use the original live document instances. */
+  async prepareSources(ids: readonly DocumentId[]): Promise<readonly DocumentSourceVersion[]> {
+    const epoch = this.sessionEpoch;
+    if (!this.vault || new Set(ids).size !== ids.length) throw sourceChanged();
+    const selected = ids.map((id) => {
+      const doc = this.find(id);
+      if (!doc) throw sourceChanged();
+      if (doc.decision || doc.failure)
+        throw new Error("“" + doc.title + "”还有未处理的保存确认或保存错误，请先处理后重试。");
+      return { doc, source: doc.captureSource() };
+    });
+    for (const item of selected) {
+      const { doc, source } = item;
+      if (!source.current() || doc.decision || doc.failure) throw sourceChanged();
+      if (doc.dirty) {
+        if (!(await doc.save()))
+          throw new Error("“" + doc.title + "”未能保存，已取消操作。请先处理该标签后重试。");
+        item.source = doc.captureSource();
+      }
+    }
+    // Ordinary saves need not wait for the local record queue. A source token
+    // covers associated files too, so it must be acquired after those releases.
+    await Promise.all(selected.map(({ doc }) => doc.draftWork));
     if (
-      !vault ||
-      vault.closedPaths ||
-      this.tabs.some((tab) => affected(tab.id)) ||
-      [...this.pendingOpens.keys()].some(affected)
-    ) {
+      epoch !== this.sessionEpoch ||
+      selected.some(
+        ({ doc, source }) => !source.current() || !doc.settled || doc.draftWork !== null,
+      )
+    )
+      throw sourceChanged();
+    return selected.map(({ source }) => source.value);
+  }
+
+  /** Hold a known subtree closed while the host mutates it. */
+  withClosedPaths<T>(
+    affected: PathPredicate,
+    change: (occupied: readonly DocumentId[]) => Promise<T>,
+    operation: PathOperation = "重命名",
+  ): Promise<T> {
+    return this.reservePaths(change, operation, affected, affected);
+  }
+
+  /** The host chooses the actual name. Keep openings stable until it has checked
+   * the selected path against every open document and in-flight open request. */
+  withReservedPaths<T>(
+    change: (occupied: readonly DocumentId[]) => Promise<T>,
+    operation: PathOperation = "新建",
+    mustBeClosed?: PathPredicate,
+  ): Promise<T> {
+    return this.reservePaths(change, operation, () => true, mustBeClosed);
+  }
+
+  private async reservePaths<T>(
+    change: (occupied: readonly DocumentId[]) => Promise<T>,
+    operation: PathOperation,
+    affected: PathPredicate,
+    mustBeClosed?: PathPredicate,
+  ): Promise<T> {
+    this.assertEditable();
+    const vault = this.vault;
+    const epoch = this.sessionEpoch;
+    // Capture before the first await. A tab which closes during the wait can
+    // still have a draft write or clear in flight and remains reserved.
+    const occupied = Object.freeze([
+      ...this.tabs.map((doc) => doc.id),
+      ...this.pendingOpens.keys(),
+    ]);
+    const closed = mustBeClosed ? occupied.filter(mustBeClosed) : [];
+    if (!vault || this.reservations.has(vault.path)) {
       throw new Error(`${operation}前文档状态已变化，请重试。`);
     }
-    vault.closedPaths = { affected, operation };
+    if (closed.length) {
+      throw new Error(
+        `${operation}前文档状态已变化：“${closed.join("”、“")}”仍有标签打开或正在读取，请先关闭后再操作。`,
+      );
+    }
+    this.reservations.set(vault.path, { affected, operation });
     try {
-      // Rust resolves the rename destination, so include any previous occupant.
-      // Deletion only needs the source subtree.
       await Promise.all(
         [...this.retiring.values()]
           .filter(
@@ -261,10 +343,11 @@ export class DocumentsService extends Service implements DocumentsApi {
           )
           .map((task) => task.done),
       );
-      if (vault !== this.vault) throw new Error(`书库已变更，已取消${operation}。`);
-      return await change();
+      if (vault !== this.vault || epoch !== this.sessionEpoch)
+        throw new Error(`书库已变更，已取消${operation}。`);
+      return await change(occupied);
     } finally {
-      delete vault.closedPaths;
+      this.reservations.delete(vault.path);
     }
   }
 
@@ -278,15 +361,19 @@ export class DocumentsService extends Service implements DocumentsApi {
 
   private setActive(doc: OpenDocument): void {
     if (this.active === doc) return;
+    const navigation = this.navigations;
+    // Flushing can synchronously publish "saving" and trigger a navigation.
     void this.flush(this.getActiveId());
+    if (navigation !== this.navigations || !this.tabs.includes(doc)) return;
     this.active = doc;
     this.publish();
-    this.events.emit("activate", doc.id);
+    if (this.active === doc) this.events.emit("activate", doc.id);
   }
 
   // ---- Single-document commands -----------------------------------------
 
   updateContent(id: DocumentId, text: string): void {
+    this.assertEditable();
     this.find(id)?.edit(text);
   }
 
@@ -322,9 +409,11 @@ export class DocumentsService extends Service implements DocumentsApi {
   }
 
   restoreRecovery(id: DocumentId): void {
+    this.assertEditable();
     this.find(id)?.resolveRecovery(true);
   }
   discardRecovery(id: DocumentId): void {
+    this.assertEditable();
     this.find(id)?.resolveRecovery(false);
   }
   dismissRecovery(id: DocumentId): void {
@@ -337,9 +426,8 @@ export class DocumentsService extends Service implements DocumentsApi {
   async acceptNormalization(id: DocumentId): Promise<boolean> {
     const doc = this.find(id);
     if (doc?.decision?.kind !== "normalize") return false;
-    const { closing, overwrite } = doc.decision;
-    doc.acceptConversion();
-    const saved = await doc.save(overwrite);
+    const { closing } = doc.decision;
+    const saved = await doc.acceptConversion();
     if (closing && saved && doc.settled) this.remove(doc);
     return saved;
   }
@@ -366,9 +454,13 @@ export class DocumentsService extends Service implements DocumentsApi {
     this.tabs.splice(index, 1);
     const wasActive = this.active === doc;
     if (wasActive) this.active = this.tabs[index] ?? this.tabs[index - 1] ?? null;
+    const epoch = this.sessionEpoch;
+    const next = this.active;
     this.publish();
+    if (epoch !== this.sessionEpoch) return;
     this.events.emit("close", doc.id);
-    if (wasActive) this.events.emit("activate", this.getActiveId());
+    if (wasActive && epoch === this.sessionEpoch && next === this.active)
+      this.events.emit("activate", this.getActiveId());
   }
 
   private retire(doc: OpenDocument, discard = false): void {
@@ -392,13 +484,28 @@ export class DocumentsService extends Service implements DocumentsApi {
   async flushAll(purpose: FlushPurpose = "switch-vault"): Promise<FlushResult> {
     const epoch = this.sessionEpoch;
     const action = purpose === "exit" ? "退出" : "切换书库";
-    for (let pass = 0; pass <= MAX_FLUSH_PASSES; pass++) {
-      // The last pass only checks: a successful final write is still a success.
+    const draftWork = () =>
+      [
+        ...this.tabs.map((doc) => doc.draftWork),
+        ...[...this.retiring.values()].map((task) => task.done),
+      ].filter((task): task is Promise<void> => task !== null);
+    let saves = 0;
+    for (;;) {
+      // The final check only inspects: a successful last write is still a success.
       const blocked = this.tabs.find((doc) => doc.decision) ?? this.tabs.find((doc) => doc.failure);
       if (blocked) return refusal(blocked, action, false);
       const dirty = this.tabs.filter((doc) => doc.dirty);
-      if (dirty.length === 0) return { ok: true };
-      if (pass === MAX_FLUSH_PASSES) break;
+      if (dirty.length === 0) {
+        if (purpose !== "exit") return { ok: true };
+        const pending = draftWork();
+        if (pending.length === 0) return { ok: true };
+        await Promise.allSettled(pending);
+        if (epoch !== this.sessionEpoch)
+          return { ok: false, reason: `书库已变更，已取消${action}。` };
+        continue;
+      }
+      if (saves >= MAX_FLUSH_PASSES) break;
+      saves++;
       for (const doc of dirty) {
         if (!this.tabs.includes(doc)) continue;
         if (doc.decision || doc.failure) return refusal(doc, action, false);
@@ -415,21 +522,40 @@ export class DocumentsService extends Service implements DocumentsApi {
   // ---- Vault and session ------------------------------------------------
 
   attachVault(path: string, store: DocumentStore): void {
-    if (this.tabs.length || this.pendingOpens.size) {
-      throw new Error("documents: close all documents before attaching another vault");
-    }
+    this.assertEditable();
+    if (this.vault) throw new Error("documents: detach the current vault before attaching another");
     this.sessionEpoch++;
     this.vault = { path, store };
   }
 
-  detachVault(): void {
-    this.dropAll(true);
-  }
-  closeAll(): void {
-    this.dropAll(false);
+  private assertEditable(): void {
+    if (this.exitLock) throw new Error("正在退出，无法修改文档。");
   }
 
-  private dropAll(detach: boolean, announce = true): void {
+  private get settled(): boolean {
+    return !this.exitLock && this.reservations.size === 0 && this.tabs.every((doc) => doc.settled);
+  }
+
+  /** Freeze new edits in the same turn as the final check. Only the caller
+   * running the native close request can resume editing if it fails. */
+  lockForExit(): () => void {
+    if (!this.settled) throw new Error("仍有新的编辑或进行中的操作，已取消退出。");
+    const lock = Symbol();
+    this.exitLock = lock;
+    return () => {
+      if (this.exitLock === lock) this.exitLock = undefined;
+    };
+  }
+
+  /** Check the live instances in the same turn as detaching. A throttled
+   * snapshot or the answer to an earlier flush can already be out of date. */
+  detachIfSettled(): boolean {
+    if (!this.vault || !this.settled) return false;
+    this.detach(true);
+    return true;
+  }
+
+  private detach(announce: boolean): void {
     this.sessionEpoch++;
     const closed = this.tabs;
     const hadActive = this.active !== null;
@@ -439,11 +565,15 @@ export class DocumentsService extends Service implements DocumentsApi {
     this.wanted = null;
     this.active = null;
     // The empty snapshot must not overwrite the session of the vault we just left.
-    if (detach) this.vault = null;
+    this.vault = null;
+    const epoch = this.sessionEpoch;
     this.publish();
     if (!announce) return;
-    for (const doc of closed) this.events.emit("close", doc.id);
-    if (hadActive) this.events.emit("activate", null);
+    for (const doc of closed) {
+      if (epoch !== this.sessionEpoch) return;
+      this.events.emit("close", doc.id);
+    }
+    if (hadActive && epoch === this.sessionEpoch) this.events.emit("activate", null);
   }
 
   session(): DocumentsSession {
@@ -474,14 +604,22 @@ export class DocumentsService extends Service implements DocumentsApi {
     if (next) await this.activate(next.id);
   }
 
-  clear(): void {
-    this.dropAll(true, false);
+  async [disposeDocuments](): Promise<void> {
+    this.exitLock = Symbol();
+    this.detach(false);
     this.listeners.clear();
     this.events.dispose();
+    await Promise.all([...this.retiring.values()].map((entry) => entry.done));
   }
 }
 
 function refusal(doc: OpenDocument, action: string, justFailed: boolean): FlushResult {
+  if (doc.failure?.kind === "unconfirmed") {
+    return {
+      ok: false,
+      reason: `“${doc.title}”的写入结果待核对，已取消${action}。请先核对磁盘内容。`,
+    };
+  }
   if (doc.decision) {
     const reason = doc.dirty ? "有未保存的修改需要你先确认" : "有未完成的确认需要你先回应";
     return { ok: false, reason: `“${doc.title}”${reason}，已取消${action}。` };

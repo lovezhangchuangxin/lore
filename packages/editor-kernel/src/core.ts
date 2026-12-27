@@ -291,8 +291,8 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       !update.transactions.some((tr) => tr.annotation(externalContent))
     ) {
       const text = update.state.doc.toString();
-      entry.reportedText = text;
       options.onDocumentChange(activeId, text);
+      entry.reportedText = text;
     }
     if (update.selectionSet || update.docChanged) {
       const info = selection();
@@ -356,8 +356,8 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     const text = targetView.state.doc.toString();
     entry.state = targetView.state;
     if (entry.reportedText !== text) {
-      entry.reportedText = text;
       options.onDocumentChange(documentId, text);
+      entry.reportedText = text;
     }
   }
 

@@ -12,20 +12,20 @@
 ### 1. `documents` 是内核服务，界面只做绑定
 
 - `@loreapp/kernel` 提供 `DocumentsService`，与 `slots` / `commands` 一样挂在根上下文。它持有标签会话；每个打开的文档是一个 `OpenDocument` 实例，持有正文、磁盘基线、定时器、保存失败、待用户决定的事项和恢复日志。两者都不依赖 Vue 和 DOM。
-- 文件读写通过注入的 `DocumentStore`（`open` / `save`，以及可选的恢复日志 `readRecovery` / `writeRecovery` / `clearRecovery`）完成，由界面层用 `@loreapp/host` 适配；kernel 不引用 host。`save` 同时携带 `expectedMtimeMs` 与 `expectedHash`，`null` 表示不核对磁盘修改并覆盖写入。
+- 文件读写通过注入的 `DocumentStore`（`open` / `save`，以及可选的恢复记录 `read` / `write` / `clear`）完成，由界面层把 `@loreapp/host` 按书库绑定的 `VaultStorage` 适配后注入；kernel 不引用 host。本地路径保存提交 mtime、原始字节哈希与文件身份组成的受检基线，或经核对的覆盖基线；SAF 适配器把同一接口映射为带提供方身份与 `revision` 的检查点。保存、恢复记录读写清理与结构变更统一走 [ADR-0017](0017-vault-mutation-evidence-and-draft-safety.md) 的 `Request` / `Reply` 回执，区分已提交、明确拒绝与未确认。
 - 对外发布**不可变快照**（标签状态数组、当前标签、版本号），标签状态含恢复提示；界面的 `WorkbenchStore` 把快照绑定到 Vue，并装配书库级模块。状态所有权与切换顺序见[前端架构](../architecture/frontend.md#51-工作台的状态所有权)。
-- Mod 面向 `DocumentsApi`：`events`、`snapshot()`、`getText()`、`getKind()`、`getActiveId()`、`open()`、`activate()`、`close()`、`save(id, { overwrite? })`、`retry()`、`reload()`、`acceptNormalization()`、`discardAndClose()`、`cancelPending()`、`restoreRecovery()`、`discardRecovery()`、`dismissRecovery()`、`applyExternalChanges()`。事件为 `open` / `activate` / `change`（打字触发的状态同步按 150 ms 节流，保存和重载后立即发出，带状态）/ `save` / `close` / `reload`，经 Service 属性 `ctx.documents.events` 暴露，监听器归属调用方 Mod 的 fiber。离开书库时对每个文档发 `close`、最后发 `activate(null)`，编辑器后端和 Mod 据此丢弃每文档状态；后端收到的 `open` 总是指刚从磁盘读入的内容。
+- Mod 面向 `DocumentsApi`：`events`、`snapshot()`、`getText()`、`getKind()`、`getActiveId()`、`open()`、`activate()`、`close()`、`save(id, { overwrite? })`、`restoreRecovery()`、`discardRecovery()`、`dismissRecovery()`。事件为 `open` / `activate` / `change`（打字触发的状态同步按 150 ms 节流，保存和重载后立即发出，带状态）/ `save` / `close` / `reload`，经 Service 属性 `ctx.documents.events` 暴露，监听器归属调用方 Mod 的 fiber。待打开等待、来源版本与路径预留、外部变更刷新、待决定处理、`flushAll`、书库接入 / 卸载与退出锁是内核提供、工作台调用的能力，不在公开 Mod API 中；离开书库前必须确认已落稳（`detachIfSettled`），卸载时对每个文档发 `close`、最后发 `activate(null)`，编辑器后端和 Mod 据此丢弃每文档状态，不再提供绕过退出保存的 `closeAll` / `detachVault`；后端收到的 `open` 总是指刚从磁盘读入的内容。
 - `open()` 的并发语义：不同路径各开一个标签，标签按请求顺序排列，与文件读回的先后无关；只有“哪个标签在前”取最后一次要求激活的请求，失败的请求不算。同一路径还在读取时的重复调用与它合并。`activate: false` 在后台打开；会话恢复用它并行打开，结束时才激活上次的当前标签，恢复期间用户点开了别的就保留用户的选择。
 - 需要用户决定的事（编码转换确认、放弃未保存修改）是文档状态上的 `pending`，由两个外壳渲染并回调 `acceptNormalization` / `discardAndClose` / `cancelPending`；界面不再自己保存这些状态。两种确认里都有“不保存并关闭”：此时磁盘上的文件没有被写过，关闭只丢掉内存里的修改，所以按钮放在一边并写明后果。同意转换对当前读到的这份文件持续有效（写入失败后重试不再询问），重新读取文件后重置。
-- `flushAll(purpose)` 在离开书库、关闭窗口或退出应用前保存所有未保存修改：最多 4 轮写入以覆盖保存期间的新编辑，之后正文仍在变化就拒绝离开而不是返回成功；遇到 `pending` 时不替用户决定，保存失败时不丢修改，都返回含标签标题的原因由外壳留在应用内展示。外壳在 flush 前先让编辑器后端等待刚提交的组字文本同步到内核（`flushPendingChanges`）。桌面关闭窗口、桌面退出和 Android 根页返回共用同一个退出闸门：只有 flush 成功才 `destroy()` 窗口或退出应用，进行中的重复触发共享一次 flush 和首个触发的最终动作（关闭窗口或退出应用）。桌面关闭请求经 `@loreapp/host` 拦截并 `preventDefault`；macOS / Windows 默认菜单的退出项改为事件进入同一流程，避免原生 `terminate:` / `PostQuitMessage` 绕过保存。
+- `flushAll(purpose)` 在离开书库、关闭窗口或退出应用前保存所有未保存修改：最多 4 轮写入以覆盖保存期间的新编辑，之后正文仍在变化就拒绝离开而不是返回成功；遇到 `pending` 时不替用户决定，保存失败时不丢修改，都返回含标签标题的原因由外壳留在应用内展示。退出用途还会等待在途恢复记录队列（含保存后的草稿清理）收尾；切换书库不等待与正文已分离的草稿队列。外壳在 flush 前先让编辑器后端等待刚提交的组字文本同步到内核（`flushPendingChanges`）。桌面关闭窗口、桌面退出和 Android 根页返回共用同一个退出闸门：只有 flush 成功才调用 `lockForExit()` 冻结新编辑，再 `destroy()` 窗口或退出应用；最终动作失败时解除锁定，进行中的重复触发共享一次 flush 和首个触发的最终动作（关闭窗口或退出应用）。桌面关闭请求经 `@loreapp/host` 拦截并 `preventDefault`；macOS / Windows 默认菜单的退出项改为事件进入同一流程，避免原生 `terminate:` / `PostQuitMessage` 绕过保存。
 
 ### 2. 生命周期与异步结果归属
 
 - `WorkbenchStore` 是 Runtime 惰性创建、跨 Vue 外壳组件重挂载保留的书库会话对象；其 detached effect scope、文档订阅、宿主监听和前台监听由异步、幂等的 `dispose()` 对称释放。文件监听 start / stop 串行化；Runtime 替换时新 Workbench 等待旧 Workbench、编辑器视图和 Kernel 完成释放，避免旧 watcher 的延迟 stop 关闭新 Runtime 的监听。组件级监听仍由 Vue 组件 scope 管理；设备排版偏好归 Runtime 并在提交时直接调用 EditorCore，不挂在章节组件的 watcher 上。
 - 文档读取登记一个可取消请求；close / detach 后旧结果不能插入标签。会话恢复以 session epoch 判断是否仍属于当前书库。激活意图在已激活标签上重复选择时也会推进，阻止较早的异步打开抢占焦点。
-- 文档内部状态是一个联合类型的阶段：空闲（保存失败 + 待决定事项）或写入中（在途写入）。脏与保存状态由正文、磁盘基线和阶段派生，不另存标志，写入中不可能同时挂着待决定事项。保存只写一个正文快照，进行中的保存被后续请求加入；保存中继续编辑（包括撤回至旧磁盘正文）仍视为待写入，完成后以实际写入的快照更新磁盘基线。自动保存、关闭标签与 `flushAll` 各自最多 4 轮，不再递归等待。保存失败只描述仍待写入的正文：写入期间正文被撤回到磁盘内容，失败随之消失。`conflict` 表示磁盘文件与文档最后一次读到或写到的不一致（被改或被删），普通保存会被拒，直到用户覆盖或加载；因其它原因重试失败时它保持不变。
+- 文档内部状态是一个联合类型的阶段：空闲（保存失败 + 待决定事项）或写入中（在途写入）。脏与保存状态由正文、磁盘基线和阶段派生，不另存标志，写入中不可能同时挂着待决定事项。保存只写一个正文快照，进行中的保存被后续请求加入；保存中继续编辑（包括撤回至旧磁盘正文）仍视为待写入，完成后以实际写入的快照更新磁盘基线。自动保存、关闭标签与 `flushAll` 各自最多 4 轮，不再递归等待。保存失败只描述仍待写入的正文：写入期间正文被撤回到磁盘内容，失败随之消失。`conflict` 表示磁盘文件与文档最后一次读到或写到的不一致（被改、被删、写入结果未确认或恢复稿仍需核对），普通保存会被拒，直到用户覆盖、加载或经恢复入口核对；因其它原因重试失败时它保持不变。
 - 读取与保存的开始都推进读版本：磁盘读取只有在仍是最新读取、且其后没有保存开始时才生效，过期的结果和错误（包括 not-found）都不落地。手动“加载磁盘版本”丢弃本地修改，进行中的加载被后续请求加入，被取代而文档没有得到更新的磁盘内容或保存时向用户报告；监听器通知对干净文档采纳磁盘、对有修改的保留正文并进入冲突，被取代时静默。每个 `OpenDocument` 实例对应一次打开生命周期，`dispose` 之后迟到的回调不能再发布或排入新工作。
-- 每次打开文档都有独立的日志队列。本地路径分别跟踪待读取或待决定的记录、本次写入的回执和等待清理的回执。只有用户明确恢复或丢弃才接管对应的旧稿。自动保存、冲突处理和放弃本轮编辑都不能替用户决定其他版本。未保存或正在写入时暂停展示和处理恢复提示，防止迟到的操作替换新输入。关闭后仍按书库和文档路径等待在途任务，同路径重开先等队列结束。
+- 每次打开文档都有独立的日志队列。恢复来源区分本地独立记录与 SAF 检查点：本地分别跟踪待读取或待决定的记录、本次写入的回执和等待清理的回执，SAF 按 `revision` 核对草稿与未决操作。只有用户明确恢复或丢弃才接管对应的旧稿。自动保存、冲突处理和放弃本轮编辑都不能替用户决定其他版本。未保存或正在写入时暂停展示和处理恢复提示，防止迟到的操作替换新输入。关闭后仍按书库和文档路径等待在途任务，同路径重开先等队列结束。
 - Kernel 销毁与 Mod Fiber settle 并发时，迟到的 Fiber 会在登记为 active 前释放；加载 Promise 以 disposed 错误结束，不会把资源挂到已销毁的 Runtime。
 
 ### 3. `editor` 是薄服务，CodeMirror 留在 `editor-kernel`
@@ -54,7 +54,7 @@
 
 ### 7. 保存冲突的两个出口
 
-本地保存的 IPC 必须明确提交完整基线或选择覆盖。基线包括 mtime 和原始字节哈希。普通保存发现文件变化就保留编辑并报告冲突。用户可选择“覆盖磁盘”或“加载磁盘版本”。覆盖可以重建父目录仍在的文件。改章节标题使用相同的受检提交，无法借缺失参数跳过检查。见 [ADR-0013](0013-data-safety-recovery-watch-conflict.md)。
+本地保存的 IPC 必须明确提交完整基线或选择覆盖，并校验文件身份；受检基线包括 mtime 和原始字节哈希。普通保存发现文件变化就保留编辑并报告冲突。用户可选择“覆盖磁盘”或“加载磁盘版本”。覆盖可以重建父目录仍在的文件。改章节标题使用相同的受检提交，无法借缺失参数跳过检查。完整回执规则见 [ADR-0017](0017-vault-mutation-evidence-and-draft-safety.md)，数据安全背景见 [ADR-0013](0013-data-safety-recovery-watch-conflict.md)。
 
 ## 理由
 

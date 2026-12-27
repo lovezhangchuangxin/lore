@@ -1,29 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeOpenChapterFrame } from "../bridge";
+import { decodeOpenChapterFrame as decode } from "../bridge";
 import { HostError } from "../errors";
+import { buildFrame, validHeader } from "./fixtures/open-file";
 
-function buildFrame(header: unknown, content: string): ArrayBuffer {
-  const encoder = new TextEncoder();
-  const headerBytes = encoder.encode(JSON.stringify(header));
-  const contentBytes = encoder.encode(content);
-  const frame = new Uint8Array(4 + headerBytes.length + contentBytes.length);
-  new DataView(frame.buffer).setUint32(0, headerBytes.length, true);
-  frame.set(headerBytes, 4);
-  frame.set(contentBytes, 4 + headerBytes.length);
-  return frame.buffer;
-}
-
-const validHeader = {
-  relPath: "示例书/正文/第1章.md",
-  kind: "chapter",
-  encoding: "UTF-8",
-  newline: "lf",
-  bom: false,
-  lossy: false,
-  mtimeMs: 1000,
-  hash: "abc",
-};
+const decodeOpenChapterFrame = (frame: ArrayBuffer | Uint8Array) => decode(frame, "frame-id");
 
 describe("decodeOpenChapterFrame", () => {
   it("decodes the header and UTF-8 body", () => {

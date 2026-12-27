@@ -4,24 +4,4 @@ import type { DirectorySummary } from "./DirectorySummary";
 import type { DocumentSummary } from "./DocumentSummary";
 import type { VolumeSummary } from "./VolumeSummary";
 
-export type BookSummary = { name: string, 
-/**
- * Vault-relative path of the book directory.
- */
-relPath: string, 
-/**
- * Chapters directly under `正文/`.
- */
-chapters: Array<ChapterSummary>, 
-/**
- * Volume folders under `正文/`, in display order.
- */
-volumes: Array<VolumeSummary>, 
-/**
- * Ordinary directories outside `正文/`.
- */
-directories: Array<DirectorySummary>, 
-/**
- * Ordinary documents outside `正文/`, plus misplaced `.md` under `正文/`.
- */
-documents: Array<DocumentSummary>, };
+export type BookSummary = { entryKey: string, name: string, relPath: string, chapters: Array<ChapterSummary>, volumes: Array<VolumeSummary>, directories: Array<DirectorySummary>, documents: Array<DocumentSummary>, };

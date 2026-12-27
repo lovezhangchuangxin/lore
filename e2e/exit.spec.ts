@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import {
   CHAPTER_PATHS,
   FIRST_CHAPTER_CONTENT,
+  FIRST_VERSION,
   SECOND_CHAPTER_CONTENT,
   installTauriMock,
 } from "./fixtures/tauri-mock";
@@ -23,7 +24,7 @@ test("关窗前先保存未落盘修改，重复关闭请求只执行一次", as
   expect(state.saved[0]).toMatchObject({
     relPath: CHAPTER_PATHS.first,
     content: `${FIRST_CHAPTER_CONTENT}关窗前`,
-    mode: { checked: { mtimeMs: 1000 } },
+    mode: { checked: FIRST_VERSION },
   });
   expect(state.appExited).toBe(0);
 });
@@ -74,7 +75,7 @@ test("关窗时保存失败会留在应用并显示原因，处理后可以再�
   expect(state.saved[1]).toMatchObject({
     relPath: CHAPTER_PATHS.first,
     content: `${FIRST_CHAPTER_CONTENT}不能丢`,
-    mode: "overwrite",
+    mode: { overwrite: FIRST_VERSION },
   });
   await expect(page.locator(".lore-error-banner")).toHaveCount(0);
 });

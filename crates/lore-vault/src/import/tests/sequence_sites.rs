@@ -25,7 +25,7 @@ fn txt_import_keeps_the_text_under_the_right_heading_when_a_site_prints_later_ti
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "下一章").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "下一章").unwrap();
     assert_eq!(
         loose(&root, "下一章"),
         vec![
@@ -84,7 +84,7 @@ fn txt_import_keeps_the_text_under_the_right_heading_when_a_site_prints_later_ti
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "乱序").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "乱序").unwrap();
     // Sorted by title and text, as a title stored twice has no order of its own.
     let mut chapters = loose(&root, "乱序");
     chapters.sort();
@@ -156,7 +156,7 @@ fn txt_import_keeps_the_text_under_the_right_heading_when_a_site_prints_later_ti
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "遮天").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "遮天").unwrap();
     assert_eq!(
         loose(&root, "遮天"),
         vec![
@@ -194,7 +194,7 @@ fn txt_import_keeps_the_text_under_the_right_heading_when_a_site_prints_later_ti
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "完美世界").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "完美世界").unwrap();
     assert_eq!(
         loose(&root, "完美世界"),
         vec![
@@ -238,7 +238,7 @@ fn txt_import_keeps_the_text_under_the_right_heading_when_a_site_prints_later_ti
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "跳章残留").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "跳章残留").unwrap();
     assert_eq!(
         loose(&root, "跳章残留"),
         vec![
@@ -296,7 +296,7 @@ fn txt_import_keeps_the_headings_after_a_header_with_a_mistyped_number() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "遮天").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "遮天").unwrap();
     assert_eq!(
         by_title(&root, "遮天"),
         sorted(vec![
@@ -353,7 +353,7 @@ fn txt_import_keeps_the_headings_after_a_header_with_a_mistyped_number() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "大奉").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "大奉").unwrap();
     assert_eq!(
         by_title(&root, "大奉"),
         sorted(vec![
@@ -402,7 +402,7 @@ fn txt_import_keeps_the_headings_after_a_header_with_a_mistyped_number() {
         .concat(),
     )
     .unwrap();
-    import_book_from_txt(&root, &file, "莽荒").unwrap();
+    import_book_from_txt(&writer(&root), &file, "莽荒").unwrap();
     assert_eq!(
         by_title(&root, "莽荒"),
         sorted(vec![
@@ -459,7 +459,7 @@ fn txt_import_splits_a_glued_heading_whose_number_went_back() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "云断").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "云断").unwrap();
     assert_eq!(
         by_title(&root, "云断"),
         sorted(vec![

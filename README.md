@@ -4,7 +4,7 @@
 
 Lore 的内核负责小说结构与章节写作、普通 Markdown 文档和阅读，把文件管好。人物卡、世界观、时间线、AI 助手、专注模式等功能都由 **Mod** 提供；官方和第三方 Mod 用同一套 API，支持热重载。
 
-_当前阶段：Phase 1，Mod 运行时与界面骨架（pre-alpha）：Tauri 2 + Vue 3 + EditorKernel 的最小流程已跑通，首轮中文输入法真机验证无阻断问题；已建立 Mod 运行时与 slot 基础包，打开文档的状态和编辑器访问已抽成内核服务（`ctx.documents` / `ctx.editor`），界面分 PC 三栏与移动端页面栈两套外壳。性能验证推迟到性能优化后统一测量。_
+_当前阶段：Phase 1，Mod 运行时与界面骨架（pre-alpha）：Tauri 2 + Vue 3 + EditorKernel 已跑通从选书库、新建 / 导入、章节与普通文档基础编辑（普通文档暂为原文编辑）到自动保存、恢复日志、冲突检测、文件监听和统一提交回执；Mod 运行时、热重载、原版模式、slot 与 `ctx.documents` / `ctx.editor` 内核服务可用，已有 `word-count`、`dialogue` 两个官方 Mod。Android SAF 仅独立验证包；完整 Markdown 文档视图、高亮 / 快照、搜索索引、导出与冲突合并待后续。性能验证推迟到性能优化后统一测量。_
 
 开发版的自有数据格式和接口可能随时调整。试用时请保留独立的书稿备份。详见[开发期兼容约定](docs/adr/0015-pre-release-compatibility.md)。
 

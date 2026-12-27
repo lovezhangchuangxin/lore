@@ -273,12 +273,14 @@ impl Inventory {
                 }
                 continue;
             }
-            if relative == "saf-rename" && !temporary(&name) && !name.starts_with("damaged-plan-") {
+            // Known intent replicas are listed together as one operation.
+            // Unknown private filenames still count as unreadable, but never
+            // become paths that can be supplied to the export commands.
+            if relative == "saf-rename" && rename::plan_slot(&name).is_some() {
                 continue;
             }
             let item = match Selection::locate(data, &path) {
                 Ok(i) => i,
-                Err(e) if e.code == "stale" => continue,
                 Err(_) => {
                     self.unreadable += 1;
                     continue;

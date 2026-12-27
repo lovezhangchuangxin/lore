@@ -26,8 +26,9 @@ fn txt_import_finds_headings_by_their_chapter_number() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "天黑").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "天黑").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert!(book.volumes.is_empty());
     let chapters = loose(&root, "天黑");
     let shown: Vec<(&str, &str)> = chapters
@@ -67,7 +68,7 @@ fn txt_import_finds_headings_by_their_chapter_number() {
         "第一章 开始\n正文一。\n第二章求票，今天没了\n第二章 真的来了\n正文二。\n",
     )
     .unwrap();
-    import_book_from_txt(&root, &file, "求票").unwrap();
+    import_book_from_txt(&writer(&root), &file, "求票").unwrap();
     assert_eq!(
         loose(&root, "求票"),
         vec![
@@ -89,7 +90,7 @@ fn txt_import_finds_headings_by_their_chapter_number() {
         "第三章 开始\n正文一。\n他走了第四章 归来！\n正文二。\n",
     )
     .unwrap();
-    import_book_from_txt(&root, &file, "空格").unwrap();
+    import_book_from_txt(&writer(&root), &file, "空格").unwrap();
     assert_eq!(
         loose(&root, "空格"),
         vec![
@@ -116,7 +117,7 @@ fn txt_import_finds_headings_by_their_chapter_number() {
         .concat(),
     )
     .unwrap();
-    import_book_from_txt(&root, &file, "缺章").unwrap();
+    import_book_from_txt(&writer(&root), &file, "缺章").unwrap();
     assert_eq!(
         loose(&root, "缺章"),
         vec![
@@ -144,7 +145,7 @@ fn txt_import_finds_headings_by_their_chapter_number() {
         .concat(),
     )
     .unwrap();
-    import_book_from_txt(&root, &file, "上下").unwrap();
+    import_book_from_txt(&writer(&root), &file, "上下").unwrap();
     assert_eq!(
         loose(&root, "上下")
             .iter()
@@ -165,9 +166,9 @@ fn txt_import_finds_headings_by_their_chapter_number() {
         "第一卷 起势\n第1章 甲\n正文。\n第2章乙，丙。\n正文。\n",
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "卷内").unwrap();
-    let book = result
-        .tree
+    import_book_from_txt(&writer(&root), &file, "卷内").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "卷内")
@@ -197,9 +198,9 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "双粘").unwrap();
-    let book = result
-        .tree
+    import_book_from_txt(&writer(&root), &file, "双粘").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "双粘")
@@ -225,9 +226,9 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "遮天").unwrap();
-    let book = result
-        .tree
+    import_book_from_txt(&writer(&root), &file, "遮天").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "遮天")
@@ -256,9 +257,9 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "完美").unwrap();
-    let book = result
-        .tree
+    let result = import_book_from_txt(&writer(&root), &file, "完美").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "完美")
@@ -288,7 +289,7 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "遮天2").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "遮天2").unwrap();
     assert_eq!(
         loose(&root, "遮天2"),
         vec![
@@ -327,9 +328,9 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "遮天3").unwrap();
-    let book = result
-        .tree
+    import_book_from_txt(&writer(&root), &file, "遮天3").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "遮天3")
@@ -375,7 +376,7 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "阳神").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "阳神").unwrap();
     assert_eq!(
         loose(&root, "阳神"),
         vec![
@@ -431,7 +432,7 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "苟在初圣").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "苟在初圣").unwrap();
     assert_eq!(
         loose(&root, "苟在初圣"),
         vec![
@@ -481,7 +482,7 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "空章").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "空章").unwrap();
     assert_eq!(
         loose(&root, "空章"),
         vec![
@@ -521,9 +522,9 @@ fn txt_import_reads_headings_the_way_downloaded_novels_print_them() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "阳神2").unwrap();
-    let book = result
-        .tree
+    let result = import_book_from_txt(&writer(&root), &file, "阳神2").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "阳神2")
@@ -564,7 +565,7 @@ fn txt_import_keeps_a_title_printed_once_more_behind_its_heading_as_text() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "阳神").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "阳神").unwrap();
     assert_eq!(
         loose(&root, "阳神"),
         vec![
@@ -618,7 +619,7 @@ fn txt_import_leaves_titles_that_error_lines_carry_in_the_text() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "苟在初圣").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "苟在初圣").unwrap();
     assert_eq!(
         loose(&root, "苟在初圣"),
         vec![(
@@ -652,7 +653,7 @@ fn txt_import_takes_a_number_no_book_has_as_text() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "书").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "书").unwrap();
     assert_eq!(
         loose(&root, "书"),
         vec![

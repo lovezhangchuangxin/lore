@@ -1,37 +1,42 @@
 mod config;
 mod error;
 mod import;
+mod journal;
 mod migration;
 mod model;
+mod mutation;
 mod ops;
 mod paths;
 mod recovery;
 mod scan;
+mod selection;
 mod self_writes;
 #[cfg(test)]
 mod test_support;
 mod watch;
 
 pub use config::{
-    CONFIG_FILE, VaultRegistration, register_tree_uri, register_vault, valid_tree_uri,
+    CONFIG_FILE, VaultRegistration, register_tree_uri, register_vault, registered_tree_uri,
+    valid_tree_uri,
 };
 pub use error::VaultError;
-pub use import::{import_book_from_txt, import_document};
+pub use journal::{PendingRename, RenameResolution, pending_rename, reconcile_rename};
 pub use model::{
-    BookSummary, ChapterSummary, CreateResult, DirectorySummary, DocumentSummary, ImportBookResult,
-    ImportDocumentResult, ImportReport, RenameResult, ScanNotice, VaultTree, VolumeSummary,
+    BookSummary, ChapterSummary, DirectorySummary, DocumentSummary, ImportReport, ScanNotice,
+    VaultTree, VolumeSummary,
 };
-pub use ops::{
-    FileKind, SaveMode, content_kind, create_book, create_chapter, create_directory,
-    create_document, create_volume, delete_entry, rename_chapter_title, rename_entry,
-    resolve_content_path, save_content,
+pub use mutation::{
+    MutationEffect, MutationReceipt, SaveReceipt, SourceVersion, VaultMutation, VaultWriter,
+    WriteOutcome, require_closed,
 };
+pub use ops::{FileKind, SaveMode, content_kind, resolve_content_path};
 pub use paths::{CONTENT_DIR, LORE_DIR, validate_entry_name, validate_rel};
 pub use recovery::{
-    RecoveryEntry, RecoveryInfo, RecoveryLog, RecoverySet, clear_recovery, read_recovery,
-    write_recovery,
+    DraftCatalog, DraftEntry, DraftPreview, DraftState, RecoveryEntry, RecoveryInfo, RecoveryLog,
+    RecoverySet, clear_recovery, inspect_draft, list_drafts, read_recovery, write_recovery,
 };
 pub use scan::{has_book_marker, scan_vault};
+pub use selection::{SourceKind, SourceSelection};
 pub use self_writes::{SelfWrite, note_self_write};
 pub use watch::{DEFAULT_DEBOUNCE, VaultChange, VaultChangeKind, VaultChangedEvent, VaultWatcher};
 

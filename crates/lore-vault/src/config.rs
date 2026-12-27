@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::error::VaultError;
-use crate::paths::{canonical_root, is_real_dir};
+use crate::paths::{canonical_root, is_real_dir, overlaps};
 
 pub const CONFIG_FILE: &str = "config.json";
 pub const CONFIG_VERSION: u32 = 1;
@@ -234,6 +234,7 @@ fn load(path: &Path) -> Result<Option<(AppConfig, SaveResult)>, VaultError> {
     Ok(Some((
         config,
         SaveResult {
+            file_key: lore_core::text::file_key(&fs::symlink_metadata(path)?),
             mtime_ms,
             hash: sha256_hex(&bytes),
         },
@@ -252,7 +253,7 @@ fn publish(
             if fs::symlink_metadata(path)?.permissions().readonly() {
                 return Err(invalid(path, "配置为只读，无法注册新书库"));
             }
-            write_text_atomic(path, &json, Some(version))?
+            write_text_atomic(path, &json, version)?
         }
         None => write_text_new(path, &json)?,
     };
@@ -278,10 +279,34 @@ pub fn register_tree_uri(app_data_dir: &Path, uri: &str) -> Result<VaultRegistra
     register_vault_key(app_data_dir, uri)
 }
 
+/// Look up the existing binding without creating a registry or re-registering
+/// a lost tree. Draft and save commands must compare the attachment ID as well.
+pub fn registered_tree_uri(
+    app_data_dir: &Path,
+    uri: &str,
+) -> Result<VaultRegistration, VaultError> {
+    if !valid_tree_uri(uri) {
+        return Err(VaultError::InvalidPath(uri.into()));
+    }
+    let _guard = config_lock();
+    let path = config_path(app_data_dir);
+    let (config, _) = load(&path)?.ok_or_else(|| invalid(&path, "配置缺失"))?;
+    let entry = config
+        .vaults
+        .into_iter()
+        .find(|entry| entry.path == uri)
+        .ok_or_else(|| invalid(&path, "找不到已注册的目录授权，请核对书库。"))?;
+    Ok(VaultRegistration {
+        vault_id: entry.id,
+        device_id: config.device_id,
+        device_name: config.device_name,
+    })
+}
+
 // Resolve known names through the filesystem so case and normalization follow
 // the volume. Also retain numbered or otherwise suffixed backup copies.
 fn check_first_registration(data: &Path, path: &Path) -> Result<(), VaultError> {
-    for name in ["recovery", "saf", "saf-rename"] {
+    for name in ["recovery", "rename", "saf", "saf-rename"] {
         match fs::symlink_metadata(data.join(name)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(invalid(path, e)),
@@ -298,28 +323,68 @@ fn check_first_registration(data: &Path, path: &Path) -> Result<(), VaultError> 
     Ok(())
 }
 
-// A restored registry can be syntactically valid but older than the drafts.
-// Only inspect the top-level IDs. Never guess which vault owns an orphan.
-fn check_new_local_vault(
+// Compare components, not string prefixes. Keep the recorded spelling in the
+// check even if the folder is offline, and resolve aliases again on every use.
+fn overlaps_root(root: &str, entry: &VaultEntry) -> bool {
+    Path::new(&entry.path).is_absolute()
+        && (overlaps(root, &entry.path)
+            || fs::canonicalize(&entry.path)
+                .is_ok_and(|real| real.to_str().is_some_and(|name| overlaps(root, name))))
+}
+
+fn check_local_root(
     data: &Path,
     path: &Path,
     config: &AppConfig,
     key: &str,
 ) -> Result<(), VaultError> {
-    let mut ids = HashSet::new();
+    let own = config.vaults.iter().find(|entry| entry.path == key);
     for entry in &config.vaults {
-        if !Path::new(&entry.path).is_absolute() {
+        if entry.path == key || !overlaps_root(key, entry) {
             continue;
         }
-        if fs::canonicalize(&entry.path).is_ok_and(|root| root == Path::new(key)) {
-            return Err(invalid(
-                path,
-                format!("书库已有另一条路径记录：{}", entry.path),
-            ));
+        // A registry from an older build can already contain overlapping roots.
+        // Preserve the sole owner's ability to reconcile its outstanding plan.
+        if let Some(own) = own
+            && crate::journal::has_plan(data, Path::new(key), &own.id)?
+            && !crate::journal::has_plan(data, Path::new(&entry.path), &entry.id)?
+        {
+            continue;
         }
-        ids.insert(entry.id.as_str());
+        return Err(invalid(
+            path,
+            format!("书库与另一条路径记录重叠，请核对 {}", entry.path),
+        ));
     }
-    let root = data.join("recovery");
+    Ok(())
+}
+
+fn local_roots(config: &AppConfig) -> HashMap<&str, &Path> {
+    config
+        .vaults
+        .iter()
+        .filter(|v| Path::new(&v.path).is_absolute())
+        .map(|v| (v.id.as_str(), Path::new(&v.path)))
+        .collect()
+}
+
+// Unassigned drafts must not disappear from the operator's view. They can
+// prevent a new registration but are not a write barrier for a known vault.
+pub(crate) fn check_draft_roots(data: &Path) -> Result<(), VaultError> {
+    let _guard = config_lock();
+    let path = config_path(data);
+    let (config, _) = load(&path)?.ok_or_else(|| invalid(&path, "配置缺失"))?;
+    check_association_root(data, &path, &local_roots(&config), "recovery", None)
+}
+
+fn check_association_root(
+    data: &Path,
+    path: &Path,
+    roots: &HashMap<&str, &Path>,
+    name: &str,
+    current: Option<&str>,
+) -> Result<(), VaultError> {
+    let root = data.join(name);
     match fs::symlink_metadata(&root) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(invalid(path, e)),
@@ -329,9 +394,9 @@ fn check_new_local_vault(
     for item in fs::read_dir(&root).map_err(|e| invalid(path, e))? {
         let item = item.map_err(|e| invalid(path, e))?;
         let kind = item.file_type().map_err(|e| invalid(path, e))?;
-        if kind.is_symlink()
-            || (kind.is_dir() && !item.file_name().to_str().is_some_and(|id| ids.contains(id)))
-        {
+        let file_name = item.file_name();
+        let id = file_name.to_str().unwrap_or("");
+        let Some(owner) = roots.get(id).filter(|_| kind.is_dir()) else {
             return Err(invalid(
                 path,
                 format!(
@@ -339,6 +404,12 @@ fn check_new_local_vault(
                     item.path().display()
                 ),
             ));
+        };
+        // A restored registry can reassign a valid ID to a different path.
+        // A foreign slot must match its registered root before we can exclude
+        // it. The current slot is verified by guard / pending_rename itself.
+        if name == "rename" && current != Some(id) {
+            crate::journal::has_plan(data, owner, id).map_err(|e| invalid(path, e))?;
         }
     }
     Ok(())
@@ -358,11 +429,16 @@ fn register_vault_key(data: &Path, key: &str) -> Result<VaultRegistration, Vault
             (AppConfig::new(), None)
         }
     };
+    if Path::new(key).is_absolute() {
+        check_local_root(data, &path, &config, key)?;
+    }
     let vault_id = if let Some(entry) = config.vaults.iter().find(|entry| entry.path == key) {
         entry.id.clone()
     } else {
         if previous.is_some() && Path::new(key).is_absolute() {
-            check_new_local_vault(data, &path, &config, key)?;
+            let roots = local_roots(&config);
+            check_association_root(data, &path, &roots, "recovery", None)?;
+            check_association_root(data, &path, &roots, "rename", None)?;
         }
         let id = format!("vault-{}", uuid::Uuid::new_v4());
         config.vaults.push(VaultEntry {
@@ -377,6 +453,18 @@ fn register_vault_key(data: &Path, key: &str) -> Result<VaultRegistration, Vault
         device_id: config.device_id,
         device_name: config.device_name,
     })
+}
+
+/// If registration is unavailable, a checked save can only modify the
+/// already opened object. A stale session may not bypass a valid registration.
+pub(crate) fn registration_unavailable(data: &Path, root: &Path) -> bool {
+    let _guard = config_lock();
+    match load(&config_path(data)) {
+        Ok(Some((config, _))) => root
+            .to_str()
+            .is_some_and(|key| !config.vaults.iter().any(|entry| overlaps_root(key, entry))),
+        _ => true,
+    }
 }
 
 /// Recovery and rename must never initialize a registry or trust a stale UI id.
@@ -395,6 +483,15 @@ pub(crate) fn registered_device(
     {
         return Err(invalid(&path, "书库注册信息已变化"));
     }
+    check_local_root(
+        data,
+        &path,
+        &config,
+        root.to_str().expect("registered path"),
+    )?;
+    // A lost registration can hide an unfinished move of this very tree.
+    // Check only journal slots here. Draft discovery belongs to the catalog.
+    check_association_root(data, &path, &local_roots(&config), "rename", Some(vault_id))?;
     Ok((config.device_id, config.device_name))
 }
 

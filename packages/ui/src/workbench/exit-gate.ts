@@ -3,6 +3,8 @@ import type { FlushResult } from "@loreapp/kernel";
 export interface ExitGateOptions {
   /** Ask the kernel to write every pending edit. */
   flush(): Promise<FlushResult>;
+  /** Freeze new edits after a successful flush; return an unlock for finish failures. */
+  lock?(): () => void;
   /** Runs once at the start of a new exit attempt. */
   onStart(): void;
   /** Flushing was refused; the shell stays open and shows `reason`. */
@@ -44,10 +46,22 @@ export function createExitGate(options: ExitGateOptions): ExitGate {
       notify(() => options.onRefused(result.reason));
       return false;
     }
+    let unlock: (() => void) | undefined;
+    try {
+      unlock = options.lock?.();
+    } catch (error) {
+      notify(() => options.onError("退出前锁定失败", error));
+      return false;
+    }
     try {
       await finish();
       return true;
     } catch (error) {
+      try {
+        unlock?.();
+      } catch (unlockError) {
+        console.error("[lore:ui] exit unlock failed", unlockError);
+      }
       notify(() => options.onError(finishError, error));
       return false;
     }

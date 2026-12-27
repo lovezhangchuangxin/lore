@@ -37,14 +37,20 @@ apps/app/
   src-tauri/src/
     commands/           Tauri 命令：vault、library、data、mods 和独立 Android 验证包的 saf/
 crates/lore-core/src/
-  text/                 文本读写：mod.rs（读取与类型）、decode.rs（探测编码、解码）、write.rs（原子写）、head.rs（只读文件头取标题）
+  text/                 文本读写：mod.rs（读取与类型）、decode.rs（探测编码、解码）、write.rs（原子写）、write/（提交与版本校验）、head.rs（只读文件头取标题）
   path.rs               章节路径、中文数字与自然排序
+  ipc.rs                请求 / 回执与写入结果类型
 crates/lore-vault/src/
-  import/               导入：headings/（标题的行级解析与扫描）、book/（成书、分卷与拆分情况）、document.rs（导入为普通文档）、write.rs（落盘）、report.rs（源文件信息）、tests/
-  scan.rs               书库扫描
-  ops.rs                新建 / 改名 / 删除
+  import/               导入：headings/（标题的行级解析与扫描）、book/（成书、分卷与拆分情况）、document.rs（导入为普通文档）、write.rs（暂存、发布与校验）、report.rs（源文件信息）、tests/
+  scan.rs               书库扫描与嵌套 / 异常条目提示
+  mutation.rs           VaultMutation 统一提交入口、回执、锁与来源范围
+  ops.rs                新建 / 改名 / 删除与提交前检查；source.rs 来源快照与令牌
+  selection.rs          界面树条目 → SourceSelection 的校验
+  journal.rs / journal/ 申请、执行与核对跨位置改名计划（含 intent / evidence）
   migration.rs          关联数据的路径映射、目标冲突检查与重命名回滚
-  recovery.rs           独立恢复记录、回执核对与迁移前校验
+  recovery.rs / recovery/ 独立恢复记录、回执核对、目录清单与另存
+  paths/                路径解析、暂存、占用与快照工具
+  self_writes.rs / watch.rs  自身写入登记与防抖文件监听
   test_support.rs       单测共用的临时书库
 crates/lore-mods/src/   官方包读取、第三方包扫描与 tests.rs
 packages/kernel/src/
@@ -60,8 +66,12 @@ packages/ui/src/
     mobile/             移动端页面视图、列表行、编辑栏与底部 sheet
     ui/                 自建基础组件（UiIcon / UiButton / UiIconButton / UiMenu / UiSheet / PaneSeparator）
   styles/               主题 token 与 base / ui / desktop / mobile 样式
-  workbench/            状态、桌面布局、移动导航、动作、格式化与对应单测
+  workbench/            状态、桌面布局、移动导航、动作、来源选择、写前提醒、格式化与对应单测
   __tests__/            运行时单元测试
+packages/host/src/
+  bridge.ts             Tauri 宿主桥、打开帧解码与命令边界
+  protocol.ts / storage.ts / write-outcome.ts  请求回执、按书库绑定存储适配器、写入结果校验
+  generated/            ts-rs 生成类型（不手改）
 mods/<name>/src/        官方 Mod 源码
   __tests__/            单元测试
 ```

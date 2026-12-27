@@ -22,16 +22,22 @@ function cancel(): void {
   }
 }
 const dialog = ref<HTMLElement | null>(null);
-useModalFocus(dialog, () => {
-  if (!props.busy) {
-    emit("cancel");
-  }
-});
+useModalFocus(
+  dialog,
+  () => {
+    if (!props.busy) {
+      emit("cancel");
+    }
+  },
+  () => props.busy,
+);
 </script>
 
 <template>
   <div :class="sheet ? 'lore-mobile-sheet-backdrop' : 'lore-modal-backdrop'">
     <div
+      ref="dialog"
+      tabindex="-1"
       :class="sheet ? 'lore-mobile-sheet lore-sheet-form' : 'lore-modal'"
       role="dialog"
       aria-modal="true"

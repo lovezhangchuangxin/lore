@@ -10,13 +10,17 @@ use tauri::{
 use super::{journal, tree};
 mod operations;
 mod recovery;
+use journal::checkpoint::{CheckpointRead, CheckpointRevision, Opened};
 use journal::{Journal, center, portable, rename};
 use journal::{portable::Slot, record::SEGMENT};
 use lore_core::{
     SaveResult,
     text::{decode_text, sha256_hex},
 };
-use lore_vault::{FileKind, RecoveryInfo, VaultRegistration, VaultTree, register_tree_uri};
+use lore_vault::{
+    FileKind, SaveMode, SaveReceipt, VaultRegistration, VaultTree, WriteOutcome, register_tree_uri,
+    registered_tree_uri,
+};
 pub use operations::*;
 pub use recovery::*;
 use std::collections::HashMap;
@@ -27,7 +31,7 @@ use tauri::ipc::Response;
 
 struct Saf {
     handle: PluginHandle<Wry>,
-    kinds: Mutex<HashMap<(String, String), FileKind>>,
+    opened: Mutex<HashMap<(String, String), Opened>>,
     saves: Mutex<()>,
     backup: Mutex<Option<(String, Backup)>>,
     preview: Mutex<portable::Preview>,
@@ -45,7 +49,7 @@ pub fn plugin() -> TauriPlugin<Wry> {
             app.manage(Saf {
                 backup: Mutex::default(),
                 handle: api.register_android_plugin("app.lore.desktop", "SafPlugin")?,
-                kinds: Mutex::default(),
+                opened: Mutex::default(),
                 saves: Mutex::default(),
                 preview: Mutex::default(),
                 paths: Default::default(),
@@ -154,14 +158,6 @@ pub struct Library {
     pending: bool,
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Changed {
-    tree: Library,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rel_path: Option<String>,
-}
-
 fn scan(app: &AppHandle, uri: &str) -> Result<Library, CommandError> {
     // An unreadable intent blocks changes, but must not hide the inventory or the tree.
     let plan = rename::load(&data(app)?, uri);
@@ -216,6 +212,7 @@ fn read(
 }
 #[tauri::command]
 pub async fn open_file(
+    request_id: String,
     app: AppHandle,
     vault_path: String,
     rel_path: String,
@@ -227,12 +224,19 @@ pub async fn open_file(
         let (raw, kind, identity) = read(&app, &vault_path, &rel_path)?;
         // SAF ignores mtime. Compare the provider identity and the original bytes on save.
         let file = decode_text(&raw, 0);
-        app.state::<Saf>()
-            .kinds
-            .lock()
-            .unwrap()
-            .insert((vault_path, rel_path.clone()), kind);
+        let _paths = state.paths.write().unwrap();
+        let version = file.version();
+        let mut opened = state.opened.lock().unwrap();
+        let key = (vault_path, rel_path.clone());
+        if let Some(previous) = opened.get_mut(&key) {
+            previous.refresh(kind, identity.clone(), version);
+        } else {
+            opened.insert(key, Opened::new(kind, identity.clone(), version));
+        }
+        drop(opened);
+        drop(_paths);
         Ok(Response::new(commands::encode_frame(
+            request_id,
             &rel_path,
             kind,
             file,
@@ -243,48 +247,104 @@ pub async fn open_file(
     .map_err(commands::join_error)?
 }
 
-fn opened_kind(app: &AppHandle, uri: &str, rel: &str) -> Result<FileKind, CommandError> {
+fn opened(app: &AppHandle, uri: &str, rel: &str) -> Result<Opened, CommandError> {
     rename::guard(&data(app)?, uri, rel)?;
     app.state::<Saf>()
-        .kinds
+        .opened
         .lock()
         .unwrap()
         .get(&(uri.to_string(), rel.to_string()))
-        .copied()
-        .ok_or_else(|| CommandError::new("invalid-path", "请先打开文档"))
+        .cloned()
+        .ok_or_else(|| CommandError::new("conflict", "文档尚未打开或身份已变化，请重新打开。"))
 }
 
-fn journal(app: &AppHandle, uri: &str, rel: &str) -> Result<Journal, CommandError> {
-    Journal::new(&data(app)?, uri, rel, opened_kind(app, uri, rel)?)
+fn observe_revision(
+    state: &Saf,
+    uri: String,
+    rel: String,
+    source: &Journal,
+    revision: &CheckpointRevision,
+    baseline: &SaveResult,
+) {
+    // Callers own paths.write() from the lookup until the receipt is installed.
+    state
+        .opened
+        .lock()
+        .unwrap()
+        .get_mut(&(uri, rel))
+        .expect("opened path is locked")
+        .observe(source, revision.clone(), baseline);
+}
+
+fn outcome<T>(result: Result<T, CommandError>) -> WriteOutcome<T> {
+    match result {
+        Ok(value) => WriteOutcome::Committed { value },
+        Err(e)
+            if matches!(
+                e.code.as_str(),
+                "operation-uncertain" | "write-uncertain" | "internal" | "unconfirmed"
+            ) =>
+        {
+            WriteOutcome::Unconfirmed { message: e.message }
+        }
+        Err(e) => e.rejected(),
+    }
+}
+
+fn verify_registration(app: &AppHandle, uri: &str, id: &str) -> Result<(), CommandError> {
+    if registered_tree_uri(&data(app)?, uri)?.vault_id != id {
+        return Err(CommandError::new(
+            "conflict",
+            "书库身份已变化，请重新选择书库。",
+        ));
+    }
+    Ok(())
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Tauri injects app and receives a flat IPC payload.
 pub async fn save_file(
+    request: lore_core::ipc::Request,
     app: AppHandle,
     vault_path: String,
     rel_path: String,
     content: String,
-    overwrite: bool,
-    expected_hash: Option<String>,
+    vault_id: String,
+    mode: SaveMode,
     expected_identity: String,
-) -> Result<SaveResult, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+) -> lore_core::ipc::Reply<WriteOutcome<SaveReceipt>> {
+    let target = Some(rel_path.clone());
+    if let Err(error) = crate::commands::check_content(&request, &content) {
+        return request.reply(target, error.rejected());
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let (overwrite, baseline) = match mode {
+            SaveMode::Overwrite(version) => (true, version),
+            SaveMode::Checked(version) => (false, version),
+        };
         let state = app.state::<Saf>();
         let current;
         let request = {
             let _paths = state.paths.read().unwrap();
-            current = journal(&app, &vault_path, &rel_path)?;
-            current.prepare_save()?
+            let file = opened(&app, &vault_path, &rel_path)?;
+            current = Journal::bind(
+                &data(&app)?,
+                &vault_path,
+                &rel_path,
+                file.current_kind(&expected_identity)?,
+                &vault_id,
+                &expected_identity,
+                &baseline,
+            )?;
+            let request = current.prepare_save()?;
+            file.authorize_save(&request, overwrite)?;
+            request
         };
         // Never hold the path lock while waiting for the provider queue. A
         // structural change in that queue may have invalidated this document.
         let _guard = state.saves.lock().unwrap();
-        if opened_kind(&app, &vault_path, &rel_path)? != current.kind() {
-            return Err(CommandError::new(
-                "conflict",
-                "文档类型已变化，请重新打开。",
-            ));
-        }
+        verify_registration(&app, &vault_path, &vault_id)?;
+        opened(&app, &vault_path, &rel_path)?.authorize_save(&request, overwrite)?;
         let load = || {
             let (raw, kind, identity) =
                 read(&app, &vault_path, &rel_path).map_err(|err| match err.code.as_str() {
@@ -310,10 +370,10 @@ pub async fn save_file(
             &app,
             json!({"tree":vault_path,"rel":rel_path,"op":"space","minimum":2*content.len()+65536}),
         )?;
-        request.commit(
+        let receipt = request.commit(
             &content,
             overwrite,
-            expected_hash.as_deref(),
+            (!overwrite).then_some(baseline.hash.as_str()),
             load,
             |hash, text| {
                 let slot = Slot::new(&data(&app)?, SEGMENT)?;
@@ -325,59 +385,147 @@ pub async fn save_file(
                     "expected": hash, "identity": expected_identity,
                     "token": slot.token, "length": text.len(), "hash": sha256_hex(text.as_bytes())
                 });
+                verify_registration(&app, &vault_path, &vault_id)?;
                 access::<bool>(&app, args)?;
                 Ok(())
             },
-        )
+        )?;
+        let _paths = state.paths.write().unwrap();
+        if let Some(file) = state
+            .opened
+            .lock()
+            .unwrap()
+            .get_mut(&(vault_path, rel_path))
+        {
+            file.committed(&receipt.version);
+        }
+        Ok(receipt)
     })
     .await
-    .map_err(commands::join_error)?
+    .unwrap_or_else(|error| Err(commands::join_error(error)));
+    request.reply(target, outcome(result))
 }
 
 #[tauri::command]
 pub async fn read_recovery(
+    request: lore_core::ipc::Request,
     app: AppHandle,
     vault_path: String,
+    vault_id: String,
     rel_path: String,
-) -> Result<Option<RecoveryInfo>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Saf>();
-        let _paths = state.paths.read().unwrap();
-        journal(&app, &vault_path, &rel_path)?.read()
-    })
-    .await
-    .map_err(commands::join_error)?
-}
-
-#[tauri::command]
-pub async fn write_recovery(
-    app: AppHandle,
-    vault_path: String,
-    rel_path: String,
-    content: String,
-    preserve_previous: bool,
-) -> Result<(), CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Saf>();
-        let _paths = state.paths.write().unwrap();
-        journal(&app, &vault_path, &rel_path)?.write_draft(&content, preserve_previous)
-    })
-    .await
-    .map_err(commands::join_error)?
-}
-
-#[tauri::command]
-pub async fn clear_recovery(
-    app: AppHandle,
-    vault_path: String,
-    rel_path: String,
-) -> Result<bool, CommandError> {
+    provider_identity: String,
+    baseline: SaveResult,
+) -> Result<lore_core::ipc::Reply<CheckpointRead>, CommandError> {
+    let target = Some(rel_path.clone());
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Saf>();
         let _guard = state.saves.lock().unwrap();
         let _paths = state.paths.write().unwrap();
-        journal(&app, &vault_path, &rel_path)?.clear()
+        let file = opened(&app, &vault_path, &rel_path)?;
+        if file.current_version() != &baseline {
+            return Err(journal::checkpoint::conflict());
+        }
+        let current = Journal::bind(
+            &data(&app)?,
+            &vault_path,
+            &rel_path,
+            file.current_kind(&provider_identity)?,
+            &vault_id,
+            &provider_identity,
+            &baseline,
+        )?;
+        let result = current.read_checkpoint()?;
+        observe_revision(
+            &state,
+            vault_path,
+            rel_path,
+            &current,
+            &result.revision,
+            &baseline,
+        );
+        Ok(result)
     })
     .await
     .map_err(commands::join_error)?
+    .map(|value| request.reply(target, value))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // The public Tauri checkpoint contract is flat.
+pub async fn write_recovery(
+    request: lore_core::ipc::Request,
+    app: AppHandle,
+    vault_path: String,
+    vault_id: String,
+    rel_path: String,
+    content: String,
+    preserve_previous: bool,
+    provider_identity: String,
+    baseline: SaveResult,
+    revision: CheckpointRevision,
+) -> Result<lore_core::ipc::Reply<CheckpointRevision>, CommandError> {
+    let target = Some(rel_path.clone());
+    crate::commands::check_content(&request, &content)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Saf>();
+        let _paths = state.paths.write().unwrap();
+        let file = opened(&app, &vault_path, &rel_path)?;
+        let current = Journal::bind(
+            &data(&app)?,
+            &vault_path,
+            &rel_path,
+            file.draft_kind(&vault_id, &provider_identity, &revision, &baseline)?,
+            &vault_id,
+            &provider_identity,
+            &baseline,
+        )?;
+        let next = current.write_checkpoint(&revision, &content, preserve_previous)?;
+        observe_revision(&state, vault_path, rel_path, &current, &next, &baseline);
+        Ok(next)
+    })
+    .await
+    .map_err(commands::join_error)?
+    .map(|value| request.reply(target, value))
+}
+
+#[tauri::command]
+pub async fn clear_recovery(
+    request: lore_core::ipc::Request,
+    app: AppHandle,
+    vault_path: String,
+    vault_id: String,
+    rel_path: String,
+    provider_identity: String,
+    revision: CheckpointRevision,
+) -> Result<lore_core::ipc::Reply<bool>, CommandError> {
+    let target = Some(rel_path.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Saf>();
+        let _guard = state.saves.lock().unwrap();
+        let _paths = state.paths.write().unwrap();
+        let file = opened(&app, &vault_path, &rel_path)?;
+        let (kind, baseline) = file.clear_source(&vault_id, &provider_identity, &revision)?;
+        let current = Journal::bind(
+            &data(&app)?,
+            &vault_path,
+            &rel_path,
+            kind,
+            &vault_id,
+            &provider_identity,
+            baseline,
+        )?;
+        let cleared = current.clear_checkpoint(&revision)?;
+        observe_revision(
+            &state,
+            vault_path,
+            rel_path,
+            &current,
+            &CheckpointRevision::default(),
+            file.current_version(),
+        );
+        Ok(cleared)
+    })
+    .await
+    .map_err(commands::join_error)?
+    .map(|value| request.reply(target, value))
 }

@@ -35,15 +35,19 @@ fn open_frame_reports_chapter_and_document_kinds() {
     std::fs::create_dir_all(vault.join("示例书/设定")).unwrap();
     std::fs::write(vault.join(doc), "# 人物\n\n正文").unwrap();
 
-    let frame = open_frame(vault.to_str().unwrap(), rel).unwrap();
+    let frame = open_frame("test".into(), vault.to_str().unwrap(), rel).unwrap();
     let header_len = u32::from_le_bytes(frame[0..4].try_into().unwrap()) as usize;
     let meta: OpenChapterMeta = serde_json::from_slice(&frame[4..4 + header_len]).unwrap();
     assert_eq!(meta.rel_path, rel);
+    assert_eq!(meta.request_id, "test");
+    let body = &frame[4 + header_len..];
+    assert_eq!(meta.body_bytes, body.len());
+    assert_eq!(meta.body_hash, lore_core::text::sha256_hex(body));
     assert_eq!(meta.kind, "chapter");
     assert_eq!(meta.encoding, "UTF-8");
     assert_eq!(&frame[4 + header_len..], "# 初入\n\n正文".as_bytes());
 
-    let frame = open_frame(vault.to_str().unwrap(), doc).unwrap();
+    let frame = open_frame("test".into(), vault.to_str().unwrap(), doc).unwrap();
     let header_len = u32::from_le_bytes(frame[0..4].try_into().unwrap()) as usize;
     let meta: OpenChapterMeta = serde_json::from_slice(&frame[4..4 + header_len]).unwrap();
     assert_eq!(meta.kind, "document");

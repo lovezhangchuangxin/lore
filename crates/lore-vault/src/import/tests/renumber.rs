@@ -36,7 +36,7 @@ fn txt_import_corrects_a_mistyped_chapter_number_only_where_one_number_fits() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "莽荒").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "莽荒").unwrap();
     assert_eq!(
         loose(&root, "莽荒"),
         vec![
@@ -97,9 +97,9 @@ fn txt_import_corrects_a_mistyped_chapter_number_only_where_one_number_fits() {
         "第10章 甲\n正文一。\n第50章 乙\n正文二。\n第12章 丙\n正文三。\n",
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "阿拉伯").unwrap();
-    let book = result
-        .tree
+    let result = import_book_from_txt(&writer(&root), &file, "阿拉伯").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "阿拉伯")
@@ -125,9 +125,9 @@ fn txt_import_corrects_a_mistyped_chapter_number_only_where_one_number_fits() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "小号").unwrap();
-    let book = result
-        .tree
+    let result = import_book_from_txt(&writer(&root), &file, "小号").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "小号")
@@ -168,7 +168,7 @@ fn txt_import_leaves_signs_after_the_chapter_number_out_of_titles() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "标题").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "标题").unwrap();
     assert_eq!(
         loose(&root, "标题"),
         vec![
@@ -206,7 +206,7 @@ fn txt_import_leaves_signs_after_the_chapter_number_out_of_titles() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "附言").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "附言").unwrap();
     assert_eq!(
         loose(&root, "附言"),
         vec![

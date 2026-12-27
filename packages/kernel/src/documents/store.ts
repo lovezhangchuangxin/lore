@@ -5,35 +5,108 @@ import type {
   EditorViewKind,
 } from "@loreapp/mod-api";
 
-/** A document as read from or written to disk by the host. */
-export interface StoredDocument extends DocumentEncoding {
+/** The raw-byte version accepted by the editor, including its original encoding. */
+export interface DocumentVersion {
+  readonly mtimeMs: number;
+  readonly hash: string;
+  /** A local object clue. Atomic replacement can change it on every save. */
+  readonly fileKey?: string;
+}
+
+/** One open tab's accepted source before a structural change. */
+export interface DocumentSourceVersion {
+  readonly relPath: DocumentId;
+  readonly version: DocumentVersion;
+  readonly providerIdentity?: string;
+}
+
+/** A confirmed publication. Cleanup can fail independently of the disk version. */
+export interface DocumentSaveReceipt extends DocumentVersion {
+  readonly warning?: string | null;
+}
+
+export function versionOf({ mtimeMs, hash, fileKey }: DocumentVersion): DocumentVersion {
+  return { mtimeMs, hash, fileKey };
+}
+
+export function sameVersion(a: DocumentVersion, b: DocumentVersion): boolean {
+  return a.mtimeMs === b.mtimeMs && a.hash === b.hash && a.fileKey === b.fileKey;
+}
+
+export interface StoredDocument extends DocumentEncoding, DocumentVersion {
   readonly content: string;
   readonly kind: EditorViewKind;
   readonly providerIdentity?: string;
-  readonly mtimeMs: number;
-  readonly hash: string;
 }
 
-export interface SaveDocumentInput {
+/** A checked write always supplies both version fields. Overwrite approval is single-use. */
+export type SaveDocumentInput = {
   readonly relPath: DocumentId;
   readonly content: string;
-  /** An explicit overwrite only bypasses version checks on the same provider object. */
+  readonly fileKey?: string;
+  /** Explicit overwrite never waives the provider's object check. */
   readonly providerIdentity?: string;
-  /** `null` skips the on-disk change check and overwrites the file. */
-  readonly expectedMtimeMs: number | null;
-  /** `null` skips the content hash check (used with overwrite). */
-  readonly expectedHash: string | null;
-}
+} & (
+  | { readonly expectedMtimeMs: number; readonly expectedHash: string }
+  | {
+      readonly expectedMtimeMs: null;
+      readonly expectedHash: null;
+      /** Needed to distinguish this document's own draft when recreating a missing path. */
+      readonly baseline: DocumentVersion;
+    }
+);
 
-/** Recovery log returned by the host when opening a document. */
 export interface StoredRecovery {
   readonly token: string;
   readonly draft: DocumentRecovery;
+  readonly baseline: DocumentVersion;
 }
 
 export interface RecoveryRecords {
   readonly records: readonly StoredRecovery[];
   readonly warnings: readonly string[];
+}
+
+/** Each successful write creates an independent record. Only its receipt can release it. */
+export interface RecordRecoveryStore {
+  readonly kind: "records";
+  read(relPath: DocumentId): Promise<RecoveryRecords>;
+  write(relPath: DocumentId, content: string, baseline: DocumentVersion): Promise<string>;
+  clear(relPath: DocumentId, token: string): Promise<void>;
+}
+
+/** The draft and any pending provider operation are independent records. */
+export interface CheckpointRevision {
+  readonly draft: string | null;
+  readonly pending: string | null;
+}
+
+export interface CheckpointSource {
+  readonly relPath: DocumentId;
+  readonly providerIdentity: string;
+  readonly baseline: DocumentVersion;
+}
+
+/** A private checkpoint can contain a partial provider write and its original bytes. */
+export interface CheckpointRecoveryStore {
+  readonly kind: "checkpoint";
+  read(input: CheckpointSource): Promise<{
+    readonly draft: DocumentRecovery | null;
+    readonly warning: string | null;
+    readonly revision: CheckpointRevision;
+  }>;
+  write(
+    input: CheckpointSource & {
+      readonly content: string;
+      readonly preservePrevious: boolean;
+      readonly revision: CheckpointRevision;
+    },
+  ): Promise<CheckpointRevision>;
+  clear(input: {
+    readonly relPath: DocumentId;
+    readonly providerIdentity: string;
+    readonly revision: CheckpointRevision;
+  }): Promise<boolean>;
 }
 
 export type ExternalChangeKind = "modified" | "deleted";
@@ -45,15 +118,10 @@ export interface ExternalChange {
 
 /** File access for open documents; the shell adapts `@loreapp/host` to this. */
 export interface DocumentStore {
-  /** A recovered draft may predate an external version or a partial provider write. */
-  readonly requiresExplicitOverwrite?: boolean;
+  readonly recovery?: RecordRecoveryStore | CheckpointRecoveryStore;
   open(relPath: DocumentId): Promise<StoredDocument>;
-  save(input: SaveDocumentInput): Promise<{ readonly mtimeMs: number; readonly hash: string }>;
-  /** Optional recovery-log operations; absent in stores that do not support them. */
-  readRecovery?(relPath: DocumentId): Promise<RecoveryRecords>;
-  /** Archive the unresolved draft before publishing a replacement when requested. */
-  writeRecovery?(relPath: DocumentId, content: string, preservePrevious?: boolean): Promise<string>;
-  clearRecovery?(relPath: DocumentId, token: string | null): Promise<void>;
+  /** Resolve only for a confirmed commit. Lost or malformed replies reject with `unconfirmed`. */
+  save(input: SaveDocumentInput): Promise<DocumentSaveReceipt>;
 }
 
 /**
@@ -75,4 +143,18 @@ export function errorText(error: unknown): string {
   return typeof error === "object" && error !== null && "message" in error
     ? String(error.message)
     : String(error);
+}
+
+/** Only after dispatch. A prior preparation failure means nothing was sent. */
+export function isUnconfirmed(error: unknown): boolean {
+  return (
+    typeof error !== "object" ||
+    error === null ||
+    !("code" in error) ||
+    typeof error.code !== "string" ||
+    !error.code ||
+    hasCode(error, "unconfirmed") ||
+    hasCode(error, "unknown") ||
+    hasCode(error, "write-uncertain")
+  );
 }

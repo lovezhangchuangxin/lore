@@ -1,3 +1,5 @@
+import { pathBasename } from "./tree";
+
 import type {
   SafActions,
   BookSummary,
@@ -5,8 +7,6 @@ import type {
   DirectorySummary,
   DocumentSummary,
 } from "@loreapp/host";
-
-import { pathBasename } from "./tree";
 
 export type EntryKind = "book" | "volume" | "chapter" | "directory" | "document";
 
@@ -83,7 +83,9 @@ export function directoryTarget(directory: DirectorySummary): EntryTarget {
   };
 }
 
-export function documentTarget(document: DocumentSummary): EntryTarget {
+export function documentTarget(
+  document: Pick<DocumentSummary, "title" | "relPath" | "fileName">,
+): EntryTarget {
   return {
     kind: "document",
     relPath: document.relPath,
@@ -93,7 +95,14 @@ export function documentTarget(document: DocumentSummary): EntryTarget {
 }
 
 /** Prompt copy for renaming an entry from its action sheet. */
-export function renamePromptOptions(target: EntryTarget): PromptOptions {
+export function renamePromptOptions(target: EntryTarget, filename = false): PromptOptions {
+  if (filename)
+    return {
+      title: "重命名章节文件",
+      label: "文件名",
+      initial: pathBasename(target.relPath).replace(/\.md$/i, ""),
+      confirmLabel: "保存",
+    };
   if (target.kind === "chapter") {
     return {
       title: "修改章节标题",
@@ -134,16 +143,13 @@ export function deleteConfirmOptions(target: EntryTarget): ConfirmOptions {
 
 export interface EntryActionHandlers {
   prompt(options: PromptOptions, apply: (value: string) => Promise<boolean>): void;
-  deleteEntry(relPath: string): Promise<boolean>;
-  renameEntry(relPath: string, name: string): Promise<boolean>;
-  renameChapterTitle(relPath: string, title: string): Promise<boolean>;
   createVolume(bookRelPath: string, name: string): Promise<boolean>;
   createChapter(bookRelPath: string, title: string, volume: string | null): Promise<boolean>;
   createDirectory(parentRelPath: string | null, name: string): Promise<boolean>;
   createDocument(parentRelPath: string | null, title: string): Promise<boolean>;
   importDocumentInto(parentRelPath: string): Promise<void> | void;
   newChapterInBook(bookRelPath: string, volume: string | null): void;
-  renameTarget(target: EntryTarget): void;
+  renameTarget(target: EntryTarget, filename?: boolean): void;
   deleteTarget(target: EntryTarget): void;
 }
 
@@ -187,13 +193,7 @@ export function performEntryAction(
       handlers.renameTarget(target);
       return;
     case "rename-file":
-      if (target.kind === "chapter") {
-        const initial = pathBasename(target.relPath).replace(/\.md$/i, "");
-        handlers.prompt(
-          { title: "重命名章节文件", label: "文件名", initial, confirmLabel: "保存" },
-          (name) => handlers.renameEntry(target.relPath, name),
-        );
-      }
+      if (target.kind === "chapter") handlers.renameTarget(target, true);
       return;
     case "delete":
       handlers.deleteTarget(target);

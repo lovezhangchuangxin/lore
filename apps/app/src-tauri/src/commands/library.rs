@@ -2,25 +2,8 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "android")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use lore_vault as vault;
-use lore_vault::{CreateResult, ImportBookResult, ImportDocumentResult, RenameResult};
-
-use super::{CommandError, join_error};
-
-async fn run<T, F>(task: F) -> Result<T, CommandError>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, vault::VaultError> + Send + 'static,
-{
-    tauri::async_runtime::spawn_blocking(task)
-        .await
-        .map_err(join_error)?
-        .map_err(CommandError::from)
-}
-
-fn vault(vault_path: &str) -> PathBuf {
-    PathBuf::from(vault_path)
-}
+use super::{CommandError, write_task};
+use lore_vault::{MutationReceipt, VaultMutation, VaultWriter, WriteOutcome};
 
 /// Android's document picker returns `content://` URIs. Copy those bytes to a
 /// cache file the vault importer can read; desktop paths pass through.
@@ -59,7 +42,7 @@ fn materialize_import_source(
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let temp = base.join(format!(".lore-import-{}-{nanos}.{ext}", std::process::id()));
-    std::fs::write(&temp, bytes)
+    lore_core::text::write_bytes_new(&temp, &bytes)
         .map_err(|err| CommandError::new("io", format!("无法缓存所选文件：{err}")))?;
     Ok((temp.clone(), Some(temp)))
 }
@@ -74,122 +57,63 @@ fn materialize_import_source(
 }
 
 #[tauri::command]
-pub async fn create_book(vault_path: String, name: String) -> Result<CreateResult, CommandError> {
-    run(move || vault::create_book(Path::new(&vault_path), &name)).await
-}
-
-#[tauri::command]
-pub async fn create_volume(
-    vault_path: String,
-    book_rel_path: String,
-    name: String,
-) -> Result<CreateResult, CommandError> {
-    run(move || vault::create_volume(&vault(&vault_path), &book_rel_path, &name)).await
-}
-
-#[tauri::command]
-pub async fn create_chapter(
-    vault_path: String,
-    book_rel_path: String,
-    title: String,
-    volume: Option<String>,
-) -> Result<CreateResult, CommandError> {
-    run(move || {
-        vault::create_chapter(
-            &vault(&vault_path),
-            &book_rel_path,
-            &title,
-            volume.as_deref(),
-        )
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn create_directory(
-    vault_path: String,
-    parent_rel_path: Option<String>,
-    name: String,
-) -> Result<CreateResult, CommandError> {
-    run(move || vault::create_directory(&vault(&vault_path), parent_rel_path.as_deref(), &name))
-        .await
-}
-
-#[tauri::command]
-pub async fn create_document(
-    vault_path: String,
-    parent_rel_path: Option<String>,
-    title: String,
-) -> Result<CreateResult, CommandError> {
-    run(move || vault::create_document(&vault(&vault_path), parent_rel_path.as_deref(), &title))
-        .await
-}
-
-#[tauri::command]
-pub async fn rename_entry(
+pub async fn source_token(
     app: tauri::AppHandle,
     vault_path: String,
     vault_id: String,
-    rel_path: String,
-    new_name: String,
-) -> Result<RenameResult, CommandError> {
-    let data = super::data::app_data_dir(&app)?;
-    run(move || vault::rename_entry(&data, &vault(&vault_path), &vault_id, &rel_path, &new_name))
-        .await
+    selection: lore_vault::SourceSelection,
+    accepted: Vec<lore_vault::SourceVersion>,
+) -> Result<String, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data = super::data::app_data_dir(&app)?;
+        VaultWriter::new(&data, Path::new(&vault_path), &vault_id, &[])
+            .source_token(&selection, &accepted)
+            .map_err(Into::into)
+    })
+    .await
+    .map_err(super::join_error)?
 }
 
 #[tauri::command]
-pub async fn rename_chapter_title(
-    vault_path: String,
-    rel_path: String,
-    title: String,
-    expected: lore_core::SaveResult,
-) -> Result<lore_core::SaveResult, CommandError> {
-    run(move || vault::rename_chapter_title(&vault(&vault_path), &rel_path, &title, &expected))
-        .await
-}
-
-#[tauri::command]
-pub async fn delete_entry(vault_path: String, rel_path: String) -> Result<(), CommandError> {
-    run(move || vault::delete_entry(&vault(&vault_path), &rel_path)).await
-}
-
-#[tauri::command]
-pub async fn import_book_from_txt(
+pub async fn mutate_vault(
+    request: lore_core::ipc::Request,
     app: tauri::AppHandle,
     vault_path: String,
-    source_path: String,
-    name: String,
-) -> Result<ImportBookResult, CommandError> {
-    let (source, temp) = materialize_import_source(&app, &source_path, "book")?;
-    let result =
-        run(move || vault::import_book_from_txt(&vault(&vault_path), &source, &name)).await;
-    if let Some(temp) = temp {
-        let _ = std::fs::remove_file(temp);
-    }
-    result
-}
-
-#[tauri::command]
-pub async fn import_document(
-    app: tauri::AppHandle,
-    vault_path: String,
-    source_path: String,
-    parent_rel_path: Option<String>,
-    name: Option<String>,
-) -> Result<ImportDocumentResult, CommandError> {
-    let (source, temp) = materialize_import_source(&app, &source_path, "document")?;
-    let result = run(move || {
-        vault::import_document(
-            &vault(&vault_path),
-            &source,
-            parent_rel_path.as_deref(),
-            name.as_deref(),
-        )
+    vault_id: String,
+    mut change: VaultMutation,
+    open_paths: Vec<String>,
+) -> lore_core::ipc::Reply<WriteOutcome<MutationReceipt>> {
+    let target = None;
+    let result = write_task(move || {
+        let data = match super::data::app_data_dir(&app) {
+            Ok(data) => data,
+            Err(err) => return err.rejected(),
+        };
+        let source = match &mut change {
+            VaultMutation::ImportBook { source_path, .. } => Some((source_path, "book")),
+            VaultMutation::ImportDocument { source_path, .. } => Some((source_path, "document")),
+            _ => None,
+        };
+        let mut cache = None;
+        if let Some((source, kind)) = source {
+            match materialize_import_source(&app, source, kind) {
+                Ok((path, temp)) => {
+                    *source = path.to_string_lossy().into_owned();
+                    cache = temp;
+                }
+                Err(err) => return err.rejected(),
+            }
+        }
+        let mut result =
+            VaultWriter::new(&data, Path::new(&vault_path), &vault_id, &open_paths).apply(change);
+        if let Some(temp) = cache
+            && let Err(err) = std::fs::remove_file(temp)
+            && let Ok(receipt) = &mut result
+        {
+            receipt.warning = Some(format!("导入已完成，导入缓存清理失败：{err}"));
+        }
+        WriteOutcome::from(result)
     })
     .await;
-    if let Some(temp) = temp {
-        let _ = std::fs::remove_file(temp);
-    }
-    result
+    request.reply(target, result)
 }

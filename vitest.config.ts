@@ -7,6 +7,7 @@ export default defineConfig({
     environment: "happy-dom",
     include: [
       "packages/*/src/**/*.test.ts",
+      "packages/*/tests/**/*.test.ts",
       "apps/*/src/**/*.test.ts",
       "apps/*/scripts/**/*.test.ts",
       "mods/*/src/**/*.test.ts",

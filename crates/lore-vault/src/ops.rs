@@ -5,14 +5,18 @@ use lore_core::{SaveResult, chapter_location, read_text_file, write_text_atomic,
 
 use crate::error::VaultError;
 use crate::migration::{self, PathMove};
-use crate::model::{BookMeta, CreateResult, RenameResult, VaultTree};
+use crate::model::BookMeta;
+use crate::mutation::{MutationEffect, MutationReceipt, WriteScope};
 use crate::paths::{
-    CONTENT_DIR, LORE_DIR, canonical_root, child_path, clean_title, exists, is_real_dir,
+    CONTENT_DIR, LORE_DIR, book_data_exists, canonical_root, clean_title, exists, is_real_dir,
     is_real_file, resolve_dir, resolve_path, resolve_path_allow_missing_last, sanitize_stem,
-    strip_md_extension, trash_sibling, unique_child, validate_entry_name,
+    strip_md_extension, trash_sibling, validate_entry_name,
 };
-use crate::scan::{has_book_marker, scan_vault};
+use crate::scan::has_book_marker;
 use crate::self_writes::{SelfWrite, note_self_write};
+
+mod source;
+pub(crate) use source::{content_marker, source_token, verify};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
@@ -27,10 +31,6 @@ impl FileKind {
             FileKind::Document => "document",
         }
     }
-}
-
-fn scan(root: &Path) -> Result<VaultTree, VaultError> {
-    scan_vault(root)
 }
 
 /// Tell the watcher about an entry the app created, renamed or removed in its
@@ -78,20 +78,20 @@ pub fn resolve_content_path(root: &Path, rel: &str) -> Result<(PathBuf, FileKind
 #[ts(rename_all = "camelCase")]
 pub enum SaveMode {
     Checked(SaveResult),
-    Overwrite,
+    Overwrite(SaveResult),
 }
 
-pub fn save_content(
-    root: &Path,
+pub(crate) fn save_content(
+    scope: &WriteScope<'_>,
     rel: &str,
     text: &str,
     mode: SaveMode,
 ) -> Result<SaveResult, VaultError> {
-    let _guard = crate::mutation_lock();
-    let (path, parts) = resolve_path_allow_missing_last(root, rel).map_err(|err| match err {
-        VaultError::NotFound(_) => VaultError::Conflict("文件所在目录已被移动或删除。".into()),
-        other => other,
-    })?;
+    let (path, parts) =
+        resolve_path_allow_missing_last(&scope.root, rel).map_err(|err| match err {
+            VaultError::NotFound(_) => VaultError::Conflict("文件所在目录已被移动或删除。".into()),
+            other => other,
+        })?;
     if lore_core::md_stem(parts.last().expect("validated")).is_none() {
         return Err(VaultError::UnsupportedFormat(format!(
             "只能保存 Markdown 文件：{rel}"
@@ -101,8 +101,23 @@ pub fn save_content(
     // while staging, and never replace a file recreated during that interval.
     let expected = match mode {
         SaveMode::Checked(version) => Some(version),
-        SaveMode::Overwrite if path.try_exists()? => Some(read_text_file(&path)?.version()),
-        SaveMode::Overwrite => None,
+        SaveMode::Overwrite(baseline) => {
+            if !crate::recovery::valid_version(&baseline) {
+                return Err(VaultError::Conflict("覆盖缺少打开时的有效版本。".into()));
+            }
+            if path.try_exists()? {
+                let on_disk = read_text_file(&path)?.version();
+                if on_disk.file_key != baseline.file_key {
+                    return Err(VaultError::Conflict(
+                        "原位置已是另一文件，不能覆盖。请另存或重新打开核对。".into(),
+                    ));
+                }
+                Some(on_disk)
+            } else {
+                crate::recovery::verify_recreation(scope, rel, &baseline)?;
+                None
+            }
+        }
     };
     commit_content(&path, text, expected.as_ref())
 }
@@ -113,7 +128,7 @@ fn commit_content(
     expected: Option<&SaveResult>,
 ) -> Result<SaveResult, VaultError> {
     let result = match expected {
-        Some(version) => write_text_atomic(path, text, Some(version))?,
+        Some(version) => write_text_atomic(path, text, version)?,
         None => write_text_new(path, text).map_err(|error| match error {
             lore_core::CoreError::AlreadyExists(_) => {
                 VaultError::Conflict("文件已被重新创建，请核对后再保存。".into())
@@ -132,63 +147,31 @@ pub fn content_kind(root: &Path, rel: &str) -> Result<FileKind, VaultError> {
     resolve_content_path(root, rel).map(|(_, kind)| kind)
 }
 
-fn update_book_title(book_dir: &Path, title: &str) -> Result<(), VaultError> {
-    let path = book_dir.join(LORE_DIR).join("book.json");
-    let file = read_text_file(&path)?;
-    // A damaged or newer marker is not an empty book. Preserve it and roll back.
-    let mut meta = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&file.text)
-        .ok()
-        .filter(|map| !file.lossy && map.get("version").is_none_or(|v| v == 1))
-        .ok_or_else(|| {
-            VaultError::UnsupportedFormat("书籍标记损坏或版本不支持，已保留原件".into())
-        })?;
-    meta.insert("version".into(), 1.into());
-    meta.insert("title".into(), title.into());
-    let json = serde_json::to_string_pretty(&meta).map_err(std::io::Error::other)?;
-    write_text_atomic(&path, &format!("{json}\n"), Some(&file.version()))?;
-    Ok(())
-}
-
-pub fn create_book(root: &Path, name: &str) -> Result<CreateResult, VaultError> {
-    let guard = crate::mutation_lock();
-    let root = canonical_root(root)?;
+pub(crate) fn create_book(
+    scope: &WriteScope<'_>,
+    name: &str,
+) -> Result<MutationReceipt, VaultError> {
     let name = validate_entry_name(name)?;
-    let target = root.join(&name);
-    if exists(&target) {
-        return Err(VaultError::AlreadyExists(name));
-    }
-    let staging = crate::paths::staging_sibling(&target)?;
-    fs::create_dir(&staging)?;
-    let build = (|| -> Result<(), VaultError> {
-        fs::create_dir(staging.join(LORE_DIR))?;
-        fs::create_dir(staging.join(CONTENT_DIR))?;
-        let meta =
-            serde_json::to_string_pretty(&BookMeta::new(&name)).map_err(std::io::Error::other)?;
-        write_text_new(
-            &staging.join(LORE_DIR).join("book.json"),
-            &format!("{meta}\n"),
-        )?;
-        Ok(())
-    })();
-    if let Err(err) = build {
-        let _ = crate::paths::remove_path(&staging);
-        return Err(err);
-    }
-    if let Err(err) = migration::move_path(&staging, &target) {
-        let _ = crate::paths::remove_path(&staging);
-        return Err(err);
-    }
-    note_self_write(SelfWrite::Directory(&target));
-    drop(guard);
-    Ok(CreateResult {
-        tree: scan(&root)?,
-        rel_path: name,
-    })
+    let target = scope.vacant(&name, true)?;
+    crate::paths::staged(
+        &target,
+        |stage| {
+            let lore = stage.root().join(LORE_DIR);
+            stage.directory(&lore)?;
+            stage.directory(&stage.root().join(CONTENT_DIR))?;
+            let meta = serde_json::to_string_pretty(&BookMeta::new(&name))
+                .map_err(std::io::Error::other)?;
+            stage.write(&lore.join("book.json"), &format!("{meta}\n"))?;
+            Ok(())
+        },
+        || scope.vacant(&name, true),
+    )?;
+    Ok(MutationReceipt::created(name))
 }
 
 fn resolve_book(root: &Path, book_rel_path: &str) -> Result<(PathBuf, String), VaultError> {
     let (book, parts) = resolve_path(root, book_rel_path)?;
-    if parts.len() != 1 || !is_real_dir(&book) || !has_book_marker(&book) {
+    if parts.len() != 1 || !is_real_dir(&book) || !crate::scan::known_book(&book) {
         return Err(VaultError::InvalidPath(format!(
             "不是书目录：{book_rel_path}"
         )));
@@ -196,83 +179,90 @@ fn resolve_book(root: &Path, book_rel_path: &str) -> Result<(PathBuf, String), V
     Ok((book, parts[0].clone()))
 }
 
-pub fn create_volume(
-    root: &Path,
-    book_rel_path: &str,
-    name: &str,
-) -> Result<CreateResult, VaultError> {
-    let guard = crate::mutation_lock();
-    let real_root = canonical_root(root)?;
-    let (book, book_name) = resolve_book(&real_root, book_rel_path)?;
-    let name = validate_entry_name(name)?;
-    let name_for_error = name.clone();
-    let content = book.join(CONTENT_DIR);
-    if !is_real_dir(&content) {
-        fs::create_dir(&content)?;
-        note_entry(SelfWrite::Directory(&content));
-    }
-    let target = content.join(&name);
-    if exists(&target) {
-        return Err(VaultError::AlreadyExists(name_for_error));
-    }
-    fs::create_dir(&target)?;
-    note_entry(SelfWrite::Directory(&target));
-    drop(guard);
-    Ok(CreateResult {
-        tree: scan(&real_root)?,
-        rel_path: format!("{book_name}/{CONTENT_DIR}/{name}"),
-    })
-}
-
-pub fn create_chapter(
-    root: &Path,
-    book_rel_path: &str,
-    title: &str,
+// When 正文 is absent, publish it together with its first child. A refused
+// operation or process exit must not leave a half-created visible hierarchy.
+fn create_in_book(
+    scope: &WriteScope<'_>,
+    book: &str,
     volume: Option<&str>,
-) -> Result<CreateResult, VaultError> {
-    let guard = crate::mutation_lock();
-    let real_root = canonical_root(root)?;
-    let (book, book_name) = resolve_book(&real_root, book_rel_path)?;
-    let title = clean_title(title, "章节")?;
-    let content = book.join(CONTENT_DIR);
-    let (parent, parent_rel) = match volume {
-        Some(volume_name) => {
-            let volume_name = validate_entry_name(volume_name)?;
-            let dir = content.join(&volume_name);
-            if !is_real_dir(&dir) {
+    leaf: &str,
+    body: Option<&str>,
+) -> Result<MutationReceipt, VaultError> {
+    let (book_dir, book_name) = resolve_book(&scope.root, book)?;
+    let content = book_dir.join(CONTENT_DIR);
+    let parent = match volume {
+        Some(volume) => {
+            let volume = validate_entry_name(volume)?;
+            if !is_real_dir(&content) || !is_real_dir(&content.join(&volume)) {
                 return Err(VaultError::NotFound(format!(
-                    "卷不存在：{book_name}/{CONTENT_DIR}/{volume_name}"
+                    "卷不存在：{book_name}/{CONTENT_DIR}/{volume}"
                 )));
             }
-            let rel = format!("{book_name}/{CONTENT_DIR}/{volume_name}");
-            (dir, rel)
+            format!("{book_name}/{CONTENT_DIR}/{volume}")
         }
-        None => (content.clone(), format!("{book_name}/{CONTENT_DIR}")),
+        None => format!("{book_name}/{CONTENT_DIR}"),
     };
+    let rel = format!("{parent}/{leaf}");
+    let target = scope.vacant(&rel, body.is_none())?;
+    let hash = if is_real_dir(&content) {
+        match body {
+            Some(body) => Some(write_text_new(&target, body)?.hash),
+            None => {
+                fs::create_dir(&target)?;
+                None
+            }
+        }
+    } else {
+        let hash = crate::paths::staged(
+            &content,
+            |stage| {
+                let path = stage.root().join(leaf);
+                match body {
+                    Some(body) => Ok(Some(stage.write(&path, body)?)),
+                    None => {
+                        stage.directory(&path)?;
+                        Ok(None)
+                    }
+                }
+            },
+            || scope.vacant(&rel, body.is_none()),
+        )?;
+        note_self_write(SelfWrite::Directory(&book_dir));
+        hash
+    };
+    match hash {
+        Some(hash) => note_entry(SelfWrite::Content {
+            path: &target,
+            hash: &hash,
+        }),
+        None => note_entry(SelfWrite::Directory(&target)),
+    }
+    Ok(MutationReceipt::created(rel))
+}
+
+pub(crate) fn create_volume(
+    scope: &WriteScope<'_>,
+    book: &str,
+    name: &str,
+) -> Result<MutationReceipt, VaultError> {
+    create_in_book(scope, book, None, &validate_entry_name(name)?, None)
+}
+
+pub(crate) fn create_chapter(
+    scope: &WriteScope<'_>,
+    book: &str,
+    title: &str,
+    volume: Option<&str>,
+) -> Result<MutationReceipt, VaultError> {
+    let title = clean_title(title, "章节")?;
     let stem = sanitize_stem(&title, "未命名章节");
-    let file_name = format!("{stem}.md");
-    let target = parent.join(&file_name);
-    if exists(&target) {
-        return Err(VaultError::AlreadyExists(format!(
-            "{parent_rel}/{file_name}"
-        )));
-    }
-    // Only once the request is known to stand: a refusal must not leave a
-    // `正文` folder behind that the caller never got a tree for.
-    if !is_real_dir(&content) {
-        fs::create_dir(&content)?;
-        note_entry(SelfWrite::Directory(&content));
-    }
-    let saved = write_text_new(&target, &format!("# {title}\n"))?;
-    note_entry(SelfWrite::Content {
-        path: &target,
-        hash: &saved.hash,
-    });
-    drop(guard);
-    Ok(CreateResult {
-        tree: scan(&real_root)?,
-        rel_path: format!("{parent_rel}/{file_name}"),
-    })
+    create_in_book(
+        scope,
+        book,
+        volume,
+        &format!("{stem}.md"),
+        Some(&format!("# {title}\n")),
+    )
 }
 
 fn ensure_ordinary_parent(
@@ -280,11 +270,7 @@ fn ensure_ordinary_parent(
     parent_rel: Option<&str>,
 ) -> Result<(PathBuf, Vec<String>), VaultError> {
     let (parent, parts) = resolve_dir(root, parent_rel)?;
-    if !parts.is_empty()
-        && book_is_valid(root, &parts[0])
-        && parts.len() >= 2
-        && parts[1] == CONTENT_DIR
-    {
+    if parts.len() >= 2 && parts[1] == CONTENT_DIR && book_data_exists(&root.join(&parts[0]))? {
         return Err(VaultError::InvalidPath(
             "不能在正文的章节区域新建普通目录或文档".to_string(),
         ));
@@ -292,71 +278,79 @@ fn ensure_ordinary_parent(
     Ok((parent, parts))
 }
 
-pub fn create_directory(
-    root: &Path,
-    parent_rel: Option<&str>,
+pub(crate) fn create_directory(
+    scope: &WriteScope<'_>,
+    parent: Option<&str>,
     name: &str,
-) -> Result<CreateResult, VaultError> {
-    let guard = crate::mutation_lock();
-    let real_root = canonical_root(root)?;
+) -> Result<MutationReceipt, VaultError> {
     let name = validate_entry_name(name)?;
-    let (parent, parts) = ensure_ordinary_parent(&real_root, parent_rel)?;
-    let target = child_path(&parent, &name);
-    if exists(&target) {
-        return Err(VaultError::AlreadyExists(name));
+    let (_, mut parts) = ensure_ordinary_parent(&scope.root, parent)?;
+    if parts.len() == 1 && name == CONTENT_DIR && book_data_exists(&scope.root.join(&parts[0]))? {
+        return Err(VaultError::InvalidPath(
+            "请通过新建章节或卷创建正文目录。".into(),
+        ));
     }
+    parts.push(name);
+    let rel = parts.join("/");
+    let target = scope.vacant(&rel, true)?;
     fs::create_dir(&target)?;
     note_entry(SelfWrite::Directory(&target));
-    let mut rel_parts = parts;
-    rel_parts.push(name);
-    drop(guard);
-    Ok(CreateResult {
-        tree: scan(&real_root)?,
-        rel_path: rel_parts.join("/"),
-    })
+    Ok(MutationReceipt::created(rel))
 }
 
-pub fn create_document(
-    root: &Path,
-    parent_rel: Option<&str>,
+pub(crate) fn create_document(
+    scope: &WriteScope<'_>,
+    parent: Option<&str>,
     title: &str,
-) -> Result<CreateResult, VaultError> {
-    let guard = crate::mutation_lock();
-    let real_root = canonical_root(root)?;
+) -> Result<MutationReceipt, VaultError> {
     let title = clean_title(title, "文档")?;
-    let (parent, mut parts) = ensure_ordinary_parent(&real_root, parent_rel)?;
-    let stem = sanitize_stem(&title, "未命名文档");
-    let file_name = format!("{stem}.md");
-    let target = parent.join(&file_name);
-    if exists(&target) {
-        return Err(VaultError::AlreadyExists(format!(
-            "{}/{file_name}",
-            parts.join("/")
-        )));
-    }
-    let saved = write_text_new(&target, "")?;
-    note_entry(SelfWrite::Content {
-        path: &target,
-        hash: &saved.hash,
-    });
-    parts.push(file_name.clone());
-    drop(guard);
-    Ok(CreateResult {
-        tree: scan(&real_root)?,
-        rel_path: parts.join("/"),
-    })
+    publish_document(scope, parent, &title, false, "").map(MutationReceipt::created)
 }
 
-pub fn rename_entry(
-    app_data_dir: &Path,
-    root: &Path,
-    vault_id: &str,
+/// New, imported and recovered documents all reserve the exact same slots.
+pub(crate) fn publish_document(
+    scope: &WriteScope<'_>,
+    parent: Option<&str>,
+    title: &str,
+    automatic: bool,
+    content: &str,
+) -> Result<String, VaultError> {
+    let (_, mut parts) = ensure_ordinary_parent(&scope.root, parent)?;
+    let stem = sanitize_stem(title, "未命名文档");
+    for n in 1..=10_000 {
+        let leaf = if n == 1 {
+            format!("{stem}.md")
+        } else {
+            format!("{stem} ({n}).md")
+        };
+        parts.push(leaf);
+        let rel = parts.join("/");
+        parts.pop();
+        let target = match scope.vacant(&rel, false) {
+            Err(VaultError::AlreadyExists(_)) if automatic => continue,
+            checked => checked?,
+        };
+        let saved = write_text_new(&target, content)?;
+        note_entry(SelfWrite::Content {
+            path: &target,
+            hash: &saved.hash,
+        });
+        return Ok(rel);
+    }
+    Err(VaultError::AlreadyExists(format!(
+        "没有可用的导入名称：{stem}"
+    )))
+}
+
+pub(crate) fn rename_entry(
+    scope: &WriteScope<'_>,
     rel_path: &str,
     new_name: &str,
-) -> Result<RenameResult, VaultError> {
-    let _guard = crate::mutation_lock();
-    let real_root = canonical_root(root)?;
-    let (source, mut parts) = resolve_path(&real_root, rel_path)?;
+    expected: &str,
+) -> Result<MutationReceipt, VaultError> {
+    scope.protect(rel_path)?;
+    let real_root = &scope.root;
+    let (source, mut parts) = resolve_path(real_root, rel_path)?;
     let file_type = fs::symlink_metadata(&source)?.file_type();
     let name = if file_type.is_file() {
         if lore_core::md_stem(parts.last().expect("validated")).is_none() {
@@ -370,7 +364,7 @@ pub fn rename_entry(
         let name = validate_entry_name(new_name)?;
         if parts.len() == 2
             && (parts[1] == CONTENT_DIR || name == CONTENT_DIR)
-            && is_real_dir(&real_root.join(&parts[0]).join(LORE_DIR))
+            && book_data_exists(&real_root.join(&parts[0]))?
         {
             return Err(VaultError::InvalidPath(
                 "不能通过重命名更改正文目录".to_string(),
@@ -383,17 +377,21 @@ pub fn rename_entry(
         )));
     };
     if parts.last() == Some(&name) {
-        return Ok(RenameResult {
-            rel_path: rel_path.to_string(),
-        });
+        source::verify(scope, rel_path, expected)?;
+        return Ok(MutationReceipt::new(
+            rel_path.into(),
+            MutationEffect::Renamed,
+        ));
     }
     let entry = PathMove::sibling(source, &name)?;
-    let is_book = parts.len() == 1 && file_type.is_dir() && has_book_marker(&entry.from);
-    crate::config::registered_device(app_data_dir, &real_root, vault_id)?;
+    let is_book = parts.len() == 1 && file_type.is_dir() && book_data_exists(&entry.from)?;
+    let mut destination = parts.clone();
+    *destination.last_mut().expect("validated") = name.clone();
+    scope.protect(&destination.join("/"))?;
     let mut moves = crate::recovery::plan_rename(
-        app_data_dir,
-        &real_root,
-        vault_id,
+        scope.data,
+        real_root,
+        scope.id,
         &parts,
         &name,
         file_type.is_dir(),
@@ -403,11 +401,8 @@ pub fn rename_entry(
         from: source,
         to: target,
     } = moves.last().expect("entry move");
-    migration::apply(&moves, || {
-        if is_book {
-            update_book_title(target, &name)?;
-        }
-        Ok(())
+    let warning = crate::journal::apply(scope.data, real_root, scope.id, &moves, is_book, || {
+        source::verify(scope, rel_path, expected)
     })?;
     *parts.last_mut().expect("validated") = name;
     // Recorded only now: a book whose metadata could not be rewritten is put
@@ -423,24 +418,27 @@ pub fn rename_entry(
             hash: &file.hash,
         });
     }
-    Ok(RenameResult {
+    Ok(MutationReceipt {
         rel_path: parts.join("/"),
+        effect: MutationEffect::Renamed,
+        warning,
     })
 }
 
-pub fn rename_chapter_title(
-    root: &Path,
+pub(crate) fn rename_chapter_title(
+    scope: &WriteScope<'_>,
     rel_path: &str,
     title: &str,
     expected: &SaveResult,
 ) -> Result<SaveResult, VaultError> {
-    let _guard = crate::mutation_lock();
-    let real_root = canonical_root(root)?;
-    let (path, kind) = resolve_content_path(&real_root, rel_path).map_err(|err| match err {
+    scope.protect(rel_path)?;
+    let (path, kind) = resolve_content_path(&scope.root, rel_path).map_err(|err| match err {
         VaultError::NotFound(_) => VaultError::Conflict("章节已被移动或删除。".into()),
         other => other,
     })?;
-    if kind != FileKind::Chapter {
+    if kind != FileKind::Chapter
+        || content_marker(&scope.root, &crate::paths::validate_rel(rel_path)?)?.is_none()
+    {
         return Err(VaultError::InvalidPath(format!("不是章节：{rel_path}")));
     }
     let title = clean_title(title, "章节")?;
@@ -476,48 +474,46 @@ fn rewrite_chapter_title(text: &str, title: &str) -> String {
     }
 }
 
-pub fn delete_entry(root: &Path, rel_path: &str) -> Result<(), VaultError> {
-    let _guard = crate::mutation_lock();
-    let real_root = canonical_root(root)?;
-    let (source, parts) = resolve_path(&real_root, rel_path)?;
-    if parts.len() == 2 && book_is_valid(&real_root, &parts[0]) && parts[1] == CONTENT_DIR {
+pub(crate) fn delete_entry(
+    scope: &WriteScope<'_>,
+    rel_path: &str,
+    expected: &str,
+) -> Result<MutationReceipt, VaultError> {
+    scope.protect(rel_path)?;
+    let real_root = &scope.root;
+    let (source, parts) = resolve_path(real_root, rel_path)?;
+    if parts.len() == 2 && parts[1] == CONTENT_DIR && book_data_exists(&real_root.join(&parts[0]))?
+    {
         return Err(VaultError::InvalidPath("不能删除正文目录".to_string()));
     }
-    // Recursive removal of a book must not implicitly discard its drafts.
-    if parts.len() == 1 && is_real_dir(&source) && is_real_dir(&source.join(LORE_DIR)) {
-        let recovery = source.join(LORE_DIR).join("recovery");
-        match fs::symlink_metadata(&recovery) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err.into()),
-            Ok(meta) if meta.is_dir() && fs::read_dir(&recovery)?.next().is_none() => {}
-            Ok(_) => {
-                return Err(VaultError::Conflict(format!(
-                    "书内仍有恢复记录，删除前请先核对：{}",
-                    recovery.display()
-                )));
-            }
-        }
-    }
+    crate::recovery::check_deletion(scope, &parts, &source)?;
     let trash = trash_sibling(&source)?;
+    let reviewed = source::verify(scope, rel_path, expected)?;
     migration::move_path(&source, &trash)?;
+    #[cfg(test)]
+    tests::deletion::boundary(&trash, "claimed");
+    // An external writer may have changed the entry between inspection and
+    // claim. Preserve the entire claim if its identity cannot be proven.
+    let removal = crate::paths::Manifest::verified(&trash, &reviewed).map_err(|error| {
+        VaultError::Unconfirmed(format!(
+            "删除结果待核对，已停止清理。请检查 {} 和 {}（{error}）",
+            source.display(),
+            trash.display()
+        ))
+    })?;
     note_entry(SelfWrite::Removed(&source));
-    // The entry has already disappeared from its visible location. A cleanup
-    // failure leaves only an ignored hidden directory, never a half-deleted tree.
-    let _ = crate::paths::remove_path(&trash);
-    Ok(())
-}
-
-/// Helpers shared with import functions and tests.
-pub(crate) fn ordinary_parent_for_import(
-    root: &Path,
-    parent_rel: Option<&str>,
-) -> Result<(PathBuf, Vec<String>), VaultError> {
-    ensure_ordinary_parent(root, parent_rel)
-}
-
-pub(crate) fn unique_document_target(parent: &Path, title: &str) -> PathBuf {
-    let stem = sanitize_stem(title, "未命名文档");
-    unique_child(parent, &stem, ".md")
+    let mut receipt = MutationReceipt::new(rel_path.into(), MutationEffect::Deleted);
+    // Removal from the visible tree is the commit point. Never repeat that
+    // deletion because a hidden remnant could not be cleaned up.
+    #[cfg(test)]
+    tests::deletion::boundary(&trash, "verified");
+    if let Err(error) = removal.clean() {
+        receipt.warning = Some(format!(
+            "已删除，仍有残留文件，请核对 {}（{error}）",
+            trash.display()
+        ));
+    }
+    Ok(receipt)
 }
 
 #[cfg(test)]

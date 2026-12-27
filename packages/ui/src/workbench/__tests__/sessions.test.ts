@@ -76,7 +76,21 @@ describe("createSessionStore", () => {
   });
 
   it("ignores stored data that is not a map of sessions", () => {
-    const corrupt = ["null", "42", '"x"', "[1,2]", "{", JSON.stringify({ "/a": null })];
+    const corrupt = [
+      "null",
+      "42",
+      '"x"',
+      "[1,2]",
+      "{",
+      JSON.stringify({ "/a": null }),
+      ...[
+        { tabs: [42], activeId: null },
+        { tabs: ["../other.md"], activeId: null },
+        { tabs: ["doc.md"], activeId: "other.md" },
+        { tabs: ["doc.md"], activeId: null, future: 1 },
+        { tabs: ["doc.md", "doc.md"], activeId: null },
+      ].map((value) => JSON.stringify({ "/a": value })),
+    ];
     for (const raw of corrupt) {
       const storage = memoryStorage();
       storage.setItem("lore.sessions", raw);
@@ -84,7 +98,20 @@ describe("createSessionStore", () => {
       expect(sessions.get("/a")).toBeUndefined();
       expect(() => sessions.persist("/a", snapshot(["a/1.md"]))).not.toThrow();
       expect(sessions.get("/a")).toEqual({ tabs: ["a/1.md"], activeId: "a/1.md" });
+      expect(storage.getItem("lore.sessions")).toBe(raw);
     }
+  });
+
+  it("rechecks the on-disk cache and preserves other writers and unknown records", () => {
+    const storage = memoryStorage();
+    const first = createSessionStore(storage);
+    const second = createSessionStore(storage);
+    first.persist("/a", snapshot(["a.md"]));
+    second.persist("/b", snapshot(["b.md"]));
+    expect(createSessionStore(storage).get("/a")?.tabs).toEqual(["a.md"]);
+    storage.setItem("lore.sessions", "broken");
+    first.persist("/a", snapshot(["c.md"]));
+    expect(storage.getItem("lore.sessions")).toBe("broken");
   });
 
   it("keeps working when the storage rejects writes", () => {

@@ -54,30 +54,45 @@ fn join_error(err: tauri::Error) -> CommandError {
     CommandError::internal(format!("background task failed: {err}"))
 }
 
+/// A failed task join does not tell us how far the worker got. Only an
+/// explicit pre-publication error can be reported as a rejection.
+#[cfg(not(saf_spike))]
+async fn write_task<T: Send + 'static>(
+    task: impl FnOnce() -> lore_vault::WriteOutcome<T> + Send + 'static,
+) -> lore_vault::WriteOutcome<T> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .unwrap_or_else(|err| lore_vault::WriteOutcome::Unconfirmed {
+            message: join_error(err).message,
+        })
+}
+
+impl CommandError {
+    fn rejected<T>(self) -> lore_vault::WriteOutcome<T> {
+        lore_vault::WriteOutcome::Rejected {
+            code: self.code,
+            message: self.message,
+        }
+    }
+}
+
 fn encode_frame(
+    request_id: String,
     rel_path: &str,
     kind: lore_vault::FileKind,
     file: lore_core::TextFile,
     provider_identity: Option<String>,
 ) -> Result<Vec<u8>, CommandError> {
-    let meta = lore_core::OpenChapterMeta {
-        rel_path: rel_path.to_string(),
-        kind: kind.as_str().to_string(),
-        encoding: file.encoding,
-        newline: file.newline,
-        bom: file.bom,
-        lossy: file.lossy,
-        mtime_ms: file.mtime_ms,
-        hash: file.hash,
-        provider_identity,
-    };
-    let header = serde_json::to_vec(&meta)
-        .map_err(|err| CommandError::internal(format!("failed to encode header: {err}")))?;
-    let header_len = u32::try_from(header.len())
-        .map_err(|_| CommandError::internal("document header is too large"))?;
-    let mut frame = Vec::with_capacity(4 + header.len() + file.text.len());
-    frame.extend_from_slice(&header_len.to_le_bytes());
-    frame.extend_from_slice(&header);
-    frame.extend_from_slice(file.text.as_bytes());
-    Ok(frame)
+    lore_core::ipc::encode_frame(request_id, rel_path, kind.as_str(), file, provider_identity)
+        .map_err(|err| CommandError::internal(format!("failed to encode document: {err}")))
+}
+
+fn check_content(request: &lore_core::ipc::Request, content: &str) -> Result<(), CommandError> {
+    if !request.accepts(content) {
+        return Err(CommandError::new(
+            "protocol",
+            "提交正文与请求摘要不符，已停止写入。",
+        ));
+    }
+    Ok(())
 }

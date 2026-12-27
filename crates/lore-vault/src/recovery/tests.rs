@@ -1,14 +1,14 @@
 use super::*;
-use crate::{
-    SaveMode, create_book, delete_entry, register_vault, save_content, test_support::temp_vault,
-};
+use crate::ops::create_book;
+use crate::test_support::{draft, writer};
+use crate::{SaveMode, register_vault, test_support::temp_vault};
 use lore_core::read_text_file;
 
 fn cases(test: impl Fn(&Path, &Path, &str, &str, &Path)) {
     let root = temp_vault("drafts");
     let data = temp_vault("app");
     let id = register_vault(&data, &root).unwrap().vault_id;
-    create_book(&root, "书").unwrap();
+    create_book(&writer(&root).lock().unwrap(), "书").unwrap();
     for (rel, dir) in [
         ("书/正文/卷/稿.MD", root.join("书/.lore/recovery/卷/.稿.MD")),
         (
@@ -30,13 +30,79 @@ fn record_path(dir: &Path, token: &str) -> PathBuf {
 }
 
 #[test]
+fn discard_removes_only_confirmed_stale_drafts_and_releases_the_deleted_name() {
+    cases(|data, root, id, rel, dir| {
+        let writer = crate::VaultWriter::new(data, root, id, &[]);
+        let file = root.join(rel);
+        let baseline = read_text_file(&file).unwrap().version();
+        draft(data, root, id, rel, "旧稿").unwrap();
+        let matching = list_drafts(data, root, id).unwrap().entries.pop().unwrap();
+        assert_eq!(matching.state, DraftState::Matching);
+        let error = writer
+            .apply(crate::VaultMutation::DiscardDraft {
+                id: matching.id.clone(),
+                draft_rel_path: rel.into(),
+            })
+            .unwrap_err();
+        assert_eq!(error.code(), "conflict");
+        assert_eq!(list_drafts(data, root, id).unwrap().entries.len(), 1);
+
+        let next = writer
+            .save_content(rel, "新版", SaveMode::Checked(baseline))
+            .unwrap();
+        fs::remove_file(&file).unwrap();
+        let stale = list_drafts(data, root, id).unwrap().entries.pop().unwrap();
+        assert_eq!(stale.state, DraftState::Orphan);
+        assert_eq!(
+            writer
+                .save_content(rel, "重建", SaveMode::Overwrite(next.clone()))
+                .unwrap_err()
+                .code(),
+            "conflict"
+        );
+        let receipt = writer
+            .apply(crate::VaultMutation::DiscardDraft {
+                id: stale.id,
+                draft_rel_path: rel.into(),
+            })
+            .unwrap();
+        assert_eq!(receipt.rel_path, rel);
+        assert!(matches!(receipt.effect, crate::MutationEffect::Discarded));
+        assert!(!dir.exists());
+        writer
+            .save_content(rel, "重建", SaveMode::Overwrite(next))
+            .unwrap();
+        assert_eq!(read_text_file(&file).unwrap().text, "重建");
+        assert!(list_drafts(data, root, id).unwrap().entries.is_empty());
+    });
+    cases(|data, root, id, rel, dir| {
+        let unknown = dir.join(format!("{}.json", new_key()));
+        fs::create_dir_all(dir).unwrap();
+        fs::write(&unknown, br#"{"version":999,"content":"keep"}"#).unwrap();
+        let entry = list_drafts(data, root, id).unwrap().entries.pop().unwrap();
+        assert_eq!(entry.state, DraftState::Unknown);
+        let error = crate::VaultWriter::new(data, root, id, &[])
+            .apply(crate::VaultMutation::DiscardDraft {
+                id: entry.id,
+                draft_rel_path: rel.into(),
+            })
+            .unwrap_err();
+        assert_eq!(error.code(), "conflict");
+        assert_eq!(
+            fs::read(&unknown).unwrap(),
+            br#"{"version":999,"content":"keep"}"#
+        );
+    });
+}
+
+#[test]
 fn unreadable_and_deferred_drafts_survive_publication_save_and_reopen() {
     cases(|data, root, id, rel, dir| {
         let read = || read_recovery(data, root, id, rel).unwrap();
         let file = root.join(rel);
         let baseline = read_text_file(&file).unwrap().version();
         assert!(read().records.is_empty());
-        let earlier = write_recovery(data, root, id, rel, "稍后处理").unwrap();
+        let earlier = draft(data, root, id, rel, "稍后处理").unwrap();
         let path = record_path(dir, &earlier);
         let original = fs::read(&path).unwrap();
         let corrupt = dir.join(format!("{}.json", new_key()));
@@ -45,7 +111,7 @@ fn unreadable_and_deferred_drafts_survive_publication_save_and_reopen() {
         fs::write(&corrupt, [0xff, 0x00, 0x0a]).unwrap();
         fs::write(&future, raw).unwrap();
         assert_eq!(read().warnings.len(), 2);
-        let mine = write_recovery(data, root, id, rel, "新稿").unwrap();
+        let mine = draft(data, root, id, rel, "新稿").unwrap();
         assert_eq!(read().records.len(), 2);
         assert!(
             read()
@@ -53,7 +119,9 @@ fn unreadable_and_deferred_drafts_survive_publication_save_and_reopen() {
                 .iter()
                 .any(|r| r.token == mine && r.info.log.content == "新稿")
         );
-        save_content(root, rel, "新稿", SaveMode::Checked(baseline)).unwrap();
+        crate::VaultWriter::new(data, root, id, &[])
+            .save_content(rel, "新稿", SaveMode::Checked(baseline))
+            .unwrap();
         assert!(clear_recovery(data, root, id, rel, &mine).unwrap());
         assert!(!clear_recovery(data, root, id, rel, &mine).unwrap());
         let reopened = read();
@@ -65,7 +133,16 @@ fn unreadable_and_deferred_drafts_survive_publication_save_and_reopen() {
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(fs::read_to_string(file).unwrap(), "新稿");
         if rel.starts_with("书/") {
-            assert!(delete_entry(root, "书").is_err());
+            let writer = crate::VaultWriter::new(data, root, id, &[]);
+            let expected = writer.review("书", &[]).unwrap();
+            assert!(
+                writer
+                    .apply(crate::VaultMutation::Delete {
+                        rel_path: "书".into(),
+                        expected
+                    })
+                    .is_err()
+            );
         }
     });
 }
@@ -73,7 +150,7 @@ fn unreadable_and_deferred_drafts_survive_publication_save_and_reopen() {
 #[test]
 fn replaced_records_are_never_removed_by_stale_receipts() {
     cases(|data, root, id, rel, dir| {
-        let mine = write_recovery(data, root, id, rel, "本地").unwrap();
+        let mine = draft(data, root, id, rel, "本地").unwrap();
         let path = record_path(dir, &mine);
         let mut value: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -94,7 +171,7 @@ fn replaced_records_are_never_removed_by_stale_receipts() {
             .remove(0);
         assert!(record.info.from_other_device && record.info.stale);
         assert_ne!(record.token, mine);
-        let next = write_recovery(data, root, id, rel, "本地继续").unwrap();
+        let next = draft(data, root, id, rel, "本地继续").unwrap();
         assert!(clear_recovery(data, root, id, rel, &next).unwrap());
         assert_eq!(fs::read(&path).unwrap(), raw);
         // Even a metadata-only or whitespace change invalidates a read receipt.
@@ -116,9 +193,9 @@ fn replaced_records_are_never_removed_by_stale_receipts() {
 #[test]
 fn replacement_after_first_check_survives_under_its_original_name() {
     cases(|data, root, id, rel, dir| {
-        let mine = write_recovery(data, root, id, rel, "已保存").unwrap();
+        let mine = draft(data, root, id, rel, "已保存").unwrap();
         let path = record_path(dir, &mine);
-        let replacement = write_recovery(data, root, id, rel, "外部新稿").unwrap();
+        let replacement = draft(data, root, id, rel, "外部新稿").unwrap();
         let external = record_path(dir, &replacement);
         let original = fs::read(&external).unwrap();
         let target = resolve_target(data, root, id, rel).unwrap();
@@ -138,8 +215,8 @@ fn replacement_after_first_check_survives_under_its_original_name() {
 #[test]
 fn receipts_require_the_original_vault_path_and_record_even_for_identical_content() {
     cases(|data, root, id, rel, dir| {
-        let first = write_recovery(data, root, id, rel, "相同").unwrap();
-        let second = write_recovery(data, root, id, rel, "相同").unwrap();
+        let first = draft(data, root, id, rel, "相同").unwrap();
+        let second = draft(data, root, id, rel, "相同").unwrap();
         assert_ne!(first, second);
         let other = rel.replace('稿', "副本");
         let target = resolve_target(data, root, id, &other).unwrap();
@@ -153,7 +230,15 @@ fn receipts_require_the_original_vault_path_and_record_even_for_identical_conten
         assert!(clear_recovery(data, root, id, rel, "../bad:bad").is_err());
         if rel.starts_with("书/") {
             assert!(clear_recovery(data, root, "other", rel, &first).is_err());
-            fs::remove_file(root.join("书/.lore/book.json")).unwrap();
+            let marker = root.join("书/.lore/book.json");
+            let original = fs::read(&marker).unwrap();
+            fs::remove_file(&marker).unwrap();
+            let records = read_recovery(data, root, id, rel).unwrap();
+            assert_eq!(records.records.len(), 2);
+            assert!(records.records.iter().all(|entry| !entry.verified));
+            assert!(!records.warnings.is_empty());
+            assert!(clear_recovery(data, root, id, rel, &first).is_err());
+            fs::write(marker, original).unwrap();
         } else {
             assert!(read_recovery(data, root, "other", rel).is_err());
         }
@@ -183,29 +268,29 @@ fn rejects_unsafe_paths_and_vault_ids() {
         "",
     ] {
         assert!(
-            write_recovery(&data, &vault, &vault_id, bad, "坏").is_err(),
+            draft(&data, &vault, &vault_id, bad, "坏").is_err(),
             "should reject {bad:?}"
         );
     }
-    assert!(write_recovery(&data, &vault, &vault_id, "笔记.txt", "坏").is_err());
-    assert!(write_recovery(&data, &vault, "../坏", "安全.md", "坏").is_err());
-    assert!(write_recovery(&data, &vault, &vault_id, "安全.md", "好").is_ok());
+    assert!(draft(&data, &vault, &vault_id, "笔记.txt", "坏").is_err());
+    assert!(draft(&data, &vault, "../坏", "安全.md", "坏").is_err());
+    assert!(draft(&data, &vault, &vault_id, "安全.md", "好").is_ok());
 
     #[cfg(unix)]
     {
         let outside = temp_vault("safety-outside");
         let linked_dir = vault.join("链接");
         std::os::unix::fs::symlink(&outside, &linked_dir).unwrap();
-        let err = write_recovery(&data, &vault, &vault_id, "链接/x.md", "坏").unwrap_err();
+        let err = draft(&data, &vault, &vault_id, "链接/x.md", "坏").unwrap_err();
         assert!(matches!(err, VaultError::InvalidPath(_)));
 
         // A symlinked recovery directory inside a book is rejected too.
-        create_book(&vault, "书").unwrap();
+        create_book(&writer(&vault).lock().unwrap(), "书").unwrap();
         fs::write(vault.join("书/正文/第1章.md"), "正文").unwrap();
         let fake_recovery = outside.join("recovery");
         fs::create_dir_all(&fake_recovery).unwrap();
         std::os::unix::fs::symlink(&fake_recovery, vault.join("书/.lore/recovery")).unwrap();
-        let err = write_recovery(&data, &vault, &vault_id, "书/正文/第1章.md", "坏").unwrap_err();
+        let err = draft(&data, &vault, &vault_id, "书/正文/第1章.md", "坏").unwrap_err();
         assert!(matches!(err, VaultError::InvalidPath(_)));
         fs::remove_dir_all(outside).unwrap();
     }

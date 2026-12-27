@@ -2,15 +2,7 @@
 import type { NewlineKind } from "./NewlineKind";
 
 /**
- * Metadata that precedes the raw UTF-8 chapter text in the binary response
- * of `open_chapter`.
+ * Metadata preceding the decoded UTF-8 body. The disk hash is over the
+ * original bytes, which may use a different encoding or line endings.
  */
-export type OpenChapterMeta = { relPath: string, 
-/**
- * "chapter" or "document", classified from the file path by the vault.
- */
-kind: string, encoding: string, newline: NewlineKind, bom: boolean, 
-/**
- * True when decoding lost bytes or produced NUL/replacement characters.
- */
-lossy: boolean, mtimeMs: number, hash: string, providerIdentity?: string, };
+export type OpenChapterMeta = { requestId: string, relPath: string, kind: string, encoding: string, newline: NewlineKind, bom: boolean, lossy: boolean, mtimeMs: number, hash: string, bodyBytes: number, bodyHash: string, fileKey?: string, providerIdentity?: string, };

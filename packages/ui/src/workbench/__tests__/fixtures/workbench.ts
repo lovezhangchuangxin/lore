@@ -1,6 +1,16 @@
 import { vi } from "vitest";
 
-import type { HostBridge, VaultChangedEvent, VaultTree } from "@loreapp/host";
+import {
+  createHostBridge,
+  type DraftRecords,
+  type MutationReceipt,
+  type MutationEffect,
+  type WriteOutcome,
+  type VaultStorage,
+  type HostBridge,
+  type VaultChangedEvent,
+  type VaultTree,
+} from "@loreapp/host";
 import { Kernel } from "@loreapp/kernel";
 
 import type { WorkbenchRuntime } from "../../../runtime";
@@ -11,15 +21,18 @@ export const CHAPTER_B = "示例书/正文/第2章 雨夜.md";
 export const TREE = {
   books: [
     {
+      entryKey: "3".repeat(64),
       name: "示例书",
       relPath: "示例书",
       chapters: [
         {
+          entryKey: "1".repeat(64),
           title: "第1章 初入",
           relPath: CHAPTER_A,
           fileName: "第1章 初入.md",
         },
         {
+          entryKey: "2".repeat(64),
           title: "第2章 雨夜",
           relPath: CHAPTER_B,
           fileName: "第2章 雨夜.md",
@@ -87,6 +100,16 @@ interface BridgeOptions {
   ) => Promise<{ tree: VaultTree; relPath: string }>;
 }
 
+export const sourceToken = "a".repeat(64);
+
+export function committed(relPath: string, effect: MutationEffect): WriteOutcome<MutationReceipt> {
+  return { status: "committed", value: { relPath, effect, warning: null } };
+}
+
+export function rejected(message: string, code = "io"): WriteOutcome<MutationReceipt> {
+  return { status: "rejected", code, message };
+}
+
 export function createBridge(options: BridgeOptions = {}) {
   let handler: ((event: VaultChangedEvent) => void) | null = null;
   let nextPath: string | null = null;
@@ -141,26 +164,74 @@ export function createBridge(options: BridgeOptions = {}) {
         }
       };
     },
-    async createChapter(
-      _vaultPath: string,
-      bookRelPath: string,
-      title: string,
-      volume: string | null,
-    ) {
-      if (!options.createChapter) {
-        throw new Error("测试桥没有配置 createChapter");
-      }
-      return options.createChapter(bookRelPath, title, volume);
+    bindVault(vaultPath: string, vaultId: string): VaultStorage {
+      const { affectedPaths, recovery } = createHostBridge().bindVault(vaultPath, vaultId);
+      return {
+        async open(relPath) {
+          const opened = await storage.open(relPath);
+          if (recovery.kind === "checkpoint") opened.meta.providerIdentity = "d".repeat(64);
+          return opened;
+        },
+        save: (input) => storage.save(input),
+        sourceToken: (selection, accepted) => storage.sourceToken(selection, accepted),
+        mutate: (change, paths) => storage.mutate(change, paths),
+        affectedPaths,
+        recovery:
+          recovery.kind === "checkpoint"
+            ? {
+                kind: "checkpoint",
+                async read() {
+                  return { info: null, warning: null, revision: { draft: null, pending: null } };
+                },
+                async write({ relPath, revision }) {
+                  calls.recoveryWrites.push({ vaultPath, vaultId, relPath });
+                  return {
+                    draft: calls.recoveryWrites.length.toString(16).padStart(64, "0"),
+                    pending: revision.pending,
+                  };
+                },
+                async clear() {
+                  return false;
+                },
+              }
+            : {
+                ...recovery,
+                async read() {
+                  return { records: [], warnings: [] };
+                },
+                async pendingRename() {
+                  return null;
+                },
+                async write(relPath: string) {
+                  calls.recoveryWrites.push({ vaultPath, vaultId, relPath });
+                  if (options.registerError) throw options.registerError;
+                  return String(calls.recoveryWrites.length);
+                },
+                clear: (path: string, token: string) => storage.clear(path, token),
+              },
+      };
     },
-    async openFile(_vaultPath: string, relPath: string) {
+  } as unknown as HostBridge;
+  const storage: Pick<VaultStorage, "open" | "save" | "sourceToken" | "mutate"> &
+    Pick<DraftRecords, "clear"> = {
+    async sourceToken() {
+      return sourceToken;
+    },
+    async mutate(change) {
+      if (change.kind !== "createChapter" || !options.createChapter)
+        throw new Error("测试桥未配置写入");
+      const result = await options.createChapter(change.bookRelPath, change.title, change.volume);
+      return committed(result.relPath, { kind: "created" });
+    },
+    async open(relPath) {
       calls.opened += 1;
       const content = files.get(relPath) ?? `内容：${relPath}`;
       return {
         meta: {
           relPath,
-          kind: "chapter" as const,
+          kind: "chapter",
           encoding: "UTF-8",
-          newline: "lf" as const,
+          newline: "lf",
           bom: false,
           lossy: false,
           mtimeMs: 1000,
@@ -169,24 +240,18 @@ export function createBridge(options: BridgeOptions = {}) {
         content,
       };
     },
-    async saveFile(input: { relPath: string; content: string }) {
+    async save(input) {
       files.set(input.relPath, input.content);
-      return { mtimeMs: 2000, hash: `hash:${input.content}` };
+      return { version: { mtimeMs: 2000, hash: `hash:${input.content}` }, warning: null };
     },
-    async readRecovery() {
-      return { records: [], warnings: [] };
-    },
-    async writeRecovery(vaultPath: string, vaultId: string, relPath: string) {
-      calls.recoveryWrites.push({ vaultPath, vaultId, relPath });
-      if (options.registerError) throw options.registerError;
-      return String(calls.recoveryWrites.length);
-    },
-    async clearRecovery() {
+    async clear() {
       return false;
     },
-  } as unknown as HostBridge;
+  };
+
   return {
     bridge,
+    storage,
     calls,
     files,
     setPicker(path: string | null) {

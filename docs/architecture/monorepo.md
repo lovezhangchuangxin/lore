@@ -83,8 +83,8 @@ lore/
 1. 已完成（2026-12-22）：根配置（`package.json`、`pnpm-workspace.yaml`、`tsconfig.base.json`、`Cargo.toml`、oxlint / oxfmt、依赖边界检查）。
 2. 已完成空窗口验证（2026-12-22）：macOS `pnpm dev` 窗口；Android 工程已初始化，debug APK 在模拟器（Android 16 / System WebView 133）渲染欢迎页。Android 真机验证并入首轮真机验证。
 3. 已完成最小流程（2026-12-22）：`host`、`editor-kernel`、`ui` 打通“打开并编辑一章”（扫描、打开、编辑、2 秒自动保存、编码转换提示）；浏览器端用模拟 Tauri IPC 验证，记录见 [脚手架平台冒烟](../development/spikes/2026-12-22-scaffold.md)。首轮真机输入法验证见 [2026-12-23-ime.md](../development/spikes/2026-12-23-ime.md)，性能验证按 ADR-0010 推迟。
-4. 已完成（2026-12-23，真机输入法回归待做）：`kernel` / `mod-api` / `ui-slots` / `ui-renderer-vue` / `mod-build`、PC 与移动端外壳、官方 Mod `@loreapp/mod-word-count` 的动态加载，事件辅助 / 监听器隔离 / `commands` 服务（[frontend.md](frontend.md)、[mod-system.md](mod-system.md)、[2026-12-23-mod-loader.md](../development/spikes/2026-12-23-mod-loader.md)）；`documents` / `editor` 内核服务、单视图 + 每文档 `EditorState`、`@loreapp/mod-dialogue`（[ADR-0012](../adr/0012-kernel-document-editor-services.md)、[2026-12-23-editor-services.md](../development/spikes/2026-12-23-editor-services.md)）。
-5. 未开始：下一步见 [development/README.md](../development/README.md) 的“下一步”，之后按 `architecture/` 的待写文档推进。
+4. 已完成（2026-12-23 起）：Mod 共享模块表、加载器、热重载与原版模式；`documents` / `editor` 内核服务与单视图 + 每文档 `EditorState`；基础文件操作、TXT / Markdown 单文件导入与普通文档基础编辑；应用配置与书库 ID、恢复日志、冲突检测、文件监听、跨位置改名计划；统一提交回执、来源确认、草稿保全与扫描提示（[ADR-0017](../adr/0017-vault-mutation-evidence-and-draft-safety.md)）；Android SAF 独立验证包与真机 / 独立 macOS 抽查。验证记录见 [development/spikes/README.md](../development/spikes/README.md)。
+5. 后续：下一步与尚未实现的完整 Markdown 文档视图、高亮 / 快照、导出、冲突合并、搜索索引等见 [development/README.md](../development/README.md) 的“下一步”，新增架构文档按 `architecture/` 的待写清单推进。
 
 ## 接口契约
 

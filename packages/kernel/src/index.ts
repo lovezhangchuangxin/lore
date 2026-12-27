@@ -21,7 +21,14 @@ export {
   type FlushResult,
 } from "./documents/service";
 export type {
+  CheckpointRecoveryStore,
+  CheckpointRevision,
+  CheckpointSource,
   DocumentStore,
+  DocumentSaveReceipt,
+  DocumentSourceVersion,
+  DocumentVersion,
+  RecordRecoveryStore,
   ExternalChange,
   ExternalChangeGuard,
   SaveDocumentInput,

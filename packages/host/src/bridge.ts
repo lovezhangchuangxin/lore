@@ -4,16 +4,10 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 
+import { digest } from "./protocol";
 import { HostError, toHostError } from "./errors";
-import type { CreateResult } from "./generated/CreateResult";
-import type { ImportBookResult } from "./generated/ImportBookResult";
-import type { ImportDocumentResult } from "./generated/ImportDocumentResult";
+import { bindStorage, type VaultStorage } from "./storage";
 import type { OpenChapterMeta } from "./generated/OpenChapterMeta";
-import type { RecoveryInfo } from "./generated/RecoveryInfo";
-import type { RenameResult } from "./generated/RenameResult";
-import type { SaveMode } from "./generated/SaveMode";
-import type { RecoverySet } from "./generated/RecoverySet";
-import type { SaveResult } from "./generated/SaveResult";
 import type { VaultChangedEvent } from "./generated/VaultChangedEvent";
 import type { VaultRegistration } from "./generated/VaultRegistration";
 import type { VaultTree as ScannedTree } from "./generated/VaultTree";
@@ -23,20 +17,10 @@ export type SafActions = Readonly<Record<string, readonly string[]>>;
 export type VaultTree = ScannedTree & { safActions?: SafActions; safPending?: boolean };
 
 export interface OpenedDocument {
-  meta: OpenChapterMeta & { kind: "chapter" | "document" };
+  meta: Omit<OpenChapterMeta, "requestId" | "bodyHash" | "bodyBytes"> & {
+    kind: "chapter" | "document";
+  };
   content: string;
-}
-
-export interface SaveFileInput {
-  vaultPath: string;
-  relPath: string;
-  content: string;
-  /** The SAF object the editor accepted on open or reload, even for explicit overwrites. */
-  providerIdentity?: string;
-  /** Both baseline fields must be null for an explicit overwrite. */
-  expectedMtimeMs: number | null;
-  /** Hash of the raw bytes last opened or saved. */
-  expectedHash: string | null;
 }
 
 export type ImportSourceKind = "book" | "document";
@@ -124,67 +108,14 @@ export interface HostBridge {
   pickVaultFolder(): Promise<string | null>;
   scanVault(vaultPath: string): Promise<VaultTree>;
   pickImportFile(kind: ImportSourceKind): Promise<string | null>;
-  openFile(vaultPath: string, relPath: string): Promise<OpenedDocument>;
-  saveFile(input: SaveFileInput): Promise<SaveResult>;
+  bindVault(vaultPath: string, vaultId: string): VaultStorage;
   /** Register the vault in the app config and return its stable ID and device identity. */
   registerVault(vaultPath: string): Promise<VaultRegistration>;
-  readRecovery(vaultPath: string, vaultId: string, relPath: string): Promise<RecoverySet>;
-  writeRecovery(
-    vaultPath: string,
-    vaultId: string,
-    relPath: string,
-    content: string,
-    preservePrevious?: boolean,
-  ): Promise<string>;
-  clearRecovery(
-    vaultPath: string,
-    vaultId: string,
-    relPath: string,
-    token: string | null,
-  ): Promise<boolean>;
   /** Start (or replace) the desktop vault watcher. */
   startWatching(vaultPath: string): Promise<void>;
   stopWatching(): Promise<void>;
   /** Resolves once the event listener is ready, before starting the Rust watcher. */
   onVaultChanged(handler: (event: VaultChangedEvent) => void): Promise<() => void>;
-  createBook(vaultPath: string, name: string): Promise<CreateResult>;
-  createVolume(vaultPath: string, bookRelPath: string, name: string): Promise<CreateResult>;
-  createChapter(
-    vaultPath: string,
-    bookRelPath: string,
-    title: string,
-    volume: string | null,
-  ): Promise<CreateResult>;
-  createDirectory(
-    vaultPath: string,
-    parentRelPath: string | null,
-    name: string,
-  ): Promise<CreateResult>;
-  createDocument(
-    vaultPath: string,
-    parentRelPath: string | null,
-    title: string,
-  ): Promise<CreateResult>;
-  renameEntry(
-    vaultPath: string,
-    vaultId: string,
-    relPath: string,
-    newName: string,
-  ): Promise<RenameResult & { tree?: VaultTree }>;
-  renameChapterTitle(
-    vaultPath: string,
-    relPath: string,
-    title: string,
-    expected: SaveResult,
-  ): Promise<SaveResult>;
-  deleteEntry(vaultPath: string, relPath: string): Promise<void>;
-  importBookFromTxt(vaultPath: string, sourcePath: string, name: string): Promise<ImportBookResult>;
-  importDocument(
-    vaultPath: string,
-    sourcePath: string,
-    parentRelPath: string | null,
-    name: string | null,
-  ): Promise<ImportDocumentResult>;
   listMods(): Promise<HostModCatalog>;
   readModFile(
     modId: string,
@@ -215,12 +146,20 @@ function frameBytes(data: ArrayBuffer | Uint8Array | number[]): ArrayBuffer {
   if (ArrayBuffer.isView(data)) {
     return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
   }
+  if (
+    !Array.isArray(data) ||
+    !data.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+  )
+    throw new HostError("protocol", "invalid document bytes");
   const bytes = new Uint8Array(data);
   return bytes.buffer;
 }
 
 /** Decode the binary frame returned by the `open_file` command. */
-export function decodeOpenChapterFrame(data: ArrayBuffer | Uint8Array | number[]): OpenedDocument {
+export function decodeOpenChapterFrame(
+  data: ArrayBuffer | Uint8Array | number[],
+  requestId: string,
+): OpenedDocument {
   const buffer = frameBytes(data);
   if (buffer.byteLength < 4) {
     throw new HostError("protocol", "chapter response is truncated");
@@ -258,8 +197,21 @@ export function decodeOpenChapterFrame(data: ArrayBuffer | Uint8Array | number[]
   ) {
     throw new HostError("protocol", "invalid chapter header: missing or invalid fields");
   }
-  const meta = header as unknown as OpenChapterMeta & { kind: "chapter" | "document" };
+  const {
+    requestId: original,
+    bodyHash,
+    bodyBytes,
+    ...meta
+  } = header as unknown as OpenChapterMeta & { kind: "chapter" | "document" };
   const contentBytes = new Uint8Array(buffer, 4 + headerLength);
+  if (
+    !requestId ||
+    original !== requestId ||
+    bodyBytes !== contentBytes.length ||
+    bodyHash !== digest(contentBytes)
+  ) {
+    throw new HostError("protocol", "正文响应与本次请求不符或内容不完整，已停止打开。");
+  }
   try {
     return { meta, content: decoder.decode(contentBytes) };
   } catch {
@@ -378,96 +330,15 @@ export function createHostBridge(): HostBridge {
       }
     },
 
-    async openFile(vaultPath, relPath) {
-      const data = await call<ArrayBuffer | Uint8Array | number[]>("open_file", {
-        vaultPath,
-        relPath,
-      });
-      const document = decodeOpenChapterFrame(data);
-      if (document.meta.relPath !== relPath) {
-        throw new HostError("protocol", "返回的文档路径与请求不匹配，已停止打开。");
-      }
-      if (vaultPath.startsWith("content://") && !document.meta.providerIdentity) {
-        throw new HostError("protocol", "文件缺少提供方身份，已停止打开。");
-      }
-      return document;
+    bindVault(vaultPath, vaultId) {
+      return bindStorage(call, decodeOpenChapterFrame, vaultPath, vaultId);
     },
 
-    async saveFile(input) {
-      const saf = input.vaultPath.startsWith("content://");
-      if (saf && !input.providerIdentity) {
-        throw new HostError("conflict", "无法确认原文件身份，已停止写入。");
-      }
-      const { expectedMtimeMs, expectedHash } = input;
-      let mode: SaveMode;
-      if (expectedMtimeMs === null && expectedHash === null) mode = "overwrite";
-      else if (expectedMtimeMs !== null && Number.isSafeInteger(expectedMtimeMs) && expectedHash)
-        mode = { checked: { mtimeMs: expectedMtimeMs, hash: expectedHash } };
-      else throw new HostError("protocol", "保存基线不完整，已停止写入。");
-      const saved = await call<SaveResult>("save_file", {
-        vaultPath: input.vaultPath,
-        relPath: input.relPath,
-        content: input.content,
-        ...(saf
-          ? {
-              expectedIdentity: input.providerIdentity,
-              overwrite: mode === "overwrite",
-              expectedHash,
-            }
-          : { mode }),
-      });
-      if (!Number.isSafeInteger(saved?.mtimeMs) || typeof saved.hash !== "string" || !saved.hash) {
-        throw new HostError("write-uncertain", "保存回执不完整，请先核对磁盘内容。");
-      }
-      return saved;
-    },
-
-    registerVault(vaultPath) {
-      return call<VaultRegistration>("register_vault", { vaultPath });
-    },
-
-    async readRecovery(vaultPath, vaultId, relPath) {
-      const args = { vaultPath, vaultId, relPath };
-      let result: RecoverySet;
-      if (vaultPath.startsWith("content://")) {
-        const info = await call<RecoveryInfo | null>("read_recovery", args);
-        result = { records: info === null ? [] : [{ token: "saf", info }], warnings: [] };
-      } else result = await call<RecoverySet>("read_recovery", args);
-      if (
-        !Array.isArray(result?.records) ||
-        !Array.isArray(result.warnings) ||
-        result.warnings.some((warning) => typeof warning !== "string") ||
-        result.records.some(
-          (entry) =>
-            typeof entry?.token !== "string" ||
-            !entry.token ||
-            entry.info?.log?.relPath !== relPath ||
-            typeof entry.info.log.content !== "string",
-        )
-      ) {
-        throw new HostError("protocol", "恢复记录不完整或与文档路径不匹配。");
-      }
-      return result;
-    },
-
-    async writeRecovery(vaultPath, vaultId, relPath, content, preservePrevious = false) {
-      const args = { vaultPath, vaultId, relPath, content };
-      if (vaultPath.startsWith("content://")) {
-        await call("write_recovery", { ...args, preservePrevious });
-        return "saf";
-      }
-      const token = await call<string>("write_recovery", args);
-      if (typeof token !== "string" || !token)
-        throw new HostError("protocol", "未收到恢复记录标识。");
-      return token;
-    },
-
-    async clearRecovery(vaultPath, vaultId, relPath, token) {
-      const args = { vaultPath, vaultId, relPath };
-      if (vaultPath.startsWith("content://")) return call<boolean>("clear_recovery", args);
-      if (typeof token !== "string" || !token)
-        throw new HostError("protocol", "缺少清理所需的恢复记录标识。");
-      return call<boolean>("clear_recovery", { ...args, token });
+    async registerVault(vaultPath) {
+      const registration = await call<VaultRegistration>("register_vault", { vaultPath });
+      if (typeof registration?.vaultId !== "string" || !registration.vaultId)
+        throw new HostError("protocol", "未收到书库注册身份。");
+      return registration;
     },
 
     startWatching(vaultPath) {
@@ -490,55 +361,6 @@ export function createHostBridge(): HostBridge {
         disposed = true;
         runDisposer(unlisten);
       };
-    },
-
-    createBook(vaultPath, name) {
-      return call<CreateResult>("create_book", { vaultPath, name });
-    },
-
-    createVolume(vaultPath, bookRelPath, name) {
-      return call<CreateResult>("create_volume", { vaultPath, bookRelPath, name });
-    },
-
-    createChapter(vaultPath, bookRelPath, title, volume) {
-      return call<CreateResult>("create_chapter", { vaultPath, bookRelPath, title, volume });
-    },
-
-    createDirectory(vaultPath, parentRelPath, name) {
-      return call<CreateResult>("create_directory", { vaultPath, parentRelPath, name });
-    },
-
-    createDocument(vaultPath, parentRelPath, title) {
-      return call<CreateResult>("create_document", { vaultPath, parentRelPath, title });
-    },
-
-    renameEntry(vaultPath, vaultId, relPath, newName) {
-      return call<RenameResult>("rename_entry", { vaultPath, vaultId, relPath, newName });
-    },
-
-    renameChapterTitle(vaultPath, relPath, title, expected) {
-      return call<SaveResult>("rename_chapter_title", { vaultPath, relPath, title, expected });
-    },
-
-    deleteEntry(vaultPath, relPath) {
-      return call<void>("delete_entry", { vaultPath, relPath });
-    },
-
-    importBookFromTxt(vaultPath, sourcePath, name) {
-      return call<ImportBookResult>("import_book_from_txt", {
-        vaultPath,
-        sourcePath,
-        name,
-      });
-    },
-
-    importDocument(vaultPath, sourcePath, parentRelPath, name) {
-      return call<ImportDocumentResult>("import_document", {
-        vaultPath,
-        sourcePath,
-        parentRelPath,
-        name,
-      });
     },
 
     listMods() {

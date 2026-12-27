@@ -72,6 +72,7 @@ describe("recovery prompt UI", () => {
       lossy: false,
       needsNormalization: false,
       saveError: null,
+      unconfirmed: false,
       conflict: false,
       pending: null,
       recovery,

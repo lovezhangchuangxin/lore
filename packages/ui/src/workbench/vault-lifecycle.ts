@@ -2,7 +2,8 @@ import type { EditorCore } from "@loreapp/editor-kernel";
 import type { HostBridge, VaultTree } from "@loreapp/host";
 import type { DocumentsService } from "@loreapp/kernel";
 
-import { createDocumentStore, fallbackVaultId, requiresExplicitOverwrite } from "./document-store";
+import { createDocumentStore, fallbackVaultId } from "./document-store";
+import { restoreReview } from "./write-review";
 import { errorText } from "./format";
 import type { WorkbenchSessions } from "./sessions";
 import type { VaultRefresh } from "./vault-refresh";
@@ -43,7 +44,10 @@ export function createVaultLifecycle(options: LifecycleOptions) {
       }
       // No await between saving and detaching: typing during stop/register
       // must never land in documents we are about to discard.
-      documents.detachVault();
+      if (!documents.detachIfSettled()) {
+        state.errorMessage.value = "保存完成后仍有新的编辑，请核对后再切换书库。";
+        return false;
+      }
       state.clear();
       return true;
     } finally {
@@ -104,23 +108,40 @@ export function createVaultLifecycle(options: LifecycleOptions) {
     if (disposed) return;
 
     let id: string;
+    let registrationError: string | undefined;
     try {
       id = (await bridge.registerVault(path)).vaultId;
     } catch (error) {
       console.warn("[lore:workbench] failed to register vault", error);
       id = fallbackVaultId(path);
-      const impact = requiresExplicitOverwrite(path)
-        ? "无法建立本机恢复记录时会阻止保存，请到本机恢复中心核对原件。"
-        : "普通文档旧草稿可能不可见，草稿写入、清理和重命名暂停。请核对配置后重新打开书库。";
-      warnings.push("书库注册失败，已使用本地标识继续打开。" + impact + errorText(error));
+      registrationError = errorText(error);
     }
     if (disposed) return;
-
-    documents.attachVault(path, createDocumentStore(bridge, path, id));
-    state.current.value = { path, id };
+    const storage = bridge.bindVault(path, id);
+    const vault = { path, id, storage };
+    if (registrationError !== undefined) {
+      const impact =
+        storage.recovery.kind === "checkpoint"
+          ? "无法建立本机恢复记录时会阻止保存，请到本机恢复中心核对原件。"
+          : "普通文档旧草稿可能不可见，草稿写入、清理和重命名暂停。新建、导入、覆盖和删除也已暂停。请核对配置后重新打开书库。";
+      warnings.push("书库注册失败，已使用本地标识继续打开。" + impact + registrationError);
+    } else if (storage.recovery.kind === "records") {
+      try {
+        const plan = await storage.recovery.pendingRename();
+        if (disposed) return;
+        state.pendingRename.value = plan;
+      } catch (error) {
+        if (disposed) return;
+        warnings.push("未能读取未完成的改名，请在书库恢复中重新核对。" + errorText(error));
+      }
+    }
+    documents.attachVault(path, createDocumentStore(storage));
+    state.current.value = vault;
+    restoreReview(state, vault);
     state.applyTree(tree);
-    await sessions.restore(tree);
-    if (!disposed && warnings.length) state.errorMessage.value = warnings.join(" ");
+    await sessions.restore(tree, state.pendingRename.value);
+    if (!disposed && warnings.length)
+      state.errorMessage.value = [...warnings, state.errorMessage.value].filter(Boolean).join(" ");
   }
 
   async function load(source: "last" | "picker"): Promise<void> {

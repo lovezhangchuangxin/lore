@@ -14,6 +14,7 @@ import { createVaultLifecycle } from "./vault-lifecycle";
 import { createVaultRefresh } from "./vault-refresh";
 import { createVaultState } from "./vault-state";
 import { createVaultWatcher } from "./vault-watcher";
+import { draftExportAllowed } from "./write-review";
 
 export type { PathChange } from "./vault-state";
 
@@ -37,7 +38,9 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
   } = options.runtime;
   const state = createVaultState();
   const { tree, errorMessage, importReport } = state;
-  const sessions = createWorkbenchSessions(documents);
+  const sessions = createWorkbenchSessions(documents, () => {
+    errorMessage.value = "无法识别已保存的标签记录，原件已保留。这次打开的标签仅在当前会话中有效。";
+  });
   const refresh = createVaultRefresh({ bridge, documents, editorCore, state });
   const watcher = createVaultWatcher(bridge, options.shellKind ?? detectShellKind(), refresh);
   const lifecycle = createVaultLifecycle({
@@ -76,6 +79,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
   }
 
   const tabs = computed<readonly DocumentStatus[]>(() => snapshot.value.tabs);
+  const canExportDraft = computed(() => draftExportAllowed(state));
   const activeId = computed<DocumentId | null>(() => snapshot.value.activeId);
   const activeTab = computed<DocumentStatus | null>(
     () => tabs.value.find((tab) => tab.id === activeId.value) ?? null,
@@ -108,6 +112,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
       await editorCore.flushPendingChanges();
       return documents.flushAll("exit");
     },
+    lock: () => documents.lockForExit(),
     onStart: () => {
       errorMessage.value = null;
     },
@@ -162,6 +167,10 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
     loading: state.loading,
     busy: state.busy,
     operationUncertain: state.operationUncertain,
+    needsReview: state.needsReview,
+    pendingRename: state.pendingRename,
+    canExportDraft,
+    recoveryKind: state.recoveryKind,
     tree,
     errorMessage,
     importReport,

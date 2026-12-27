@@ -50,15 +50,16 @@ export interface DocumentStatus extends DocumentEncoding {
    */
   readonly saveError: string | null;
   /**
-   * The file on disk no longer matches what this document last read or wrote
-   * (it changed or was deleted), so a plain save is refused until the user
-   * overwrites or loads from disk. It stays set while retries fail for other reasons.
+   * The last accepted version changed, was deleted or can no longer be confirmed.
+   * Local edits are preserved until the conflict is resolved.
    */
   readonly conflict: boolean;
+  /** A dispatched write has no verified outcome. Only explicit review can resume saving. */
+  readonly unconfirmed: boolean;
   readonly pending: DocumentPending | null;
   /** The next undecided draft. Hidden while the editor has unsaved changes. */
   readonly recovery: DocumentRecovery | null;
-  /** Last recovery-log read / write / clear failure; local text is still in the editor. */
+  /** Recovery-log warnings, including cleanup failures after a confirmed save. */
   readonly recoveryError: string | null;
 }
 
@@ -124,7 +125,7 @@ export interface DocumentsApi {
    * failed; the document status carries the reason.
    */
   save(id: DocumentId, options?: SaveDocumentOptions): Promise<boolean>;
-  /** Put the recovery log's text into the editor and continue normal saving. */
+  /** Restore a verified candidate. A provider checkpoint may still need explicit review. */
   restoreRecovery(id: DocumentId): void;
   /** Delete the recovery log and keep the text from disk. */
   discardRecovery(id: DocumentId): void;

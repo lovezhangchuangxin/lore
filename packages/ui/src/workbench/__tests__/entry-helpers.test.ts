@@ -15,21 +15,36 @@ import { newlineLabel, saveStateLabel, sourceStem } from "../format";
 import { parseReadBlocks } from "../read-blocks";
 import { bookChapterCount, findBookForPath, pathBasename } from "../tree";
 
-const chapter = { title: "第1章 初入", relPath: "书/正文/第1章.md", fileName: "第1章.md" };
+const chapter = {
+  entryKey: "a".repeat(64),
+  title: "第1章 初入",
+  relPath: "书/正文/第1章.md",
+  fileName: "第1章.md",
+};
 const documentSummary: DocumentSummary = {
+  entryKey: "b".repeat(64),
   title: "设定",
   relPath: "书/设定.md",
   fileName: "设定.md",
 };
 const book: BookSummary = {
+  entryKey: "c".repeat(64),
   name: "书",
   relPath: "书",
   chapters: [chapter],
   volumes: [
     {
+      entryKey: "d".repeat(64),
       name: "卷一",
       relPath: "书/正文/卷一",
-      chapters: [{ title: "第2章", relPath: "书/正文/卷一/第2章.md", fileName: "第2章.md" }],
+      chapters: [
+        {
+          entryKey: "e".repeat(64),
+          title: "第2章",
+          relPath: "书/正文/卷一/第2章.md",
+          fileName: "第2章.md",
+        },
+      ],
     },
   ],
   directories: [],
@@ -46,7 +61,13 @@ describe("entry actions and prompts", () => {
       initialName: chapter.title,
     });
     expect(
-      directoryTarget({ name: "设定", relPath: "设定", directories: [], documents: [] }),
+      directoryTarget({
+        entryKey: "f".repeat(64),
+        name: "设定",
+        relPath: "设定",
+        directories: [],
+        documents: [],
+      }),
     ).toEqual({
       kind: "directory",
       relPath: "设定",

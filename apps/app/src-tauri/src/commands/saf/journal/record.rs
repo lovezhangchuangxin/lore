@@ -14,7 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAGIC: &[u8; 8] = b"LORESAF\x01";
+const LEGACY: &[u8; 8] = b"LORESAF\x01";
+const MAGIC: &[u8; 8] = b"LORESAF\x02";
 const PREFIX: usize = 44;
 const HEADER: usize = 65536;
 pub const SEGMENT: usize = 16 * 1024 * 1024;
@@ -58,6 +59,16 @@ struct Draft {
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
+struct Binding {
+    vault_id: String,
+    identity: String,
+    baseline: String,
+    generation: String,
+    prior_generation: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub(in crate::commands::saf) struct Record {
     pub tree: String,
     pub rel_path: String,
@@ -65,6 +76,10 @@ pub(in crate::commands::saf) struct Record {
     draft: Draft,
     before: Option<Part>,
     prior: Option<Draft>,
+    // Version 1 archives remain readable and exportable byte-for-byte. They
+    // contain no evidence that a document at the old path is the original.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binding: Option<Binding>,
     #[serde(skip)]
     pub digest: String,
     #[serde(skip)]
@@ -74,7 +89,7 @@ pub(in crate::commands::saf) struct Record {
     #[serde(skip)]
     frozen: Option<std::sync::Arc<File>>,
 }
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     let mut result = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -155,7 +170,7 @@ impl Record {
         let mut prefix = [0u8; PREFIX];
         input.read_exact(&mut prefix).map_err(|_| invalid())?;
         let size = u32::from_le_bytes(prefix[8..12].try_into().unwrap()) as usize;
-        if &prefix[..8] != MAGIC || size > HEADER {
+        if (&prefix[..8] != MAGIC && &prefix[..8] != LEGACY) || size > HEADER {
             return Err(invalid());
         }
         let mut header = vec![0; size];
@@ -166,7 +181,7 @@ impl Record {
         }
         let mut r: Self = serde_json::from_slice(&header).map_err(|_| invalid())?;
         // Require the writer's representation. Serde also accepts positional arrays.
-        if r.header()? != header {
+        if r.magic() != &prefix[..8] || r.header()? != header {
             return Err(invalid());
         }
         r.start = (PREFIX + size) as u64;
@@ -179,6 +194,13 @@ impl Record {
         r.path = path.into();
         Ok(r)
     }
+    fn magic(&self) -> &'static [u8; 8] {
+        if self.binding.is_some() {
+            MAGIC
+        } else {
+            LEGACY
+        }
+    }
     fn header(&self) -> Result<Vec<u8>, CommandError> {
         if !lore_vault::valid_tree_uri(&self.tree)
             || !label(&self.rel_path, 4096)
@@ -187,6 +209,16 @@ impl Record {
             || (self.kind == "chapter"
                 && super::super::tree::kind(&self.rel_path, true) != lore_vault::FileKind::Chapter)
             || !self.draft.origin.valid()
+            || self.binding.as_ref().is_some_and(|b| {
+                !label(&b.vault_id, 256)
+                    || !hash_key(&b.identity)
+                    || !hash_key(&b.baseline)
+                    || !hash_key(&b.generation)
+                    || b.prior_generation.is_some() != self.prior.is_some()
+                    || b.prior_generation
+                        .as_ref()
+                        .is_some_and(|id| !hash_key(id) || id == &b.generation)
+            })
             || self
                 .prior
                 .as_ref()
@@ -231,10 +263,25 @@ impl Record {
         &self.draft.origin.device_name
     }
     pub fn is_prior(&self, other: &Self) -> bool {
-        self.prior.as_ref().is_some_and(|draft| {
-            draft.part.hash == other.draft.part.hash
-                && draft.origin.saved_at_ms == other.saved()
-                && draft.origin.device_id == other.draft.origin.device_id
+        self.binding
+            .as_ref()
+            .and_then(|b| b.prior_generation.as_ref())
+            .is_some_and(|id| other.binding.as_ref().is_some_and(|b| &b.generation == id))
+            && self.prior.as_ref().is_some_and(|draft| {
+                draft.part.hash == other.draft.part.hash
+                    && draft.origin.saved_at_ms == other.saved()
+                    && draft.origin.device_id == other.draft.origin.device_id
+            })
+    }
+    pub fn matches(&self, vault_id: &str, identity: &str, hash: &str) -> bool {
+        self.binding.as_ref().is_some_and(|b| {
+            b.vault_id == vault_id
+                && b.identity == identity
+                && (b.baseline == hash
+                    || self
+                        .before
+                        .as_ref()
+                        .is_some_and(|before| before.hash == hash || self.content_hash() == hash))
         })
     }
     pub fn content_hash(&self) -> &str {
@@ -295,11 +342,33 @@ impl Record {
         }
         Ok(())
     }
+    // Archive the original header and every segment, including the original
+    // path and object binding. An interrupted retry may reuse only this copy.
+    pub(super) fn archive(&self) -> Result<(), CommandError> {
+        let path = self
+            .path
+            .with_file_name(format!("interrupted-{}.lore", self.digest));
+        self.verify()?;
+        if !super::exists(&path)? {
+            self.migrate(&self.rel_path, &path)?;
+        }
+        let saved = Self::open(&path)?;
+        if saved.digest != self.digest {
+            return Err(io("归档冲突，已保留未完成记录"));
+        }
+        saved.verify()
+    }
     fn relocated(&self, to: &str) -> Self {
         Self {
             rel_path: to.into(),
             ..self.clone()
         }
+    }
+    // Rebind only after a verified provider rename. Archival and portability
+    // use migrate() directly and never invent a new owner.
+    pub(super) fn rebind(mut self, identity: &str) -> Result<Self, CommandError> {
+        self.binding.as_mut().ok_or_else(invalid)?.identity = identity.into();
+        Ok(self)
     }
     pub fn migrated_digest(&self, to: &str) -> Result<String, CommandError> {
         Ok(sha256_hex(&self.relocated(to).header()?))
@@ -322,12 +391,12 @@ impl Record {
     ) -> Result<Self, CommandError> {
         let header = self.header()?;
         let digest = Sha256::digest(&header);
-        publish_private(
+        let mut verified = publish_private(
             path,
             previous.is_some(),
             |w| {
                 for part in [
-                    MAGIC.as_slice(),
+                    self.magic().as_slice(),
                     &(header.len() as u32).to_le_bytes(),
                     &digest,
                     &header,
@@ -349,10 +418,13 @@ impl Record {
                     }
                     old.verify()?;
                 }
-                Ok(())
+                Ok(copy)
             },
         )?;
-        Self::open(path)
+        // Issue only the receipt verified for these exact bytes. A new read by
+        // name could instead give the caller authority over a later replacement.
+        verified.path = path.to_owned();
+        Ok(verified)
     }
     pub fn create(
         journal: &super::Journal,
@@ -379,6 +451,15 @@ impl Record {
             },
             before: before.map(Part::new),
             prior: prior.map(|p| p.draft.clone()),
+            binding: Some(Binding {
+                vault_id: journal.registration.vault_id.clone(),
+                identity: journal.identity.clone(),
+                baseline: journal.baseline.clone(),
+                generation: super::nonce(),
+                prior_generation: prior
+                    .and_then(|r| r.binding.as_ref())
+                    .map(|b| b.generation.clone()),
+            }),
             digest: String::new(),
             path: PathBuf::new(),
             start: 0,

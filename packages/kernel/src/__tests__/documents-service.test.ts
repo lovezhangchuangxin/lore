@@ -8,6 +8,7 @@ import {
   type KernelErrorReport,
   type SaveDocumentInput,
 } from "../index";
+import { createStore as createRecoveryStore } from "./fixtures/recovery-store";
 
 interface FakeFile {
   content: string;
@@ -34,6 +35,7 @@ function createStore(initial: Record<string, FakeFile>): FakeStore {
     };
   }
   const store: FakeStore = {
+    recovery: createRecoveryStore(initial).recovery,
     saved: [],
     files,
     conflictNext: false,
@@ -123,6 +125,88 @@ describe("DocumentsService", () => {
     vi.useRealTimers();
   });
 
+  it.each(["unknown", "write-uncertain", "unconfirmed"])(
+    "never replays a local save after losing its receipt (%s), even if the user undid the edit",
+    async (code) => {
+      vi.useFakeTimers();
+      const { kernel, documents } = setup();
+      const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+      documents.attachVault("/vault", store);
+      await documents.open(CHAPTER_A);
+      const send = store.save.bind(store);
+      const committed = gate();
+      const reply = gate();
+      store.save = async (input) => {
+        await send(input);
+        committed.release();
+        await reply.wait;
+        throw { code, message: "回执丢失" };
+      };
+      documents.updateContent(CHAPTER_A, "已发布");
+      const saving = documents.save(CHAPTER_A);
+      await committed.wait;
+      documents.updateContent(CHAPTER_A, "原文");
+      reply.release();
+      expect(await saving).toBe(false);
+      expect(documents.snapshot().tabs[0]).toMatchObject({
+        saveState: "error",
+        hasUnsaved: true,
+        conflict: true,
+        unconfirmed: true,
+      });
+      expect(store.files[CHAPTER_A]?.content).toBe("已发布");
+      // Neither an equivalent foreground read nor a deletion notice confirms that write.
+      documents.updateContent(CHAPTER_A, "已发布");
+      for (const kind of ["modified", "deleted", "modified"] as const) {
+        await documents.applyExternalChanges([{ relPath: CHAPTER_A, kind }]);
+        expect(documents.snapshot().tabs[0]?.unconfirmed).toBe(true);
+      }
+      documents.updateContent(CHAPTER_A, "继续编辑");
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(await documents.retry(CHAPTER_A)).toBe(false);
+      expect(await documents.save(CHAPTER_A)).toBe(false);
+      expect((await documents.flushAll("switch-vault")).ok).toBe(false);
+      const refused = await documents.flushAll("exit");
+      expect(refused.ok).toBe(false);
+      if (!refused.ok) expect(refused.reason).toContain("待核对");
+      expect(store.saved).toHaveLength(1);
+      expect(documents.getText(CHAPTER_A)).toBe("继续编辑");
+      await documents.reload(CHAPTER_A);
+      expect(documents.getText(CHAPTER_A)).toBe("已发布");
+      expect(documents.snapshot().tabs[0]).toMatchObject({
+        saveState: "saved",
+        conflict: false,
+        unconfirmed: false,
+      });
+      expect(store.saved).toHaveLength(1);
+      await kernel.dispose();
+    },
+  );
+
+  it("requires a fresh decision if loading the disk started before the missing reply", async () => {
+    const { kernel, documents } = setup();
+    const store = createStore({ [CHAPTER_A]: { content: "原文" } });
+    const started = gate();
+    const reply = gate();
+    store.save = async () => {
+      started.release();
+      await reply.wait;
+      throw { code: "unconfirmed", message: "未知" };
+    };
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
+    documents.updateContent(CHAPTER_A, "待保留");
+    const save = documents.save(CHAPTER_A);
+    await started.wait;
+    const loading = documents.reload(CHAPTER_A);
+    reply.release();
+    expect(await save).toBe(false);
+    await expect(loading).rejects.toThrow(/核对/);
+    expect(documents.getText(CHAPTER_A)).toBe("待保留");
+    expect(documents.snapshot().tabs[0]?.unconfirmed).toBe(true);
+    await kernel.dispose();
+  });
+
   it("cancels a pending open on close, even if the same path is requested again", async () => {
     const { kernel, documents } = setup();
     const store = createStore({ [CHAPTER_A]: { content: "旧" } });
@@ -198,7 +282,7 @@ describe("DocumentsService", () => {
       { tabs: [CHAPTER_A], activeId: CHAPTER_A },
       () => "旧章节",
     );
-    documents.detachVault();
+    expect(documents.detachIfSettled()).toBe(true);
     documents.attachVault("/new", createStore({ [CHAPTER_A]: { content: "新书库" } }));
     await documents.open(CHAPTER_A);
     release(CHAPTER_A);
@@ -556,13 +640,20 @@ describe("DocumentsService", () => {
     };
     const writing = documents.save(CHAPTER_A);
     const closing = documents.close(CHAPTER_A);
-    documents.detachVault();
+    expect(documents.detachIfSettled()).toBe(false);
     const next = createStore({ [CHAPTER_A]: { content: "新书库" } });
-    documents.attachVault("/new", next);
-    await documents.open(CHAPTER_A);
-    documents.updateContent(CHAPTER_A, "未提交的新稿");
+    let opening: Promise<void> | undefined;
+    documents.events.on("save", () => {
+      if (!documents.detachIfSettled()) return;
+      documents.attachVault("/new", next);
+      opening = documents
+        .open(CHAPTER_A)
+        .then(() => documents.updateContent(CHAPTER_A, "未提交的新稿"));
+    });
     held.release();
     await closing;
+    await opening;
+    expect(store.files[CHAPTER_A]?.content).toBe("旧稿");
     expect(await writing).toBe(false);
     expect(next.saved).toHaveLength(0);
     expect(documents.getText(CHAPTER_A)).toBe("未提交的新稿");
@@ -731,7 +822,8 @@ describe("DocumentsService", () => {
     };
     const flushing = documents.flushAll("exit");
     await started.wait;
-    documents.detachVault();
+    expect(documents.detachIfSettled()).toBe(false);
+    documents.events.on("save", () => documents.detachIfSettled());
     finish.release();
 
     // The vault on screen is no longer the one that was being flushed.
@@ -802,7 +894,7 @@ describe("DocumentsService", () => {
     await kernel.dispose();
   });
 
-  it("waits for a write left by a detached vault before opening the same path again", async () => {
+  it("refuses to detach a writing vault before opening the same path again", async () => {
     const { kernel, documents } = setup();
     const store = createStore({ [CHAPTER_A]: { content: "原文" } });
     documents.attachVault("/vault", store);
@@ -818,24 +910,24 @@ describe("DocumentsService", () => {
     };
     const writing = documents.save(CHAPTER_A);
     await started.wait;
-    documents.detachVault();
-    // The same files are opened again while the write is still with the host.
-    documents.attachVault("/vault", store);
+    expect(documents.detachIfSettled()).toBe(false);
+    expect(() => documents.attachVault("/vault", store)).toThrow(/detach/);
     const read = vi.fn(store.open.bind(store));
     store.open = read;
-    const reopening = documents.open(CHAPTER_A);
-    await Promise.resolve();
+    await documents.open(CHAPTER_A);
     expect(read).not.toHaveBeenCalled();
 
     finish.release();
-    await Promise.all([writing, reopening]);
-    // What the tab shows is the file as the left-behind write left it.
+    expect(await writing).toBe(true);
+    expect(documents.detachIfSettled()).toBe(true);
+    documents.attachVault("/vault", store);
+    await documents.open(CHAPTER_A);
     expect(read).toHaveBeenCalledTimes(1);
     expect(documents.getText(CHAPTER_A)).toBe("旧稿");
     await kernel.dispose();
   });
 
-  it("cancels a deletion waiting on a retired save without fencing another vault", async () => {
+  it("rejects a deletion of a writing tab and allows a new vault after its save", async () => {
     const { kernel, documents } = setup();
     const store = createStore({ [CHAPTER_A]: { content: "原文" } });
     documents.attachVault("/old", store);
@@ -849,16 +941,18 @@ describe("DocumentsService", () => {
     };
     const writing = documents.save(CHAPTER_A);
     await Promise.resolve();
-    documents.closeAll();
+    const closing = documents.close(CHAPTER_A);
     const remove = vi.fn(async () => undefined);
     const deleting = documents.withClosedPaths((id) => id === CHAPTER_A, remove, "删除");
-    await expect(documents.open(CHAPTER_A)).rejects.toThrow("删除");
-    documents.detachVault();
-    documents.attachVault("/new", createStore({ [CHAPTER_A]: { content: "新书库" } }));
-    const opening = documents.open(CHAPTER_A);
+    await expect(deleting).rejects.toThrow("仍有标签打开或正在读取");
+    expect(documents.detachIfSettled()).toBe(false);
+    expect(documents.getText(CHAPTER_A)).toBe("旧稿");
     finish.release();
-    await expect(deleting).rejects.toThrow("书库已变更");
-    await Promise.all([opening, writing]);
+    await Promise.all([writing, closing]);
+    expect(store.files[CHAPTER_A]?.content).toBe("旧稿");
+    expect(documents.detachIfSettled()).toBe(true);
+    documents.attachVault("/new", createStore({ [CHAPTER_A]: { content: "新书库" } }));
+    await documents.open(CHAPTER_A);
     expect(remove).not.toHaveBeenCalled();
     expect(documents.getText(CHAPTER_A)).toBe("新书库");
     await kernel.dispose();
@@ -1452,6 +1546,7 @@ describe("DocumentsService", () => {
     expect(store.saved.at(-1)).toEqual({
       relPath: CHAPTER_A,
       content: "本地第二次",
+      baseline: { mtimeMs: 2001, hash: "hash-2001" },
       expectedMtimeMs: null,
       expectedHash: null,
     });
@@ -1578,8 +1673,11 @@ describe("DocumentsService", () => {
       expect(refused.reason).toContain("切换书库");
     }
 
-    expect(() => documents.attachVault("/other", store)).toThrow(/close all documents/);
-    documents.detachVault();
+    expect(() => documents.attachVault("/other", store)).toThrow(/detach/);
+    expect(documents.detachIfSettled()).toBe(false);
+    expect(documents.getText(CHAPTER_A)).toBe("A 再改");
+    expect(await documents.retry(CHAPTER_A)).toBe(true);
+    expect(documents.detachIfSettled()).toBe(true);
     expect(documents.getVaultPath()).toBeNull();
     expect(documents.snapshot().tabs).toHaveLength(0);
     await kernel.dispose();
@@ -1814,7 +1912,7 @@ describe("DocumentsService", () => {
     expect(documents.getActiveId()).toBe(CHAPTER_A);
     expect(documents.session()).toEqual({ tabs: [CHAPTER_A, CHAPTER_B], activeId: CHAPTER_A });
 
-    documents.detachVault();
+    expect(documents.detachIfSettled()).toBe(true);
     documents.attachVault("/vault", store);
     await documents.restoreSession({ tabs: [CHAPTER_A], activeId: null }, (id) => titles[id]);
     expect(documents.getActiveId()).toBe(CHAPTER_A);
@@ -1901,7 +1999,7 @@ describe("DocumentsService", () => {
     await documents.open(CHAPTER_A);
     await documents.open(CHAPTER_B);
 
-    documents.detachVault();
+    expect(documents.detachIfSettled()).toBe(true);
 
     // Editors and Mods keep state per tab: each must hear that its tab is
     // gone, or a document opened later under the same path would reuse it.
@@ -1920,7 +2018,7 @@ describe("DocumentsService", () => {
     const storeB = createStore({ [CHAPTER_A]: { content: "乙书库" } });
     documents.attachVault("/vault-a", storeA);
     await documents.open(CHAPTER_A);
-    documents.detachVault();
+    expect(documents.detachIfSettled()).toBe(true);
     documents.attachVault("/vault-b", storeB);
 
     const opened: string[] = [];

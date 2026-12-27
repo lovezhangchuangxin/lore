@@ -200,7 +200,10 @@ class SafPlugin(activity: Activity) : Plugin(activity) {
       }
       "snapshot" -> {
         val entry = tree.find(rel)
-        mapOf("identity" to entry.uri.identity(), "snapshot" to tree.snapshot(entry))
+        val identities = mutableMapOf<String, String>()
+        val snapshot = tree.snapshot(entry, rel, identities)
+        mapOf("identity" to entry.uri.identity(), "snapshot" to snapshot, "identities" to identities,
+          "first" to tree.reviewedFirstLine(entry, rel))
       }
       "observe" -> {
         when (faults[key]) {
@@ -212,6 +215,8 @@ class SafPlugin(activity: Activity) : Plugin(activity) {
         tree.observe(rel, args.getString("target"), if (args.optBoolean("preflight")) args.getString("action") else null)
       }
       "document", "directory", "rename" -> {
+        val ids = args.optJSONObject("identities")
+        val identities = ids?.keys()?.asSequence()?.associateWith { ids.getString(it) } ?: emptyMap()
         val snapshot = args.optJSONObject("snapshot")
         val expected = snapshot?.keys()?.asSequence()?.associateWith { snapshot.getString(it) } ?: emptyMap()
         val name = args.getString("name")
@@ -219,7 +224,7 @@ class SafPlugin(activity: Activity) : Plugin(activity) {
         val siblings = (0 until names.length()).map { names.getString(it) }.toSet()
         val fault = faults.remove(if (op == "rename") key else tree.tree to name)
         val parent = args.getString("parentIdentity")
-        tree.change(op, rel, name, expected, parent, args.getString("identity"), siblings, fault).also {
+        tree.change(op, rel, name, expected, identities, parent, args.getString("identity"), siblings, fault).also {
           if (fault == "failQuery") faults[key] = "observe"
         }
       }

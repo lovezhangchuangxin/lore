@@ -4,4 +4,4 @@ import type { SaveResult } from "./SaveResult";
 /**
  * Missing IPC parameters must never silently grant overwrite authority.
  */
-export type SaveMode = { "checked": SaveResult } | "overwrite";
+export type SaveMode = { "checked": SaveResult } | { "overwrite": SaveResult };

@@ -8,7 +8,7 @@ import {
 } from "@loreapp/mod-api";
 
 import { CommandsService } from "./commands-service";
-import { DocumentsService } from "./documents/service";
+import { disposeDocuments, DocumentsService } from "./documents/service";
 import { EditorService } from "./editor-service";
 import { KernelErrorReporter } from "./error-reporter";
 import { ModLoadError, type KernelErrorReport } from "./errors";
@@ -413,7 +413,7 @@ export class Kernel {
       this.slots.getRegistry().dispose();
       this.commands.disposeRegistry();
       this.editor.clear();
-      this.documents.clear();
+      await this.documents[disposeDocuments]();
     }
   }
 

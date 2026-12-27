@@ -1,4 +1,4 @@
-import { ref } from "vue";
+import { ref, type Ref } from "vue";
 
 import type { ConfirmOptions, PromptOptions } from "./actions";
 
@@ -11,7 +11,7 @@ interface ConfirmState extends ConfirmOptions {
 }
 
 /** Shared modal prompt / confirm state for desktop and mobile workbenches. */
-export function useEntryDialogs() {
+export function useEntryDialogs(uncertain?: Readonly<Ref<boolean>>) {
   const prompt = ref<PromptState | null>(null);
   const confirm = ref<ConfirmState | null>(null);
   const dialogBusy = ref(false);
@@ -29,7 +29,7 @@ export function useEntryDialogs() {
     if (!current || dialogBusy.value) return;
     dialogBusy.value = true;
     try {
-      if ((await current.apply(value)) && prompt.value === current) {
+      if (((await current.apply(value)) || uncertain?.value) && prompt.value === current) {
         prompt.value = null;
       }
     } finally {
@@ -50,7 +50,7 @@ export function useEntryDialogs() {
     if (!current || dialogBusy.value) return;
     dialogBusy.value = true;
     try {
-      if ((await current.apply()) && confirm.value === current) {
+      if (((await current.apply()) || uncertain?.value) && confirm.value === current) {
         confirm.value = null;
       }
     } finally {

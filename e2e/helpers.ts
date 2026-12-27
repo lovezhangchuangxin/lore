@@ -58,7 +58,7 @@ export function setNextVault(page: Page, vaultPath: string): Promise<void> {
   }, vaultPath);
 }
 
-/** Make `open_chapter` answer the given chapters `delay` ms late. */
+/** Make `open_file` answer the given chapters `delay` ms late. */
 export function setOpenDelays(page: Page, delays: Record<string, number>): Promise<void> {
   return page.evaluate((value) => {
     localStorage.setItem("__loreMockOpenDelays", JSON.stringify(value));
@@ -206,6 +206,21 @@ export function storedRecoveryLogs(
     } catch {
       return {};
     }
+  });
+}
+
+/** Read through the attached workbench so the browser exercises the real storage adapter. */
+export function reviewDrafts(page: Page) {
+  return page.evaluate(async () => {
+    const { workbench } = (window as unknown as { __loreWorkbench: { runtime: WorkbenchRuntime } })
+      .__loreWorkbench.runtime;
+    const { entries } = await workbench.listDrafts();
+    return Promise.all(
+      entries.map(async ({ id, state, deviceName }) => {
+        const { content } = await workbench.inspectDraft(id);
+        return { state, deviceName, content };
+      }),
+    );
   });
 }
 

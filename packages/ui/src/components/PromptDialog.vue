@@ -28,11 +28,15 @@ const dialog = ref<HTMLElement | null>(null);
 const input = ref<HTMLInputElement | null>(null);
 const value = ref(props.initial);
 
-useModalFocus(dialog, () => {
-  if (!props.busy) {
-    emit("cancel");
-  }
-});
+useModalFocus(
+  dialog,
+  () => {
+    if (!props.busy) {
+      emit("cancel");
+    }
+  },
+  () => props.busy,
+);
 
 function cancel(): void {
   if (!props.busy) {
@@ -51,6 +55,8 @@ function submit(): void {
 <template>
   <div :class="sheet ? 'lore-mobile-sheet-backdrop' : 'lore-modal-backdrop'">
     <div
+      ref="dialog"
+      tabindex="-1"
       :class="sheet ? 'lore-mobile-sheet lore-sheet-form' : 'lore-modal'"
       role="dialog"
       aria-modal="true"

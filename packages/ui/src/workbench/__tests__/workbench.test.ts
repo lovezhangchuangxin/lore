@@ -13,12 +13,19 @@ import {
   TREE,
   createRuntime,
   createBridge,
+  committed,
+  sourceToken,
   flushMicrotasks,
 } from "./fixtures/workbench";
 
 function treeChapter(volume: string, index: number) {
   const name = `第${index + 1}章 故事`;
-  return { title: name, relPath: `示例书/正文/${volume}/${name}.md`, fileName: `${name}.md` };
+  return {
+    entryKey: (index + 10).toString(16).padStart(64, "0"),
+    title: name,
+    relPath: `示例书/正文/${volume}/${name}.md`,
+    fileName: `${name}.md`,
+  };
 }
 
 function treeVolume(book: BookSummary, index: number) {
@@ -33,6 +40,7 @@ function treeVolume(book: BookSummary, index: number) {
 function treeWithVolumes(count: number): VaultTree {
   const half = count / 2;
   const volume = (name: string) => ({
+    entryKey: "f".repeat(64),
     name,
     relPath: `示例书/正文/${name}`,
     chapters: Array.from({ length: half }, (_, index) => treeChapter(name, index)),
@@ -56,6 +64,7 @@ function treeWithNewChapter(base: VaultTree, volume: string, title: string): Vau
     throw new Error("书不存在");
   }
   const created = {
+    entryKey: "e".repeat(64),
     title,
     relPath: `示例书/正文/${volume}/${title}.md`,
     fileName: `${title}.md`,
@@ -101,19 +110,48 @@ describe("useWorkbench store", () => {
     const host = createBridge();
     host.setPicker("content://provider/tree/1");
     const { bridge } = host;
-    bridge.renameEntry = vi.fn();
-    bridge.createDocument = vi.fn();
-    bridge.createDirectory = vi.fn();
+    const tree = {
+      books: [],
+      directories: [
+        {
+          entryKey: "1".repeat(64),
+          name: "资料",
+          relPath: "资料",
+          directories: [],
+          documents: [
+            {
+              entryKey: "2".repeat(64),
+              title: "原稿",
+              relPath: "资料/原稿.md",
+              fileName: "原稿.md",
+            },
+            {
+              entryKey: "3".repeat(64),
+              title: "副本",
+              relPath: "资料/副本.md",
+              fileName: "副本.md",
+            },
+          ],
+        },
+        { entryKey: "4".repeat(64), name: "笔记", relPath: "笔记", directories: [], documents: [] },
+      ],
+      documents: [],
+      notices: [],
+    };
+    host.bridge.scanVault = async () => tree;
+    host.storage.mutate = vi.fn();
     const store = createTrackedWorkbench({ bridge, runtime, shellKind: "mobile" });
     await store.chooseVault();
     await kernel.documents.open("资料/原稿.md");
-    expect(await store.renameEntry("笔记", "资料")).toBe(false);
-    expect(await store.renameEntry("资料/副本.md", "原稿.MD")).toBe(false);
+    const rename1 = await store.prepareEntry("笔记", "rename");
+    expect(rename1).not.toBeNull();
+    expect(await rename1!.apply("资料")).toBe(false);
+    const rename2 = await store.prepareEntry("资料/副本.md", "rename");
+    expect(rename2).not.toBeNull();
+    expect(await rename2!.apply("原稿.MD")).toBe(false);
     expect(await store.createDocument("资料", "原稿")).toBe(false);
     expect(await store.createDirectory(null, "资料")).toBe(false);
-    expect(bridge.renameEntry).not.toHaveBeenCalled();
-    expect(bridge.createDocument).not.toHaveBeenCalled();
-    expect(bridge.createDirectory).not.toHaveBeenCalled();
+    expect(host.storage.mutate).not.toHaveBeenCalled();
     expect(kernel.documents.getText("资料/原稿.md")).toContain("资料/原稿.md");
     expect(store.errorMessage.value).toContain("文档状态已变化");
   });
@@ -125,23 +163,25 @@ describe("useWorkbench store", () => {
     host.setPicker("content://provider/tree/1");
     const { bridge } = host;
     let finish!: () => void;
-    bridge.renameEntry = vi.fn(
+    host.storage.mutate = vi.fn(
       () =>
-        new Promise<{ tree: VaultTree; relPath: string }>((resolve) => {
-          finish = () => resolve({ tree: TREE, relPath: "目标" });
+        new Promise<ReturnType<typeof committed>>((resolve) => {
+          finish = () => resolve(committed("新书", { kind: "renamed" }));
         }),
     );
     const store = createTrackedWorkbench({ bridge, runtime, shellKind: "mobile" });
     await store.chooseVault();
-    const change = store.renameEntry("旧名", "目标");
-    await vi.waitFor(() => expect(bridge.renameEntry).toHaveBeenCalledOnce());
-    await expect(kernel.documents.open("目标/稿.md")).rejects.toThrow("正在重命名");
-    await expect(kernel.documents.open("旧名/稿.md")).rejects.toThrow("正在重命名");
-    await kernel.documents.open("目标外/稿.md");
+    const prepared = await store.prepareEntry("示例书", "rename");
+    expect(prepared).not.toBeNull();
+    const change = prepared!.apply("新书");
+    await vi.waitFor(() => expect(host.storage.mutate).toHaveBeenCalledOnce());
+    await expect(kernel.documents.open("新书/稿.md")).rejects.toThrow("正在重命名");
+    await expect(kernel.documents.open("示例书/稿.md")).rejects.toThrow("正在重命名");
+    await kernel.documents.open("示例书外/稿.md");
     finish();
     expect(await change).toBe(true);
-    await kernel.documents.open("目标/稿.md");
-    expect(kernel.documents.session().tabs).toEqual(["目标外/稿.md", "目标/稿.md"]);
+    await kernel.documents.open("新书/稿.md");
+    expect(kernel.documents.session().tabs).toEqual(["示例书外/稿.md", "新书/稿.md"]);
   });
 
   it("drains a just-closed tab's recovery queue and fences late opens until rename completes", async () => {
@@ -152,7 +192,7 @@ describe("useWorkbench store", () => {
     host.setPicker("/vault");
     const store = createTrackedWorkbench({ bridge: host.bridge, runtime, shellKind: "desktop" });
     let clear!: () => void;
-    host.bridge.clearRecovery = vi.fn(
+    host.storage.clear = vi.fn(
       () =>
         new Promise<boolean>((resolve) => {
           clear = () => resolve(true);
@@ -161,23 +201,31 @@ describe("useWorkbench store", () => {
     let finish!: () => void;
     const rename = vi.fn(
       () =>
-        new Promise<{ tree: VaultTree; relPath: string }>((resolve) => {
-          finish = () => resolve({ tree: TREE, relPath: "新书" });
+        new Promise<ReturnType<typeof committed>>((resolve) => {
+          finish = () => resolve(committed("新书", { kind: "renamed" }));
         }),
     );
-    host.bridge.renameEntry = rename;
+    host.storage.mutate = rename;
     await store.chooseVault();
     await kernel.documents.open(CHAPTER_A);
     kernel.documents.updateContent(CHAPTER_A, "待保存");
     await vi.waitFor(() => expect(host.calls.recoveryWrites).toHaveLength(1));
     await kernel.documents.close(CHAPTER_A);
-    expect(host.bridge.clearRecovery).toHaveBeenCalledOnce();
-    const changing = store.renameEntry("示例书", "新书");
+    expect(host.storage.clear).toHaveBeenCalledOnce();
+    const preparing = store.prepareEntry("示例书", "rename");
     await flushMicrotasks();
     expect(rename).not.toHaveBeenCalled();
     clear();
+    const prepared = await preparing;
+    expect(prepared).not.toBeNull();
+    const changing = prepared!.apply("新书");
     await flushMicrotasks();
-    expect(rename).toHaveBeenCalledWith("/vault", "vault:/vault", "示例书", "新书");
+    await vi.waitFor(() =>
+      expect(rename).toHaveBeenCalledExactlyOnceWith(
+        { kind: "rename", relPath: "示例书", newName: "新书", expected: sourceToken },
+        [],
+      ),
+    );
     await expect(kernel.documents.open(CHAPTER_B)).rejects.toThrow("正在重命名");
     await kernel.documents.open("示例书外/笔记.md");
     finish();
@@ -202,8 +250,11 @@ describe("useWorkbench store", () => {
     await flushMicrotasks();
     const newPath = "示例书/正文/新_名.md";
     const tree = JSON.parse(JSON.stringify(TREE).replaceAll(CHAPTER_A, newPath)) as VaultTree;
-    host.bridge.renameEntry = vi.fn(async () => ({ tree, relPath: newPath }));
-    await expect(store.renameEntry(CHAPTER_A, "新:名")).resolves.toBe(true);
+    host.bridge.scanVault = vi.fn(async () => tree);
+    host.storage.mutate = vi.fn(async () => committed(newPath, { kind: "renamed" }));
+    const prepared = await store.prepareEntry(CHAPTER_A, "rename");
+    expect(prepared).not.toBeNull();
+    await expect(prepared!.apply("新:名")).resolves.toBe(true);
     finishScan();
     await flushMicrotasks();
     expect(store.tree.value).toEqual(tree);
@@ -231,7 +282,6 @@ describe("useWorkbench store", () => {
     expect(host.calls.stopped).toBe(1);
     expect(host.calls.activeListeners).toBe(0);
     expect(localStorage.getItem("lore.vaultPath")).toBeNull();
-    kernel.documents.closeAll();
     expect(store.contentRevision.value).toBe(0);
   });
 
@@ -364,15 +414,17 @@ describe("useWorkbench store", () => {
       async save() {
         return { mtimeMs: 2000, hash: "hash:saved" };
       },
-      async readRecovery(relPath) {
-        const draft = logs.get(relPath);
-        return { records: draft ? [{ token: relPath, draft }] : [], warnings: [] };
-      },
-      async writeRecovery() {
-        return "token";
-      },
-      async clearRecovery() {
-        return undefined;
+      recovery: {
+        kind: "records",
+        async read(relPath) {
+          const draft = logs.get(relPath);
+          const baseline = { mtimeMs: 1000, hash: "hash:" + files[relPath] };
+          return { records: draft ? [{ token: relPath, draft, baseline }] : [], warnings: [] };
+        },
+        async write() {
+          return "token";
+        },
+        async clear() {},
       },
     };
     documents.attachVault("/vault", documentStore);
@@ -387,7 +439,7 @@ describe("useWorkbench store", () => {
     expect(store.recoveryPrompt.value).toBeNull();
     await documents.activate(CHAPTER_A);
     expect(store.recoveryPrompt.value?.id).toBe(CHAPTER_A);
-    documents.detachVault();
+    expect(documents.detachIfSettled()).toBe(true);
   });
 
   it("degrades when vault registration fails and still reports watcher failures", async () => {
@@ -796,7 +848,7 @@ describe("useWorkbench store", () => {
       ],
     });
     await vi.waitFor(() => {
-      expect(context.calls.scans.length).toBe(2);
+      expect(context.calls.scans.length).toBe(3);
     });
     await flushMicrotasks();
 

@@ -84,6 +84,10 @@ fn classify_pending(root: &Path, pending: &HashSet<PathBuf>) -> Vec<VaultChange>
         let Some(rel_path) = relative_change_path(root, path) else {
             continue;
         };
+        // A rename can already be visible while the writer verifies the
+        // other locations. Classify against the final receipt, never that
+        // transient state. Release between paths and before calling the host.
+        let _publication = crate::mutation_lock();
         if let Some(kind) = self_writes::report_kind(path) {
             changes.insert(rel_path, kind);
         }
@@ -235,6 +239,50 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_waits_for_the_rename_receipt_even_after_older_records_expire() {
+        let root = fs::canonicalize(temp_dir("mid-rename")).unwrap();
+        let old = root.join("旧书");
+        let new = root.join("新书");
+        let child = old.join("正文.md");
+        let other = root.join("外部.md");
+        fs::create_dir(&old).unwrap();
+        fs::write(&child, "书稿").unwrap();
+        note_self_write(SelfWrite::Directory(&old));
+        let pending = HashSet::from([child, new.clone(), other.clone()]);
+
+        let publishing = crate::mutation_lock();
+        fs::rename(&old, &new).unwrap();
+        // Simulate a long book validation. Its own receipt is deliberately
+        // published *after* the watcher has received an event for the move.
+        self_writes::age_records_under(&root, Duration::from_secs(31));
+        fs::write(other, "外部编辑").unwrap();
+        let (started, ready) = mpsc::channel();
+        let (send, receive) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                started.send(()).unwrap();
+                send.send(classify_pending(&root, &pending)).unwrap();
+            });
+            ready.recv_timeout(Duration::from_secs(3)).unwrap();
+            let early = receive.recv_timeout(Duration::from_millis(60));
+            note_self_write(SelfWrite::Removed(&old));
+            note_self_write(SelfWrite::Directory(&new));
+            drop(publishing);
+            assert!(matches!(early, Err(RecvTimeoutError::Timeout)), "{early:?}");
+            let changes = receive.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].rel_path, "外部.md");
+            assert_eq!(changes[0].kind, VaultChangeKind::Modified);
+        });
+
+        // The new receipt still expires normally. Stale evidence may not
+        // suppress later changes by another application.
+        self_writes::age_records_under(&root, Duration::from_secs(31));
+        assert_eq!(classify_pending(&root, &pending).len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn reports_external_modify_and_delete_but_ignores_own_writes() {
         let root = temp_dir("own");
         let path = root.join("章节.md");
@@ -247,7 +295,12 @@ mod tests {
         .unwrap();
 
         // A save made through the app is recorded and suppressed.
-        let saved = write_text_atomic(&path, "新内容", None).unwrap();
+        let saved = write_text_atomic(
+            &path,
+            "新内容",
+            &lore_core::text::disk_version(&path).unwrap(),
+        )
+        .unwrap();
         note_self_write(SelfWrite::Content {
             path: &path,
             hash: &saved.hash,
@@ -297,7 +350,12 @@ mod tests {
         })
         .unwrap();
 
-        let saved = write_text_atomic(&path, "自身保存", None).unwrap();
+        let saved = write_text_atomic(
+            &path,
+            "自身保存",
+            &lore_core::text::disk_version(&path).unwrap(),
+        )
+        .unwrap();
         note_self_write(SelfWrite::Content {
             path: &path,
             hash: &saved.hash,

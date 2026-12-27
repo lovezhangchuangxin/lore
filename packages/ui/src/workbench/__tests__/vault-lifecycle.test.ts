@@ -10,6 +10,8 @@ import {
   CHAPTER_B,
   TREE,
   createBridge,
+  committed,
+  rejected,
   createRuntime,
   flushMicrotasks,
 } from "./fixtures/workbench";
@@ -57,7 +59,8 @@ function stored() {
 }
 
 function withDocuments(...titles: string[]): VaultTree {
-  const documents = titles.map((title) => ({
+  const documents = titles.map((title, index) => ({
+    entryKey: (index + 1).toString(16).padStart(64, "0"),
     title,
     fileName: `${title}.md`,
     relPath: `${title}.md`,
@@ -73,6 +76,8 @@ describe("workbench vault lifecycle", () => {
     "keeps external changes when a stale %s result arrives last",
     async (operation) => {
       const { host, store } = setup();
+      const sourceTree = withDocuments("原名");
+      host.bridge.scanVault = async () => sourceTree;
       await store.chooseVault();
       await store.openEntry(CHAPTER_A, "甲");
       const entered = gate();
@@ -80,14 +85,16 @@ describe("workbench vault lifecycle", () => {
       const mutate = async () => {
         entered.release();
         await reply.promise;
-        return { tree: withDocuments("本地"), relPath: "本地.md" };
+        return committed("本地.md", { kind: operation === "create" ? "created" : "renamed" });
       };
-      host.bridge.createDocument = mutate;
-      host.bridge.renameEntry = mutate;
-      const action =
-        operation === "create"
-          ? store.createDocument(null, "本地")
-          : store.renameEntry("原名.md", "本地");
+      host.storage.mutate = mutate;
+      let action: Promise<boolean>;
+      if (operation === "create") action = store.createDocument(null, "本地");
+      else {
+        const prepared = await store.prepareEntry("原名.md", "rename");
+        expect(prepared).not.toBeNull();
+        action = prepared!.apply("本地");
+      }
       await entered.promise;
       const latest = withDocuments("本地", "外部");
       const scan = vi.spyOn(host.bridge, "scanVault").mockResolvedValue(latest);
@@ -106,7 +113,7 @@ describe("workbench vault lifecycle", () => {
       await expect(action).resolves.toBe(true);
       await vi.waitFor(() => expect(store.docFor(CHAPTER_A)).toBe("同时改写"));
       expect(store.tree.value).toEqual(latest);
-      expect(scan).toHaveBeenCalledOnce();
+      expect(scan).toHaveBeenCalledTimes(2); // publication refresh, then the deferred watcher batch
       if (operation === "rename")
         expect(store.pathChange.value).toEqual({ from: "原名.md", to: "本地.md" });
       else expect(store.activeId.value).toBe("本地.md");
@@ -129,9 +136,9 @@ describe("workbench vault lifecycle", () => {
     host.emitVaultChanged({ vaultPath: "/a", changes: [] });
     await flushMicrotasks();
     expect(scan).toHaveBeenCalledOnce();
-    host.bridge.createBook = async () => {
+    host.storage.mutate = async () => {
       await reply.promise;
-      return { tree: TREE, relPath: "示例书" };
+      return committed("示例书", { kind: "created" });
     };
     const creating = store.createBook("示例书");
     scanning.release();
@@ -139,19 +146,19 @@ describe("workbench vault lifecycle", () => {
     reply.release();
     await expect(creating).resolves.toBe(true);
     await vi.waitFor(() => expect(store.tree.value).toEqual(latest));
-    expect(scan).toHaveBeenCalledTimes(2);
+    expect(scan).toHaveBeenCalledTimes(3);
   });
 
   it("merges notifications even if an import fails immediately after they arrive", async () => {
     const { host, store } = setup();
     await store.chooseVault();
     await store.openEntry(CHAPTER_A, "甲");
-    host.bridge.importDocument = async () => {
+    host.storage.mutate = async () => {
       host.files.set(CHAPTER_A, "替换后的文件");
       for (const kind of ["deleted", "modified"] as const) {
         host.emitVaultChanged({ vaultPath: "/a", changes: [{ relPath: CHAPTER_A, kind }] });
       }
-      throw new Error("import failed");
+      return rejected("import failed");
     };
     await expect(store.importDocument("/source/设定.md", null, null)).resolves.toBe(false);
     await vi.waitFor(() => expect(store.docFor(CHAPTER_A)).toBe("替换后的文件"));
@@ -236,8 +243,8 @@ describe("workbench vault lifecycle", () => {
     const { host, store, runtime } = setup();
     remember("/a");
     const read = gate();
-    const original = host.bridge.openFile;
-    vi.spyOn(host.bridge, "openFile").mockImplementationOnce(async (...args) => {
+    const original = host.storage.open;
+    vi.spyOn(host.storage, "open").mockImplementationOnce(async (...args) => {
       const initial = await original(...args);
       await read.promise;
       return initial;
@@ -264,15 +271,15 @@ describe("workbench vault lifecycle", () => {
     remember("/a");
     const restore = gate();
     const manual = gate();
-    const original = host.bridge.openFile;
-    vi.spyOn(host.bridge, "openFile").mockImplementationOnce(async (...args) => {
+    const original = host.storage.open;
+    vi.spyOn(host.storage, "open").mockImplementationOnce(async (...args) => {
       await restore.promise;
       return original(...args);
     });
     const opening = store.chooseVault();
     await vi.waitFor(() => expect(store.tabs.value).toHaveLength(1));
     const path = "笔记.md";
-    vi.mocked(host.bridge.openFile).mockImplementationOnce(async (...args) => {
+    vi.mocked(host.storage.open).mockImplementationOnce(async (...args) => {
       const initial = await original(...args);
       await manual.promise;
       return initial;
@@ -295,7 +302,7 @@ describe("workbench vault lifecycle", () => {
     const saving = gate();
     const clearing = gate();
     const deleting = gate();
-    vi.spyOn(host.bridge, "clearRecovery").mockImplementationOnce(async () => {
+    vi.spyOn(host.storage, "clear").mockImplementationOnce(async () => {
       await clearing.promise;
       return true;
     });
@@ -305,30 +312,35 @@ describe("workbench vault lifecycle", () => {
     await documents.close(CHAPTER_A);
     await documents.open(CHAPTER_B);
     documents.updateContent(CHAPTER_B, "保存中");
-    const write = vi.spyOn(host.bridge, "saveFile").mockImplementationOnce(async () => {
+    const write = vi.spyOn(host.storage, "save").mockImplementationOnce(async () => {
       await saving.promise;
-      return { hash: "saved", mtimeMs: 1 };
+      return { version: { hash: "saved", mtimeMs: 1 }, warning: null };
     });
     const saved = documents.save(CHAPTER_B);
     await flushMicrotasks();
     expect(write).toHaveBeenCalledOnce();
-    documents.closeAll();
-    host.bridge.deleteEntry = vi.fn(async () => {
+    host.storage.mutate = vi.fn(async () => {
       await deleting.promise;
+      return committed("示例书", { kind: "deleted" });
     });
     const guard = vi.spyOn(documents, "withClosedPaths");
-    const action = store.deleteEntry("示例书");
-    await vi.waitFor(() => expect(guard).toHaveBeenCalledOnce());
-    expect(host.bridge.deleteEntry).not.toHaveBeenCalled();
-    await expect(documents.open("示例书")).rejects.toThrow("删除");
+    const preparing = store.prepareEntry("示例书", "delete");
+    await flushMicrotasks();
+    expect(guard).not.toHaveBeenCalled();
+    expect(host.storage.mutate).not.toHaveBeenCalled();
     saving.release();
     await saved;
     await flushMicrotasks();
-    expect(host.bridge.deleteEntry).not.toHaveBeenCalled();
+    expect(guard).not.toHaveBeenCalled();
     clearing.release();
-    await vi.waitFor(() => expect(host.bridge.deleteEntry).toHaveBeenCalledOnce());
+    const prepared = await preparing;
+    expect(prepared).not.toBeNull();
+    const action = prepared!.apply();
+    await vi.waitFor(() => expect(host.storage.mutate).toHaveBeenCalledOnce());
+    expect(guard).toHaveBeenCalledOnce();
+    await expect(documents.open("示例书")).rejects.toThrow("删除");
     await expect(store.openEntry(CHAPTER_A, "甲")).resolves.toBe(false);
-    await expect(documents.open(CHAPTER_B)).rejects.toThrow("删除");
+    await expect(documents.open(CHAPTER_A)).rejects.toThrow("删除");
     await documents.open("示例书外/笔记.md");
     deleting.release();
     await expect(action).resolves.toBe(true);
@@ -342,12 +354,14 @@ describe("workbench vault lifecycle", () => {
     await store.openEntry(CHAPTER_A, "甲");
     const before = stored();
     const deleting = gate();
-    host.bridge.deleteEntry = vi.fn(async () => {
+    host.storage.mutate = vi.fn(async () => {
       await deleting.promise;
-      throw new Error("read only");
+      return rejected("read only");
     });
-    const action = store.deleteEntry(CHAPTER_A);
-    await vi.waitFor(() => expect(host.bridge.deleteEntry).toHaveBeenCalledOnce());
+    const prepared = await store.prepareEntry(CHAPTER_A, "delete");
+    expect(prepared).not.toBeNull();
+    const action = prepared!.apply();
+    await vi.waitFor(() => expect(host.storage.mutate).toHaveBeenCalledOnce());
     await expect(documents.open(CHAPTER_A)).rejects.toThrow("删除");
     deleting.release();
     await expect(action).resolves.toBe(false);
@@ -361,19 +375,19 @@ describe("workbench vault lifecycle", () => {
     await store.chooseVault();
     await store.openEntry(CHAPTER_A, "甲");
     const clearing = gate();
-    const clear = vi.spyOn(host.bridge, "clearRecovery").mockImplementationOnce(async () => {
+    const clear = vi.spyOn(host.storage, "clear").mockImplementationOnce(async () => {
       await clearing.promise;
       return true;
     });
-    host.bridge.deleteEntry = vi.fn(async () => undefined);
+    host.storage.mutate = vi.fn(async () => committed(CHAPTER_A, { kind: "deleted" }));
     documents.updateContent(CHAPTER_A, "待保存");
     await vi.waitFor(() => expect(host.calls.recoveryWrites).toHaveLength(1));
-    const deleting = store.deleteEntry(CHAPTER_A);
+    const preparing = store.prepareEntry(CHAPTER_A, "delete");
     await vi.waitFor(() => expect(clear).toHaveBeenCalledOnce());
     await store.dispose();
     clearing.release();
-    await expect(deleting).resolves.toBe(false);
-    expect(host.bridge.deleteEntry).not.toHaveBeenCalled();
+    await expect(preparing).resolves.toBeNull();
+    expect(host.storage.mutate).not.toHaveBeenCalled();
     expect(store.tree.value).toBeNull();
   });
 
@@ -445,24 +459,24 @@ describe("workbench vault lifecycle", () => {
   it("does not publish a report while an import is opening or after disposal", async () => {
     const { host, store } = setup();
     await store.chooseVault();
-    host.bridge.importDocument = async () => ({
-      tree: TREE,
-      relPath: "设定.md",
-      report: {
-        sourceEncoding: "UTF-8",
-        sourceNewline: "lf",
-        sourceBom: false,
-        lossy: false,
-        chapters: 0,
-        volumes: 0,
-        isBook: false,
-        usedFallback: false,
-        warnings: [],
-      },
-    });
+    host.storage.mutate = async () =>
+      committed("设定.md", {
+        kind: "imported",
+        report: {
+          sourceEncoding: "UTF-8",
+          sourceNewline: "lf",
+          sourceBom: false,
+          lossy: false,
+          chapters: 0,
+          volumes: 0,
+          isBook: false,
+          usedFallback: false,
+          warnings: [],
+        },
+      });
     const read = gate();
-    const open = host.bridge.openFile;
-    const opening = vi.spyOn(host.bridge, "openFile").mockImplementationOnce(async (...args) => {
+    const open = host.storage.open;
+    const opening = vi.spyOn(host.storage, "open").mockImplementationOnce(async (...args) => {
       await read.promise;
       return open(...args);
     });
@@ -473,6 +487,38 @@ describe("workbench vault lifecycle", () => {
     read.release();
     await expect(importing).resolves.toBe(false);
     expect(store.importReport.value).toBeNull();
+  });
+
+  it("reports corrupt tab data and keeps the original unchanged after new tabs open", async () => {
+    const { store } = setup();
+    const damaged = JSON.stringify({ "/a": { tabs: [CHAPTER_A], activeId: 3 } });
+    localStorage.setItem("lore.sessions", damaged);
+    await store.chooseVault();
+    expect(store.errorMessage.value).toContain("标签");
+    expect(store.tabs.value).toHaveLength(0);
+    await store.openEntry(CHAPTER_B, "乙");
+    expect(localStorage.getItem("lore.sessions")).toBe(damaged);
+  });
+
+  it("does not reopen either end of a pending rename over the recovery barrier", async () => {
+    const { host, store } = setup();
+    remember("/a");
+    const bind = host.bridge.bindVault;
+    vi.spyOn(host.bridge, "bindVault").mockImplementation((path, id) => {
+      const storage = bind(path, id);
+      if (storage.recovery.kind === "records")
+        storage.recovery.pendingRename = async () => ({
+          from: "旧.md",
+          to: CHAPTER_A,
+          token: "evidence",
+          message: "待核对",
+        });
+      return storage;
+    });
+    await store.chooseVault();
+    expect(store.pendingRename.value?.to).toBe(CHAPTER_A);
+    expect(store.tabs.value.map((t) => t.id)).toEqual([CHAPTER_B]);
+    expect(store.activeId.value).toBe(CHAPTER_B);
   });
 
   it("still opens and watches the vault when access to local storage is blocked", async () => {
@@ -512,7 +558,7 @@ describe("workbench vault lifecycle", () => {
     await store.openEntry(CHAPTER_B, "乙");
     documents.updateContent(CHAPTER_B, "本地草稿");
     const save = gate();
-    const saving = vi.spyOn(host.bridge, "saveFile").mockImplementationOnce(async () => {
+    const saving = vi.spyOn(host.storage, "save").mockImplementationOnce(async () => {
       await save.promise;
       throw new Error("disk full");
     });
@@ -565,8 +611,8 @@ describe("workbench vault lifecycle", () => {
     const { host, store, documents } = setup();
     await store.chooseVault();
     const read = gate();
-    const open = host.bridge.openFile;
-    vi.spyOn(host.bridge, "openFile").mockImplementationOnce(async (...args) => {
+    const open = host.storage.open;
+    vi.spyOn(host.storage, "open").mockImplementationOnce(async (...args) => {
       await read.promise;
       return open(...args);
     });
@@ -591,8 +637,8 @@ describe("workbench vault lifecycle", () => {
     remember("/a");
     const original = stored();
     const read = gate();
-    const open = host.bridge.openFile;
-    vi.spyOn(host.bridge, "openFile").mockImplementationOnce(async (...args) => {
+    const open = host.storage.open;
+    vi.spyOn(host.storage, "open").mockImplementationOnce(async (...args) => {
       await read.promise;
       return open(...args);
     });
@@ -608,13 +654,16 @@ describe("workbench vault lifecycle", () => {
 
     const rename = gate();
     const relPath = "示例书/正文/规范_文件名.md";
-    host.bridge.renameEntry = vi.fn(async () => {
+    host.storage.mutate = vi.fn(async () => {
       await rename.promise;
       const tree = JSON.parse(JSON.stringify(TREE).replaceAll(CHAPTER_B, relPath)) as VaultTree;
-      return { relPath, tree };
+      host.bridge.scanVault = async () => tree;
+      return committed(relPath, { kind: "renamed" });
     });
-    const changing = store.renameEntry(CHAPTER_B, "规范:文件名");
-    await vi.waitFor(() => expect(host.bridge.renameEntry).toHaveBeenCalledOnce());
+    const prepared = await store.prepareEntry(CHAPTER_B, "rename");
+    expect(prepared).not.toBeNull();
+    const changing = prepared!.apply("规范:文件名");
+    await vi.waitFor(() => expect(host.storage.mutate).toHaveBeenCalledOnce());
     expect(store.tabs.value).toHaveLength(1);
     expect(stored()).toEqual(restored);
     rename.release();
@@ -632,7 +681,9 @@ describe("workbench vault lifecycle", () => {
     vi.spyOn(documents, "close")
       .mockImplementationOnce(close)
       .mockRejectedValueOnce(new Error("interrupted"));
-    await expect(store.deleteEntry("示例书")).resolves.toBe(false);
+    const prepared = await store.prepareEntry("示例书", "delete");
+    expect(prepared).not.toBeNull();
+    await expect(prepared!.apply()).resolves.toBe(false);
     expect(store.errorMessage.value).toContain("interrupted");
     expect(store.activeId.value).toBe(CHAPTER_B);
     expect(stored()).toEqual(documents.session());
@@ -646,12 +697,14 @@ describe("workbench vault lifecycle", () => {
     await store.openEntry(CHAPTER_A, "甲");
     const before = stored();
     const rename = gate();
-    host.bridge.renameEntry = vi.fn(async () => {
+    host.storage.mutate = vi.fn(async () => {
       await rename.promise;
-      return { tree: TREE, relPath: "新路径.md" };
+      return committed("新路径.md", { kind: "renamed" });
     });
-    const changing = store.renameEntry(CHAPTER_A, "新路径");
-    await vi.waitFor(() => expect(host.bridge.renameEntry).toHaveBeenCalledOnce());
+    const prepared = await store.prepareEntry(CHAPTER_A, "rename");
+    expect(prepared).not.toBeNull();
+    const changing = prepared!.apply("新路径");
+    await vi.waitFor(() => expect(host.storage.mutate).toHaveBeenCalledOnce());
     await store.dispose();
     rename.release();
     await expect(changing).resolves.toBe(false);

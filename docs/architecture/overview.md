@@ -28,11 +28,13 @@
 ## 原则
 
 - **文件即真相**：书库是用户的本地文件夹。小说按 `书/正文/` 存成 `.md` 章节；书内正文外的目录以及其他位置的 `.md` 是普通文档。导入 TXT 时自动拆分卷 / 章并生成 `.md`，原 TXT 不受影响，导入后不再被引用。SQLite 索引、搜索、字数都是可删除重建的缓存。
-- **书的 `.lore/` 属于书**：书籍标记、快照、高亮配套和恢复日志放在书目录的 `.lore/`，随书移动和同步；普通目录不创建 `.lore/`。
+- **提交与核对分离**：所有结构变更经 `VaultMutation` 与统一回执确认发布，目录扫描、标签刷新和提示展示失败不会把已写入的操作变成“需要重试”；确认与清理绑定到具体来源、文件身份和恢复记录，未知数据保留并提示另存。
+- **书的 `.lore/` 属于书**：书籍标记、恢复日志以及后续的快照、高亮配套放在书目录的 `.lore/`，随书移动和同步；普通目录不创建 `.lore/`。
 - **Rust 负责重活与校验**：编码探测、无损保存、原子写、文件监听、索引与搜索、快照、自动化网关和权限检查都在 Rust；WebView 出问题不影响落盘。
 - **WebView 负责界面和 Mod 运行时**：Vue 管界面，CM6 管文本，Cordis 管 Mod；Mod 能改界面和编辑器。
-- **一条数据通路**：界面和 Mod → HostBridge → Rust 命令；事件由 Rust 推送或 Mod 运行时内部广播。界面层不直接碰文件系统。
+- **一条数据通路**：界面和 Mod → HostBridge → Rust 命令；事件由 Rust 推送或 Mod 运行时内部广播。界面层不直接碰文件系统。写入、清理和恢复命令使用统一的请求 / 回执协议，区分已提交、明确拒绝与未确认；后续扫描或界面失败不撤销已确认的发布结果，见 [ADR-0017](../adr/0017-vault-mutation-evidence-and-draft-safety.md)。
 - **两侧各自独立**：TS 侧不感知 Tauri；Rust crates 不依赖 Tauri，CLI 和测试可直接复用。
+- **来源确认与草稿保全**：改名、删除、改标题先用用户当前看到的书库树和已打开文档版本生成来源凭据，宿主在提交锁内复核目标占用与相关数据；无法确认归属的草稿、损坏或未知记录、未决改名计划保留原件并提示另存。字段与行为见 [rust-core.md](rust-core.md)、[frontend.md](frontend.md) 与 [mobile.md](mobile.md)。
 - **一章 / 一文档一个编辑文档**：不把整本书读进内存。
 
 ## 内容模型与编辑模式
@@ -47,10 +49,10 @@
 **打开并编辑一章**
 
 ```
-点章节 → 界面 → ctx.documents.open() → DocumentStore → host.openFile() → Rust 读文件（探测编码、返回 mtime 与 kind）
+点章节 → 界面 → ctx.documents.open() → 内核经注入的 DocumentStore（界面用 VaultStorage 适配）→ Rust open_file（二进制帧带请求标识、路径、版本、文件身份与 kind，HostBridge 核对）
 → editor 服务把 open 事件转给 EditorKernel，由它建立 EditorState 并挂载章节写作视图
 → 打字在 CM6 内部完成（不走 IPC，不触发 Vue 重渲染）
-→ 停止输入后，documents 服务经 DocumentStore 调 host.saveFile() → Rust 同步暂存、核对 mtime 与原始字节哈希、原子替换 → 状态栏显示“已保存”
+→ 停止输入后，documents 服务经 DocumentStore.save() → VaultStorage.save 提交 checked 基线与文件身份 → Rust save_file（Request / Reply 与 WriteOutcome：同步暂存、核对 mtime / 原始字节哈希 / 文件身份、原子替换）→ 回执写入文档状态并显示“已保存”
 ```
 
 普通文档走同样的 HostBridge / EditorKernel 流程；当前阶段挂载原文编辑配置，完整 Markdown 解析后续接入。
@@ -77,7 +79,7 @@
 
 - **Rust 主进程**：窗口与事件循环；异步命令跑在 tokio；索引、全文搜索、大文件解码放阻塞线程池；SQLite 用连接池；文件监听合并（防抖）事件后再发给前端。
 - **WebView**：Vue 界面层、CM6、Mod 运行时和所有 Mod；不整本加载书；目录用虚拟列表；输入法组字期间冻结 Mod 装饰。
-- **大块数据**：章节正文、TXT 分块用 Tauri 的二进制响应返回，不走 JSON。
+- **大块数据**：章节正文由 `open_file` 以二进制帧返回，不走 JSON；TXT 导入在 Rust 内读取源文件。
 - **单实例**：桌面端只运行一个 App；CLI 和 MCP 连到它，避免同时写同一个文件。
 - **移动端**：单窗口；Android 11+ 软键盘通过 IME inset 收缩内容区并同步键盘可见状态（`MainActivity` 设置 `SOFT_INPUT_ADJUST_NOTHING`，旧版本保留 `adjustResize`）；回到前台时增量重扫（移动端文件监听不可靠）；TTS、分享接收、文件选择用少量原生插件。
 
@@ -90,21 +92,23 @@
     正文/第一卷/第1章 xxx.md   卷（可选）
     设定/人物.md               普通文档（完整 Markdown）
     灵感.md                    书目录下的普通文档
-    .lore/                     书籍数据：book.json、快照、高亮配套、恢复日志
-                               （删除不损书稿，但会失去书籍标记、历史和恢复能力）
+    .lore/                     书内数据：book.json、恢复日志
+                               （快照、高亮为后续约定；删除不损书稿，但会失去书籍标记和恢复能力）
   普通目录/                    任意多层级，可放普通文档
     笔记.md
   随笔.md                      书库根目录的普通文档
 <应用数据目录>/
-  index.sqlite                 缓存：章节 / 文档、字数、全文索引、快照索引，可删除重建
+  index.sqlite                 缓存：章节 / 文档、字数、全文索引、快照索引（后续接入）
   recovery/<书库ID>/            普通文档的未保存恢复日志（按书库 ID 和相对路径隔离）
+  rename/<书库ID>/             跨位置改名计划（未完成时在界面显式核对）
+  saf-* / saf-transfer/        独立 SAF 验证包的私有记录、计划与传输暂存
   installed-mods/<包名>/<版本>/ 第三方 Mod 安装包（官方包随应用内嵌）
-  modpacks/                    已安装整合包记录
+  modpacks/                    已安装整合包记录（后续接入）
   config.json                  设备身份与书库注册表
-  credentials/                 凭据（系统钥匙串 / 安全存储）
+  credentials/                 凭据（系统钥匙串 / 安全存储，后续接入）
 ```
 
-完整布局和异常布局规则见 [data-model.md](data-model.md)。
+完整布局和异常布局规则见 [data-model.md](data-model.md)；其中索引、快照 / 高亮、整合包安装与凭据存储尚未实现，目标布局与实际进度见该文档和 [development/README.md](../development/README.md)。
 
 ## 扩展方式（摘要）
 

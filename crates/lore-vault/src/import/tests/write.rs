@@ -12,7 +12,7 @@ fn import_writes_the_book_and_leaves_no_staging_folder() {
         "第一卷 起\n第1章 开始\n正文一。\n第2章 转折\n\n正文二。\n第1章 开始\n重名。\n",
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
     assert_eq!(result.report.volumes, 1);
     assert_eq!(result.report.chapters, 3);
     // The staging folder left with the rename: only the book is in the vault.
@@ -62,7 +62,7 @@ fn import_into_a_vault_it_cannot_write_to_leaves_nothing_behind() {
     let mut read_only = fs::metadata(&root).unwrap().permissions();
     read_only.set_mode(mode & !0o222);
     fs::set_permissions(&root, read_only).unwrap();
-    let err = import_book_from_txt(&root, &file, "长夜").unwrap_err();
+    let err = import_book_from_txt(&writer(&root), &file, "长夜").unwrap_err();
     assert!(matches!(err, VaultError::Io(_)), "{err:?}");
     assert_eq!(
         fs::read_dir(&root)

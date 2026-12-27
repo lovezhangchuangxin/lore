@@ -14,16 +14,32 @@ use std::path::Path;
 
 use lore_core::read_text_file;
 
-pub use document::import_document;
+pub(crate) use document::import_document;
 
 use crate::error::VaultError;
-use crate::model::ImportBookResult;
-use crate::paths::{canonical_root, exists, validate_entry_name};
-use crate::scan::scan_vault;
+use crate::paths::validate_entry_name;
+use crate::{ImportReport, MutationEffect, MutationReceipt, VaultWriter};
 
 use book::split_txt;
 use report::base_report;
 use write::write_book;
+
+#[derive(Debug)]
+pub(crate) struct Imported {
+    pub rel_path: String,
+    pub report: ImportReport,
+}
+
+impl From<Imported> for MutationReceipt {
+    fn from(imported: Imported) -> Self {
+        Self::new(
+            imported.rel_path,
+            MutationEffect::Imported {
+                report: imported.report,
+            },
+        )
+    }
+}
 
 fn source_stem(path: &Path) -> String {
     path.file_stem()
@@ -39,12 +55,11 @@ fn extension(path: &Path) -> String {
 }
 
 /// Import a TXT file as a new book, splitting volumes and chapters.
-pub fn import_book_from_txt(
-    root: &Path,
+pub(crate) fn import_book_from_txt(
+    writer: &VaultWriter,
     source_path: &Path,
     name: &str,
-) -> Result<ImportBookResult, VaultError> {
-    let real_root = canonical_root(root)?;
+) -> Result<Imported, VaultError> {
     let name = validate_entry_name(name)?;
     if extension(source_path) != "txt" {
         return Err(VaultError::UnsupportedFormat(
@@ -54,11 +69,7 @@ pub fn import_book_from_txt(
     let file = read_text_file(source_path)?;
     let source_title = source_stem(source_path);
     let parsed = split_txt(&file.text, &source_title);
-    let target = real_root.join(&name);
-    if exists(&target) {
-        return Err(VaultError::AlreadyExists(name));
-    }
-    let volume_count = write_book(&parsed, &name, &target)?;
+    let volume_count = write_book(writer, &parsed, &name)?;
 
     let mut report = base_report(
         &file,
@@ -81,8 +92,7 @@ pub fn import_book_from_txt(
         ));
     }
     report.warnings.extend(parsed.notes.iter().cloned());
-    Ok(ImportBookResult {
-        tree: scan_vault(&real_root)?,
+    Ok(Imported {
         rel_path: name,
         report,
     })

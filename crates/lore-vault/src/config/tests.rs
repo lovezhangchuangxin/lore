@@ -1,5 +1,7 @@
 use super::*;
+use crate::ops::create_book;
 use crate::test_support::temp_vault as temp_dir;
+use crate::test_support::{draft, rename, writer};
 
 #[test]
 fn registers_stable_vault_ids_and_device_identity() {
@@ -270,7 +272,7 @@ fn refuses_non_files_and_dangling_or_live_links() {
 
 #[test]
 fn registry_loss_or_reassignment_cannot_detach_a_document_draft() {
-    use crate::{clear_recovery, read_recovery, rename_entry, write_recovery};
+    use crate::{clear_recovery, read_recovery};
     let data = temp_dir("app");
     let root = temp_dir("vault");
     let rel = "随笔.md";
@@ -278,14 +280,14 @@ fn registry_loss_or_reassignment_cannot_detach_a_document_draft() {
     let path = config_path(&data);
     let reg = register_vault(&data, &root).unwrap();
     let id = &reg.vault_id;
-    let token = write_recovery(&data, &root, id, rel, "唯一草稿").unwrap();
+    let token = draft(&data, &root, id, rel, "唯一草稿").unwrap();
     let file = fs::read_dir(data.join("recovery").join(id).join(".随笔.md"))
         .unwrap()
         .next()
         .unwrap()
         .unwrap()
         .path();
-    let draft = fs::read(&file).unwrap();
+    let original_draft = fs::read(&file).unwrap();
     let original = fs::read(&path).unwrap();
     let mut other = decode(&path, &original).unwrap();
     other.vaults[0].path = "content://docs/tree/new".into();
@@ -294,11 +296,11 @@ fn registry_loss_or_reassignment_cannot_detach_a_document_draft() {
     assert!(!path.exists());
     for replacement in [b"{broken".to_vec(), serde_json::to_vec(&other).unwrap()] {
         fs::write(&path, &replacement).unwrap();
-        assert!(write_recovery(&data, &root, id, rel, "新稿").is_err());
+        assert!(draft(&data, &root, id, rel, "新稿").is_err());
         assert!(clear_recovery(&data, &root, id, rel, &token).is_err());
-        assert!(rename_entry(&data, &root, id, rel, "新名").is_err());
+        assert!(rename(&data, &root, id, rel, "新名").is_err());
         assert_eq!(fs::read(&path).unwrap(), replacement);
-        assert_eq!(fs::read(&file).unwrap(), draft);
+        assert_eq!(fs::read(&file).unwrap(), original_draft);
         assert_eq!(fs::read_to_string(root.join(rel)).unwrap(), "原文");
     }
     fs::write(&path, &original).unwrap();
@@ -341,14 +343,14 @@ fn readonly_config_allows_known_registrations_but_no_replacement_or_redirect() {
 
 #[test]
 fn chapter_drafts_remain_readable_but_cannot_be_claimed_with_a_temporary_id() {
-    use crate::{clear_recovery, create_book, read_recovery, write_recovery};
+    use crate::{clear_recovery, read_recovery};
     let data = temp_dir("data");
     let root = temp_dir("chapter");
     let id = register_vault(&data, &root).unwrap().vault_id;
-    create_book(&root, "书").unwrap();
+    create_book(&writer(&root).lock().unwrap(), "书").unwrap();
     let rel = "书/正文/章.md";
     fs::write(root.join(rel), "正文").unwrap();
-    let token = write_recovery(&data, &root, &id, rel, "章节原稿").unwrap();
+    let token = draft(&data, &root, &id, rel, "章节原稿").unwrap();
     let file = root
         .join("书/.lore/recovery/.章.md")
         .join(format!("{}.json", token.split_once(':').unwrap().0));
@@ -360,7 +362,7 @@ fn chapter_drafts_remain_readable_but_cannot_be_claimed_with_a_temporary_id() {
     assert!(!set.warnings.is_empty());
     assert_eq!(set.records[0].info.log.content, "章节原稿");
     assert!(clear_recovery(&data, &root, "local-test", rel, &set.records[0].token).is_err());
-    assert!(write_recovery(&data, &root, "local-test", rel, "无法认领").is_err());
+    assert!(draft(&data, &root, "local-test", rel, "无法认领").is_err());
     assert_eq!(fs::read(&path).unwrap(), b"broken");
     assert_eq!(fs::read(&file).unwrap(), bytes);
     fs::write(&path, original).unwrap();
@@ -416,7 +418,7 @@ fn aliases_and_stale_backups_cannot_detach_a_draft() {
     let reg = register_vault(&data, &root).unwrap();
     let rel = "work.md";
     fs::write(root.join(rel), "body").unwrap();
-    let token = crate::write_recovery(&data, &root, &reg.vault_id, rel, "only draft").unwrap();
+    let token = draft(&data, &root, &reg.vault_id, rel, "only draft").unwrap();
     let draft = data
         .join("recovery")
         .join(&reg.vault_id)
@@ -477,4 +479,64 @@ fn aliases_and_stale_backups_cannot_detach_a_draft() {
     assert_eq!(set.records[0].info.log.content, "only draft");
     fs::remove_dir_all(root).unwrap();
     fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn tree_lookup_never_initializes_or_changes_the_registry() {
+    let data = temp_dir("tree-lookup");
+    let path = config_path(&data);
+    let uri = "content://com.example.documents/tree/primary%3AOne";
+    assert!(registered_tree_uri(&data, uri).is_err());
+    assert!(!path.exists());
+    let first = register_tree_uri(&data, uri).unwrap();
+    let before = fs::read(&path).unwrap();
+    assert_eq!(
+        registered_tree_uri(&data, uri).unwrap().vault_id,
+        first.vault_id
+    );
+    assert!(registered_tree_uri(&data, &uri.replace("One", "Two")).is_err());
+    assert!(registered_tree_uri(&data, "/local").is_err());
+    assert_eq!(fs::read(path).unwrap(), before);
+    fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn registration_and_checked_saves_reject_overlapping_roots_in_both_directions() {
+    use crate::{SaveMode, VaultWriter};
+    let base = temp_dir("nested");
+    let parent = base.join("书库");
+    let child = parent.join("资料");
+    let sibling = base.join("书库备份");
+    fs::create_dir_all(&child).unwrap();
+    fs::create_dir_all(&sibling).unwrap();
+    let file = child.join("稿.md");
+    fs::write(&file, "原稿").unwrap();
+    let version = lore_core::read_text_file(&file).unwrap().version();
+    for (first, overlap, rel) in [(&parent, &child, "稿.md"), (&child, &parent, "资料/稿.md")] {
+        let data = temp_dir("registry");
+        let id = register_vault(&data, first).unwrap().vault_id;
+        let second = register_vault(&data, &sibling).unwrap().vault_id;
+        assert_ne!(id, second);
+        let config = config_path(&data);
+        let bytes = fs::read(&config).unwrap();
+        assert!(register_vault(&data, overlap).is_err());
+        #[cfg(unix)]
+        {
+            let alias = data.join("alias");
+            std::os::unix::fs::symlink(overlap, &alias).unwrap();
+            assert!(register_vault(&data, &alias).is_err());
+        }
+        for wrong in ["local-fallback", id.as_str()] {
+            let writer = VaultWriter::new(&data, overlap, wrong, &[]);
+            assert!(
+                writer
+                    .save_content(rel, "改写", SaveMode::Checked(version.clone()))
+                    .is_err()
+            );
+        }
+        assert_eq!(fs::read(&config).unwrap(), bytes);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "原稿");
+        fs::remove_dir_all(data).unwrap();
+    }
+    fs::remove_dir_all(base).unwrap();
 }

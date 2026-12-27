@@ -19,10 +19,17 @@ internal const val RAW_LIMIT = 128L * 1024 * 1024
 
 internal fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
+internal fun providerIdentity(uri: String): String =
+  MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).hex()
+
 // A foreground scan can update the current classification while the editor
 // still holds the earlier one. Bind the marker state to that editor's token.
-internal fun documentIdentity(uri: String, markedBook: Boolean): String =
-  MessageDigest.getInstance("SHA-256").digest("$markedBook:$uri".toByteArray()).hex()
+internal fun documentIdentity(uri: String, markedBook: Boolean) = providerIdentity("$markedBook:$uri")
+
+// Provider receipts contain the raw URI. File entries in a subtree must instead
+// match the editor, including the marker of their top-level directory.
+internal fun snapshotIdentity(uri: String, directory: Boolean, markedBook: Boolean) =
+  if (directory) providerIdentity(uri) else documentIdentity(uri, markedBook)
 
 internal data class TransferInfo(val length: Long, val hash: String)
 

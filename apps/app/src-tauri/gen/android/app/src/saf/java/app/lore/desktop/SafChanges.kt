@@ -55,14 +55,19 @@ internal fun SafTree.exportCopy(stem: String, extension: String, data: InputStre
 
 // Never compare IDs across a rename. Hash even hidden files and attachments, and
 // include empty directories so an incomplete copy cannot pass verification.
-internal fun SafTree.snapshot(entry: SafTree.Entry): Map<String, String> {
+internal fun SafTree.snapshot(
+  entry: SafTree.Entry, rel: String, identities: MutableMap<String, String>?,
+): Map<String, String> {
   val result = sortedMapOf<String, String>()
   val seen = mutableSetOf(root)
   val budget = ListingBudget()
+  // A top-level directory containing its own marker is rejected below.
+  val markedBook = rel.contains('/') && hasMarker(rel)
   fun visit(item: SafTree.Entry, path: String, depth: Int) {
     check(depth <= 48 && seen.add(item.uri)) { "目录重复、循环或层级过深" }
     budget.entry(path)
     budget.text(item.uri.encodedPath)
+    identities?.put(path, snapshotIdentity(item.uri.toString(), item.directory, markedBook))
     if (item.directory) {
       val children = list(item.uri)
       check(children[".lore"]?.takeIf { it.directory }?.let { list(it.uri)["book.json"] } == null) {
@@ -121,12 +126,16 @@ private fun SafTree.locate(rel: String, target: String, action: String?): Locati
 
 internal fun SafTree.observe(rel: String, target: String, action: String?): Map<String, Any> {
   val at = locate(rel, target, action)
+  // A review can accept only one occupied position. Collect its object IDs in
+  // the same walk that hashes bytes, so descendants are never rebound by path.
+  val identities = mutableMapOf<String, String>()
   return buildMap {
     put("names", at.entries.keys.toList())
     put("parentIdentity", at.parent.identity())
     put("identity", at.identity)
-    at.old?.let { put("old", snapshot(it)) }
-    at.new?.let { put("new", snapshot(it)) }
+    at.old?.let { put("old", snapshot(it, rel, identities)) }
+    at.new?.let { put("new", snapshot(it, target, if (at.old == null) identities else null)) }
+    put("identities", identities)
   }
 }
 
@@ -134,13 +143,16 @@ internal class UncertainChange(cause: Exception) : IOException("文件操作结�
 
 internal fun SafTree.change(
   op: String, rel: String, name: String, expected: Map<String, String>,
-  parentIdentity: String, identity: String, names: Set<String>, fault: String?,
+  identities: Map<String, String>, parentIdentity: String, identity: String, names: Set<String>, fault: String?,
 ): String {
   val creating = op == "document" || op == "directory"
   val dir = if (creating) rel else rel.substringBeforeLast('/', "")
   val source = if (creating) "" else rel
   val target = if (dir.isEmpty()) name else "$dir/$name"
-  if (!creating) check(snapshot(find(rel)) == expected) { "改名前内容已变化" }
+  if (!creating) {
+    val observed = mutableMapOf<String, String>()
+    check(snapshot(find(rel), rel, observed) == expected && observed == identities) { "改名前内容或文件身份已变化" }
+  }
   requireGrant()
   val at = locate(source, target, op)
   check(at.parent.identity() == parentIdentity && at.identity == identity && at.entries.keys == names && at.new == null) {

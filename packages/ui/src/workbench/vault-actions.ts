@@ -1,20 +1,29 @@
 import type { EditorCore } from "@loreapp/editor-kernel";
-import {
-  HostError,
-  type CreateResult,
-  type HostBridge,
-  type ImportReport,
-  type VaultTree,
-  type SaveResult,
+import type {
+  DraftRecords,
+  HostBridge,
+  MutationReceipt,
+  SaveResult,
+  SourceSelection,
+  SourceVersion,
+  VaultMutation,
+  WriteOutcome,
 } from "@loreapp/host";
 import type { DocumentsService } from "@loreapp/kernel";
 import type { DocumentId, DocumentStatus } from "@loreapp/mod-api";
 
-import { requiresExplicitOverwrite } from "./document-store";
 import { errorText } from "./format";
+import { sourceSelection, sourceTitle, withAcceptedVersions } from "./source-selection";
 import type { WorkbenchSessions } from "./sessions";
 import { findVolume, mapPath, pathAffected, titleLookup } from "./tree";
 import type { AttachedVault, VaultState } from "./vault-state";
+import {
+  beginReview,
+  draftExportAllowed,
+  finishReview,
+  readReview,
+  restoreReview,
+} from "./write-review";
 
 export type { PathChange } from "./vault-state";
 
@@ -22,14 +31,15 @@ export interface VaultActionsDeps {
   readonly bridge: HostBridge;
   readonly documents: Pick<
     DocumentsService,
-    | "getDiskVersion"
     | "waitForPendingOpens"
     | "withClosedPaths"
+    | "withReservedPaths"
     | "snapshot"
-    | "save"
+    | "prepareSources"
     | "close"
     | "open"
     | "activate"
+    | "getText"
   >;
   readonly editorCore: Pick<EditorCore, "flushPendingChanges">;
   readonly state: VaultState;
@@ -37,92 +47,115 @@ export interface VaultActionsDeps {
   readonly openEntry: (relPath: DocumentId, title: string) => Promise<boolean>;
 }
 
-type CreatedEntry = CreateResult & { report?: ImportReport };
-/** A missing destination leaves the path unchanged. null means deletion. */
-type ChangedEntry = { relPath?: string | null; tree?: VaultTree };
+const labels = {
+  createBook: "新建书",
+  createVolume: "新建卷",
+  createChapter: "新建章节",
+  createDocument: "新建文档",
+  createDirectory: "新建目录",
+  importBook: "导入书",
+  importDocument: "导入文档",
+  rename: "重命名",
+  retitle: "修改章节标题",
+  delete: "删除",
+  saveDraftAs: "草稿另存",
+  discardDraft: "删除草稿",
+} as const satisfies Record<VaultMutation["kind"], string>;
 
-function uncertain(error: unknown, vault: AttachedVault): error is HostError {
-  return (
-    error instanceof HostError &&
-    (error.code === "operation-uncertain" ||
-      (requiresExplicitOverwrite(vault.path) && error.code === "unknown"))
-  );
+type EntryChange = Extract<VaultMutation, { relPath: string }>;
+type WithOptionalEvidence<T> = T extends {
+  kind: "retitle";
+  relPath: string;
+  title: string;
+  expected: SaveResult;
+  sourceToken: string;
+}
+  ? Omit<T, "expected" | "sourceToken"> & Partial<Pick<T, "expected" | "sourceToken">>
+  : T extends EntryChange
+    ? Omit<T, "expected"> & Partial<Pick<T, "expected">>
+    : never;
+type Request = Exclude<VaultMutation, EntryChange> | WithOptionalEvidence<EntryChange>;
+
+function overlaps(a: string, b: string): boolean {
+  const x = a.normalize().toLowerCase();
+  const y = b.normalize().toLowerCase();
+  return pathAffected(x, y) || pathAffected(y, x);
+}
+
+async function acceptedVersion(
+  vault: AttachedVault,
+  relPath: string,
+  versions: readonly SourceVersion[],
+): Promise<SaveResult> {
+  const accepted = versions.find((item) => item.relPath === relPath);
+  if (accepted)
+    return {
+      mtimeMs: accepted.version.mtimeMs,
+      hash: accepted.version.hash,
+      fileKey: accepted.version.fileKey,
+    };
+  const { mtimeMs, hash, fileKey } = (await vault.storage.open(relPath)).meta;
+  return { mtimeMs, hash, fileKey };
+}
+
+function records(vault: AttachedVault | null): DraftRecords {
+  if (!vault || vault.storage.recovery.kind !== "records")
+    throw new Error("此书库无本机草稿目录。");
+  return vault.storage.recovery;
 }
 
 export function createVaultActions(deps: VaultActionsDeps) {
   const { bridge, documents, editorCore, state, sessions, openEntry } = deps;
-  const { current, busy, loading, errorMessage, pathChange, lastCreatedPath } = state;
+  const {
+    current,
+    busy,
+    loading,
+    errorMessage,
+    pathChange,
+    lastCreatedPath,
+    operationUncertain,
+    pendingRename,
+  } = state;
 
-  async function runMutation(
-    what: string,
-    action: (vault: AttachedVault) => Promise<boolean>,
-  ): Promise<boolean> {
-    const vault = current.value;
-    if (!vault || busy.value || loading.value) return false;
-    busy.value = true;
-    state.operationUncertain.value = false;
-    errorMessage.value = null;
-    pathChange.value = null;
-    lastCreatedPath.value = null;
+  async function refresh(vault: AttachedVault, warnings: string[]): Promise<boolean> {
     try {
-      const ok = await action(vault);
-      return current.value === vault && ok;
+      const tree = await bridge.scanVault(vault.path);
+      if (current.value !== vault) return false;
+      state.applyTree(tree);
+      return true;
     } catch (error) {
-      if (current.value === vault && uncertain(error, vault)) {
-        state.operationUncertain.value = true;
-        errorMessage.value = error.message;
-        try {
-          const tree = await bridge.scanVault(vault.path);
-          if (current.value === vault) {
-            state.applyTree(tree);
-            errorMessage.value =
-              what + "结果需要核对，已重新扫描书库。请检查实际文件和本机恢复记录。" + error.message;
-          }
-        } catch (cause) {
-          if (current.value === vault) errorMessage.value = error.message + errorText(cause);
-        }
-        return false;
-      }
-      if (current.value === vault) errorMessage.value = `${what}失败：${errorText(error)}`;
+      warnings.push("列表刷新失败，请刷新书库。" + errorText(error));
       return false;
-    } finally {
-      busy.value = false;
     }
   }
 
-  function createEntry(
-    what: string,
-    create: (path: string) => Promise<CreatedEntry>,
-    reveal: (result: CreatedEntry) => void | Promise<void>,
-    destination?: string,
-  ): Promise<boolean> {
-    return runMutation(what, async (vault) => {
-      // A deleted provider file can still have a live or loading tab. Never
-      // adopt that tab as the editor for a newly created object at its path.
-      const result =
-        destination && requiresExplicitOverwrite(vault.path)
-          ? await documents.withClosedPaths(
-              (id) => pathAffected(id, destination),
-              () => {
-                if (current.value !== vault) throw new Error("书库已变更，已取消新建。");
-                return create(vault.path);
-              },
-              "新建",
-            )
-          : await create(vault.path);
-      if (current.value !== vault) return false;
-      state.applyTree(result.tree);
-      // Let the editor take focus before the report moves it to the confirmation button.
-      await reveal(result);
-      if (current.value !== vault) return false;
-      if (result.report) state.importReport.value = result.report;
+  // Closing and reopening the dialog can leave multiple reads in flight on
+  // the same attachment. A resolution invalidates every earlier observation.
+  let planRequest = 0;
+  async function reviewPlan(vault: AttachedVault, warnings: string[]): Promise<boolean> {
+    const request = ++planRequest;
+    const { recovery } = vault.storage;
+    if (recovery.kind !== "records") return true;
+    try {
+      const plan = await recovery.pendingRename();
+      if (current.value !== vault || request !== planRequest) return false;
+      pendingRename.value = plan;
       return true;
-    });
+    } catch (error) {
+      warnings.push("读取改名计划失败，请在书库恢复中核对。" + errorText(error));
+      return false;
+    }
   }
 
-  async function openCreated({ tree, relPath }: CreatedEntry, fallback: string): Promise<void> {
-    lastCreatedPath.value = relPath;
-    await openEntry(relPath, titleLookup(tree).get(relPath) ?? fallback);
+  async function uncertain(vault: AttachedVault, what: string, reason: string): Promise<void> {
+    if (current.value !== vault) return;
+    operationUncertain.value = true;
+    state.needsReview.value = what + "结果需要核对，请检查实际文件和恢复记录。";
+    const warnings = [state.needsReview.value, reason];
+    if (await refresh(vault, warnings)) warnings.push("已重新扫描书库，未重复提交。");
+    if (current.value !== vault) return;
+    await reviewPlan(vault, warnings);
+    if (current.value === vault) errorMessage.value = warnings.join(" ");
   }
 
   async function reopenTabs(
@@ -131,223 +164,492 @@ export function createVaultActions(deps: VaultActionsDeps) {
     activeId: DocumentId | null,
     from: string,
     to: string,
-  ): Promise<void> {
+    warnings: string[],
+  ) {
     if (!tabs.length) return;
     const titles = titleLookup(state.tree.value);
-    const failed: string[] = [];
     for (const tab of tabs) {
       if (current.value !== vault) return;
       const id = mapPath(tab.id, from, to);
       try {
         await documents.open(id, { title: titles.get(id) ?? tab.title, activate: false });
       } catch (error) {
-        failed.push(`${tab.title}：${errorText(error)}`);
+        warnings.push("未能重新打开“" + tab.title + "”。" + errorText(error));
       }
     }
     if (current.value !== vault) return;
     const active = activeId === null ? null : mapPath(activeId, from, to);
-    if (active && documents.snapshot().tabs.some((tab) => tab.id === active)) {
+    if (active && documents.snapshot().tabs.some((tab) => tab.id === active))
       await documents.activate(active);
-    }
-    if (current.value === vault && failed.length) {
-      errorMessage.value = `部分标签未能重新打开：${failed.join("；")}`;
-    }
   }
 
-  /** Save the entire affected set before closing even the first tab. */
-  async function saveAffected(
+  function readSelection(vault: AttachedVault, relPath: string): SourceSelection {
+    const tree = state.tree.value;
+    if (!tree) throw new Error("书库列表尚未加载，请刷新后重试。");
+    void vault;
+    return sourceSelection(tree, relPath);
+  }
+
+  function currentSelection(
     vault: AttachedVault,
-    tabs: readonly DocumentStatus[],
-  ): Promise<boolean> {
-    for (const tab of tabs) {
-      if (tab.pending !== null || (tab.hasUnsaved && tab.saveState === "error")) {
-        errorMessage.value = `“${tab.title}”还有未处理的保存确认或保存错误，请先处理后重试。`;
-        return false;
-      }
-      if (tab.hasUnsaved) {
-        const saved = await documents.save(tab.id);
-        if (current.value !== vault) return false;
-        const after = documents.snapshot().tabs.find((item) => item.id === tab.id);
-        if (!saved || !after || after.hasUnsaved || after.pending !== null) {
-          errorMessage.value = `“${tab.title}”未能保存，已取消操作。请先处理该标签后重试。`;
-          return false;
-        }
-      }
-    }
-    return true;
+    relPath: string,
+    accepted: readonly SourceVersion[],
+  ): SourceSelection {
+    const selection = withAcceptedVersions(readSelection(vault, relPath), accepted);
+    if (
+      (selection.kind === "chapter" || selection.kind === "document") &&
+      accepted.some((item) => item.relPath === relPath)
+    )
+      selection.title = sourceTitle(relPath, documents.getText(relPath));
+    return selection;
   }
 
-  function changePath(
-    operation: "重命名" | "删除" | "修改章节标题",
-    target: string,
-    change: (vault: AttachedVault, version?: SaveResult) => Promise<ChangedEntry>,
-    destinations: readonly string[] = [],
-  ): Promise<boolean> {
-    return runMutation(operation, async (vault) => {
-      await documents.waitForPendingOpens((id) => pathAffected(id, target));
-      if (current.value !== vault) return false;
-      await editorCore.flushPendingChanges();
-      if (current.value !== vault) return false;
-      const { tabs, activeId } = documents.snapshot();
-      const affected = tabs.filter((tab) => pathAffected(tab.id, target));
-      if (!(await saveAffected(vault, affected))) return false;
+  async function readyTabs(vault: AttachedVault, source: string) {
+    await documents.waitForPendingOpens((id) => pathAffected(id, source));
+    if (current.value !== vault) return null;
+    await editorCore.flushPendingChanges();
+    if (current.value !== vault) return null;
+    const { activeId, tabs } = documents.snapshot();
+    const affected = tabs.filter((tab) => pathAffected(tab.id, source));
+    // Published status can lag the current keystroke. Let the kernel drain its
+    // live documents and capture their accepted disk versions in one pass.
+    const accepted = await documents.prepareSources(affected.map((tab) => tab.id));
+    if (current.value !== vault) return null;
+    return { activeId, affected, accepted };
+  }
 
-      const version = documents.getDiskVersion(target);
-      return sessions.deferPersistence(async () => {
-        // Until the host confirms a new path, any failure restores the old one.
-        let destination: string | null = target;
+  /** Bind a confirmation to one attachment and the pre-dialog source. Never
+   * acquire replacement evidence when retrying the same confirmation. */
+  async function prepareEntry(relPath: string, kind: EntryChange["kind"]) {
+    const vault = current.value;
+    if (!vault || busy.value || loading.value) return null;
+    restoreReview(state, vault);
+    if (operationUncertain.value) {
+      errorMessage.value = state.needsReview.value;
+      return null;
+    }
+    busy.value = true;
+    errorMessage.value = null;
+    try {
+      const selection = readSelection(vault, relPath);
+      const ready = await readyTabs(vault, relPath);
+      if (!ready) return null;
+      const patched = withAcceptedVersions(selection, ready.accepted);
+      if (
+        (patched.kind === "chapter" || patched.kind === "document") &&
+        ready.accepted.some((item) => item.relPath === relPath)
+      ) {
+        // A pending edit may have changed the displayed heading. The kernel
+        // has just written exactly this text, so derive the host's title from it.
+        patched.title = sourceTitle(relPath, documents.getText(relPath));
+      }
+      const token = await documents.withReservedPaths(
+        () => vault.storage.sourceToken(patched, ready.accepted),
+        "核对",
+      );
+      const version =
+        kind === "retitle" ? await acceptedVersion(vault, relPath, ready.accepted) : null;
+      if (current.value !== vault) return null;
+      let used = false;
+      return {
+        async apply(value = ""): Promise<boolean> {
+          if (current.value !== vault || used) return false;
+          used = true;
+          const change: EntryChange =
+            version !== null
+              ? { kind: "retitle", relPath, title: value, expected: version, sourceToken: token }
+              : kind === "delete"
+                ? { kind: "delete", relPath, expected: token }
+                : { kind: "rename", relPath, newName: value, expected: token };
+          const ok = await run(change);
+          if (!ok && !operationUncertain.value) used = false;
+          return ok;
+        },
+      };
+    } catch (error) {
+      if (current.value === vault) errorMessage.value = "无法核对原位置。" + errorText(error);
+      return null;
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function reveal(change: VaultMutation, relPath: string): Promise<boolean> {
+    const tree = state.tree.value;
+    switch (change.kind) {
+      case "createBook":
+      case "importBook":
+        state.expandBook(relPath);
+        return true;
+      case "createVolume":
+        state.expandBook(change.bookRelPath);
+        return true;
+      case "createDirectory":
+        if (
+          change.parentRelPath &&
+          tree?.books.some((book) => book.relPath === change.parentRelPath)
+        )
+          state.expandBook(change.parentRelPath);
+        return true;
+      case "createChapter": {
+        state.expandBook(change.bookRelPath);
+        const target = tree && change.volume && findVolume(tree, change.bookRelPath, change.volume);
+        if (target) state.expandVolume(target.relPath);
+        break;
+      }
+      case "rename":
+      case "delete":
+      case "retitle":
+      case "discardDraft":
+        return true;
+    }
+    return openEntry(
+      relPath,
+      titleLookup(tree).get(relPath) ?? ("title" in change ? change.title : "导入文档"),
+    );
+  }
+
+  async function submit(
+    vault: AttachedVault,
+    change: VaultMutation,
+  ): Promise<WriteOutcome<MutationReceipt>> {
+    const { storage } = vault;
+    const dispatch = async (paths: readonly string[]) => {
+      if (current.value !== vault) throw new Error("书库已变更，已取消操作。");
+      // Exporting an orphaned draft must stay available while an unrelated
+      // operation is waiting for review. It does not clear or replace that
+      // marker; the host still checks the chosen name against every plan.
+      const existing = readReview(vault);
+      const marker =
+        change.kind === "saveDraftAs" && existing !== null
+          ? null
+          : beginReview(vault, labels[change.kind]);
+      if (marker !== null) state.reviewToken.value = marker;
+      try {
+        const result = await storage.mutate(change, paths);
+        if (result.status !== "unconfirmed") {
+          if (marker !== null) {
+            finishReview(vault, marker);
+            if (current.value === vault) {
+              state.reviewToken.value = null;
+              restoreReview(state, vault);
+            }
+          }
+        }
+        return result;
+      } catch (error) {
+        return { status: "unconfirmed" as const, message: errorText(error) };
+      }
+    };
+    const exact = storage.affectedPaths(change);
+    const operation =
+      change.kind === "rename"
+        ? "重命名"
+        : change.kind === "discardDraft"
+          ? "删除草稿"
+          : change.kind.startsWith("import")
+            ? "导入"
+            : "新建";
+    if (exact)
+      return documents.withClosedPaths(
+        (id) => exact.some((path) => overlaps(id, path)),
+        dispatch,
+        change.kind === "delete" || change.kind === "retitle" ? labels[change.kind] : operation,
+      );
+    return documents.withReservedPaths(
+      dispatch,
+      operation,
+      "relPath" in change ? (id) => pathAffected(id, change.relPath) : undefined,
+    );
+  }
+
+  /** Exactly one dispatch. Only the typed receipt determines where tabs may
+   * reopen. Every subsequent presentation task can fail independently. */
+  async function run(request: Request): Promise<boolean> {
+    const vault = current.value;
+    if (!vault || busy.value || loading.value) return false;
+    restoreReview(state, vault);
+    // A draft export stays available when an unrelated rename is awaiting
+    // review. A lost export receipt or an unknown marker still blocks retries.
+    if (
+      operationUncertain.value &&
+      !(request.kind === "saveDraftAs" && draftExportAllowed(state))
+    ) {
+      errorMessage.value = state.needsReview.value ?? "上次操作有待核对。";
+      return false;
+    }
+    const what = labels[request.kind];
+    const source = "relPath" in request ? request.relPath : null;
+    busy.value = true;
+    errorMessage.value = null;
+    pathChange.value = null;
+    lastCreatedPath.value = null;
+    let committed = false;
+    const warnings: string[] = [];
+    try {
+      const ready = source === null ? null : await readyTabs(vault, source);
+      if (source !== null && !ready) return false;
+      const active = ready?.activeId ?? null;
+      const affected = ready?.affected ?? [];
+      let change: VaultMutation;
+      if (request.kind === "retitle") {
+        const expected =
+          request.expected ??
+          (await acceptedVersion(vault, request.relPath, ready?.accepted ?? []));
+        const sourceToken =
+          request.sourceToken ??
+          (await documents.withReservedPaths(
+            () =>
+              vault.storage.sourceToken(
+                currentSelection(vault, request.relPath, ready?.accepted ?? []),
+                ready?.accepted ?? [],
+              ),
+            "核对",
+          ));
+        change = {
+          kind: "retitle",
+          relPath: request.relPath,
+          title: request.title,
+          expected,
+          sourceToken,
+        };
+      } else if (request.kind === "rename" || request.kind === "delete") {
+        const expected =
+          request.expected ??
+          (await documents.withReservedPaths(
+            () =>
+              vault.storage.sourceToken(
+                currentSelection(vault, request.relPath, ready?.accepted ?? []),
+                ready?.accepted ?? [],
+              ),
+            "核对",
+          ));
+        change =
+          request.kind === "rename"
+            ? { kind: "rename", relPath: request.relPath, newName: request.newName, expected }
+            : { kind: "delete", relPath: request.relPath, expected };
+      } else change = request;
+      if (current.value !== vault) return false;
+      const execute = async () => {
+        let destination = source;
+        let holdTabs = false;
         try {
           for (const tab of affected) {
             if (current.value !== vault) return false;
             await documents.close(tab.id);
           }
           if (current.value !== vault) return false;
-          if (documents.snapshot().tabs.some((tab) => pathAffected(tab.id, target))) {
+          if (
+            source !== null &&
+            documents.snapshot().tabs.some((tab) => pathAffected(tab.id, source))
+          ) {
             errorMessage.value = "有标签未能关闭，已取消操作。";
             return false;
           }
-          const result = await documents.withClosedPaths(
-            (id) =>
-              pathAffected(id, target) ||
-              (requiresExplicitOverwrite(vault.path) &&
-                destinations.some((candidate) => pathAffected(id, candidate))),
-            () => {
-              if (current.value !== vault) throw new Error(`书库已变更，已取消${operation}。`);
-              return change(vault, version);
-            },
-            operation,
-          );
+          const result = await submit(vault, change);
           if (current.value !== vault) return false;
-          if (result.relPath !== undefined) {
-            destination = result.relPath;
-            pathChange.value = { from: target, to: destination };
+          if (result.status === "rejected") {
+            errorMessage.value = what + "失败：" + result.message;
+            return false;
           }
-          // The local command has committed. Only the SAF provider already
-          // returns the tree it verified as part of the operation.
+          if (result.status === "unconfirmed") {
+            destination = null;
+            await uncertain(vault, what, result.message);
+            return false;
+          }
+          committed = true;
+          const { relPath, effect, warning } = result.value;
+          if (warning) warnings.push(warning);
+          if (source !== null && (effect.kind === "renamed" || effect.kind === "deleted")) {
+            destination = effect.kind === "deleted" ? null : relPath;
+            pathChange.value = { from: source, to: destination };
+          }
+          if (source === null && effect.kind !== "discarded") lastCreatedPath.value = relPath;
+          await refresh(vault, warnings);
+          if (current.value !== vault) return false;
           try {
-            const tree = result.tree ?? (await bridge.scanVault(vault.path));
-            if (current.value !== vault) return false;
-            state.applyTree(tree);
+            if (!(await reveal(change, relPath)))
+              warnings.push(errorMessage.value ?? "无法打开已创建的文档。");
           } catch (error) {
-            if (current.value !== vault) return false;
-            errorMessage.value =
-              operation + "已完成，列表刷新失败，请刷新书库。" + errorText(error);
+            warnings.push("定位条目失败。" + errorText(error));
+          } finally {
+            // Let the editor take focus before the report's confirmation button.
+            if (current.value === vault && effect.kind === "imported")
+              state.importReport.value = effect.report;
+          }
+          if (
+            current.value === vault &&
+            (pendingRename.value || (warning && effect.kind === "renamed"))
+          ) {
+            await reviewPlan(vault, warnings);
+            if (warning && effect.kind === "renamed" && pendingRename.value !== null)
+              holdTabs = true;
           }
           return true;
-        } catch (error) {
-          // Reopening the old name could attach a different document to this tab.
-          if (uncertain(error, vault)) destination = null;
-          throw error;
         } finally {
-          if (current.value === vault && destination !== null) {
-            await reopenTabs(vault, affected, activeId, target, destination);
+          if (current.value === vault && source !== null && destination !== null && !holdTabs) {
+            try {
+              await reopenTabs(vault, affected, active, source, destination, warnings);
+            } catch (error) {
+              warnings.push("恢复标签失败。" + errorText(error));
+            }
           }
         }
-      });
-    });
+      };
+      if (source === null) await execute();
+      else await sessions.deferPersistence(execute);
+    } catch (error) {
+      if (committed) warnings.push(errorText(error));
+      else if (current.value === vault) errorMessage.value = what + "失败：" + errorText(error);
+    } finally {
+      if (current.value === vault && warnings.length) {
+        const prefix = committed ? what + "已完成，" : (errorMessage.value ?? "");
+        errorMessage.value = prefix + warnings.join(" ");
+      }
+      busy.value = false;
+    }
+    return current.value === vault && committed;
   }
 
-  async function pickImportFile(kind: "book" | "document"): Promise<string | null> {
+  async function review() {
     const vault = current.value;
-    if (!vault) return null;
+    if (!vault || busy.value || loading.value) return false;
+    busy.value = true;
+    const warnings: string[] = [];
+    // Confirmation is about the notice the user saw, even if another
+    // window replaced it while the dialog was open.
+    const expected = state.reviewToken.value;
     try {
-      const file = await bridge.pickImportFile(kind);
-      return current.value === vault ? file : null;
+      if (expected !== readReview(vault)) {
+        state.reviewToken.value = null;
+        restoreReview(state, vault);
+        errorMessage.value = "待核对的操作已变化，请核对最新提示。";
+        return false;
+      }
+      const ok = await refresh(vault, warnings);
+      if (current.value !== vault) return false;
+      const checked = await reviewPlan(vault, warnings);
+      if (current.value !== vault) return false;
+      if (!ok || !checked || pendingRename.value || state.tree.value?.safPending) {
+        errorMessage.value = warnings.join(" ") || "请在恢复中心先核对未完成的操作。";
+        return false;
+      }
+      finishReview(vault, expected);
+      state.reviewToken.value = null;
+      operationUncertain.value = false;
+      state.needsReview.value = null;
+      restoreReview(state, vault);
+      errorMessage.value = state.needsReview.value;
+      return !operationUncertain.value;
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function reconcileRename(token: string) {
+    const vault = current.value;
+    const plan = pendingRename.value;
+    if (
+      !vault ||
+      !plan ||
+      !plan.from ||
+      !plan.to ||
+      !token ||
+      token !== plan.token ||
+      busy.value ||
+      loading.value
+    )
+      return false;
+    ++planRequest;
+    const paths = [plan.from, plan.to];
+    busy.value = true;
+    const warnings: string[] = [];
+    try {
+      const result = await documents.withClosedPaths(
+        (id) => paths.some((path) => overlaps(id, path)),
+        (occupied) => records(vault).reconcile(token, occupied),
+        "核对",
+      );
+      if (current.value !== vault) return false;
+      if (
+        result.status === "unconfirmed" ||
+        (result.status === "committed" && !paths.includes(result.value.relPath))
+      ) {
+        await uncertain(
+          vault,
+          "改名核对",
+          result.status === "unconfirmed" ? result.message : "回执与改名位置不符。",
+        );
+        return false;
+      }
+      if (result.status === "rejected") warnings.push(result.message);
+      else {
+        pendingRename.value = null;
+        if (result.value.warning) warnings.push(result.value.warning);
+        if (result.value.relPath === plan.to) pathChange.value = { from: plan.from, to: plan.to };
+      }
+      await reviewPlan(vault, warnings);
+      if (current.value !== vault) return false;
+      await refresh(vault, warnings);
+      if (current.value !== vault) return false;
+      errorMessage.value = warnings.join(" ") || null;
+      return result.status === "committed";
     } catch (error) {
-      if (current.value === vault) errorMessage.value = `选择文件失败：${errorText(error)}`;
-      return null;
+      if (current.value === vault)
+        errorMessage.value = "核对改名失败，请先关闭相关标签。" + errorText(error);
+      return false;
+    } finally {
+      busy.value = false;
     }
   }
 
   return {
-    pickImportFile,
-    createBook(name: string) {
-      return createEntry(
-        "新建书",
-        (path) => bridge.createBook(path, name),
-        ({ relPath }) => state.expandBook(relPath),
-      );
+    async listDrafts() {
+      const vault = current.value;
+      const catalog = await records(vault).list();
+      if (current.value !== vault) throw new Error("书库已切换，请重新核对。");
+      return catalog;
     },
-    createVolume(book: string, name: string) {
-      return createEntry(
-        "新建卷",
-        (path) => bridge.createVolume(path, book, name),
-        () => state.expandBook(book),
-      );
+    async inspectDraft(id: string) {
+      const vault = current.value;
+      const draft = await records(vault).inspect(id);
+      if (current.value !== vault) throw new Error("书库已切换，请重新核对。");
+      return draft;
     },
-    createChapter(book: string, title: string, volume: string | null) {
-      return createEntry(
-        "新建章节",
-        (path) => bridge.createChapter(path, book, title, volume),
-        (result) => {
-          state.expandBook(book);
-          const target = volume === null ? undefined : findVolume(result.tree, book, volume);
-          if (target) state.expandVolume(target.relPath);
-          return openCreated(result, title);
-        },
-      );
+    async refreshPlan() {
+      const vault = current.value;
+      const warnings: string[] = [];
+      if (vault && !(await reviewPlan(vault, warnings)) && current.value === vault)
+        throw new Error(warnings.join(" "));
     },
-    createDirectory(parent: string | null, name: string) {
-      return createEntry(
-        "新建目录",
-        (path) => bridge.createDirectory(path, parent, name),
-        ({ tree }) => {
-          if (parent && tree.books.some((book) => book.relPath === parent))
-            state.expandBook(parent);
-        },
-        (parent ? parent + "/" : "") + name.trim(),
-      );
+    prepareEntry,
+    reconcileRename,
+    acknowledgeUncertain: review,
+    async pickImportFile(kind: "book" | "document") {
+      const vault = current.value;
+      if (!vault) return null;
+      try {
+        const file = await bridge.pickImportFile(kind);
+        return current.value === vault ? file : null;
+      } catch (error) {
+        if (current.value === vault) errorMessage.value = "选择文件失败：" + errorText(error);
+        return null;
+      }
     },
-    createDocument(parent: string | null, title: string) {
-      return createEntry(
-        "新建文档",
-        (path) => bridge.createDocument(path, parent, title),
-        (result) => openCreated(result, title),
-        (parent ? parent + "/" : "") + title.trim() + ".md",
-      );
-    },
-    importBook(source: string, name: string) {
-      return createEntry(
-        "导入书",
-        (path) => bridge.importBookFromTxt(path, source, name),
-        ({ relPath }) => state.expandBook(relPath),
-      );
-    },
-    importDocument(source: string, parent: string | null, name: string | null) {
-      return createEntry(
-        "导入文档",
-        (path) => bridge.importDocument(path, source, parent, name),
-        (result) => openCreated(result, "导入文档"),
-      );
-    },
-    renameEntry(relPath: string, newName: string) {
-      // Rust decides the actual kind and filename after re-enumerating the
-      // provider. Protect both directory and normalized Markdown candidates.
-      const prefix = relPath.slice(0, relPath.lastIndexOf("/") + 1);
-      const destinations = [
-        prefix + newName.trim(),
-        prefix + newName.replace(/\.md$/i, "").trim() + ".md",
-      ];
-      return changePath(
-        "重命名",
-        relPath,
-        (vault) => bridge.renameEntry(vault.path, vault.id, relPath, newName),
-        destinations,
-      );
-    },
-    renameChapterTitle(relPath: string, title: string) {
-      return changePath("修改章节标题", relPath, async (vault, version) => {
-        const { mtimeMs, hash } = version ?? (await bridge.openFile(vault.path, relPath)).meta;
-        if (current.value !== vault) throw new Error("书库已变更，已取消修改章节标题。");
-        await bridge.renameChapterTitle(vault.path, relPath, title, { mtimeMs, hash });
-        return {};
-      });
-    },
-    deleteEntry(relPath: string) {
-      return changePath("删除", relPath, async ({ path }) => {
-        await bridge.deleteEntry(path, relPath);
-        return { relPath: null };
-      });
-    },
+    createBook: (name: string) => run({ kind: "createBook", name }),
+    createVolume: (bookRelPath: string, name: string) =>
+      run({ kind: "createVolume", bookRelPath, name }),
+    createChapter: (bookRelPath: string, title: string, volume: string | null) =>
+      run({ kind: "createChapter", bookRelPath, title, volume }),
+    createDirectory: (parentRelPath: string | null, name: string) =>
+      run({ kind: "createDirectory", parentRelPath, name }),
+    createDocument: (parentRelPath: string | null, title: string) =>
+      run({ kind: "createDocument", parentRelPath, title }),
+    importBook: (sourcePath: string, name: string) => run({ kind: "importBook", sourcePath, name }),
+    importDocument: (sourcePath: string, parentRelPath: string | null, name: string | null) =>
+      run({ kind: "importDocument", sourcePath, parentRelPath, name }),
+    saveDraftAs: (id: string, title: string) => run({ kind: "saveDraftAs", id, title }),
+    discardDraft: (id: string, draftRelPath: string) =>
+      run({ kind: "discardDraft", id, draftRelPath }),
   };
 }

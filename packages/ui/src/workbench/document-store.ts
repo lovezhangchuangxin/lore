@@ -1,4 +1,4 @@
-import type { HostBridge } from "@loreapp/host";
+import type { RecoveryInfo, VaultStorage } from "@loreapp/host";
 import type { DocumentStore } from "@loreapp/kernel";
 
 /** Session fallback only. Rust requires a registered path and ID for draft mutations. */
@@ -13,66 +13,62 @@ export function fallbackVaultId(vaultPath: string): string {
   return `local-${(a >>> 0).toString(16)}-${(b >>> 0).toString(16)}`;
 }
 
-export function requiresExplicitOverwrite(vaultPath: string | null): boolean {
-  return vaultPath?.startsWith("content://") ?? false;
+function draft({ log, fromOtherDevice, stale }: RecoveryInfo) {
+  return {
+    content: log.content,
+    savedAtMs: log.savedAtMs,
+    deviceId: log.deviceId,
+    deviceName: log.deviceName,
+    fromOtherDevice,
+    stale,
+  };
 }
 
-/** Adapt the host bridge's file and recovery commands for one vault. */
-export function createDocumentStore(
-  bridge: HostBridge,
-  vaultPath: string,
-  vaultId: string,
-): DocumentStore {
+/** Only this adapter translates storage receipts to the editor's public model. */
+export function createDocumentStore(storage: VaultStorage): DocumentStore {
+  const { recovery } = storage;
   return {
-    requiresExplicitOverwrite: requiresExplicitOverwrite(vaultPath),
     async open(relPath) {
-      const opened = await bridge.openFile(vaultPath, relPath);
-      const meta = opened.meta;
-      return {
-        content: opened.content,
-        kind: meta.kind,
-        providerIdentity: meta.providerIdentity,
-        mtimeMs: meta.mtimeMs,
-        hash: meta.hash,
-        encoding: meta.encoding,
-        newline: meta.newline,
-        bom: meta.bom,
-        lossy: meta.lossy,
-      };
+      const { meta, content } = await storage.open(relPath);
+      return { ...meta, content };
     },
     async save(input) {
-      const result = await bridge.saveFile({
-        vaultPath,
-        relPath: input.relPath,
-        content: input.content,
-        providerIdentity: input.providerIdentity,
-        expectedMtimeMs: input.expectedMtimeMs,
-        expectedHash: input.expectedHash,
-      });
-      return { mtimeMs: result.mtimeMs, hash: result.hash };
+      const { relPath, content, providerIdentity, expectedMtimeMs, expectedHash, fileKey } = input;
+      const mode =
+        expectedMtimeMs === null
+          ? { overwrite: input.baseline }
+          : { checked: { mtimeMs: expectedMtimeMs, hash: expectedHash, fileKey } };
+      const { version, warning } = await storage.save({ relPath, content, mode, providerIdentity });
+      return { ...version, warning };
     },
-    async readRecovery(relPath) {
-      const { records, warnings } = await bridge.readRecovery(vaultPath, vaultId, relPath);
-      return {
-        warnings,
-        records: records.map(({ token, info }) => ({
-          token,
-          draft: {
-            content: info.log.content,
-            savedAtMs: info.log.savedAtMs,
-            deviceId: info.log.deviceId,
-            deviceName: info.log.deviceName,
-            fromOtherDevice: info.fromOtherDevice,
-            stale: info.stale,
+    recovery:
+      recovery.kind === "records"
+        ? {
+            kind: "records",
+            async read(relPath) {
+              const { records, warnings } = await recovery.read(relPath);
+              return {
+                warnings,
+                records: records.map(({ token, baseline, info }) => ({
+                  token,
+                  baseline,
+                  draft: draft(info),
+                })),
+              };
+            },
+            write: recovery.write,
+            async clear(relPath, token) {
+              await recovery.clear(relPath, token);
+            },
+          }
+        : {
+            kind: "checkpoint",
+            async read(input) {
+              const { info, warning, revision } = await recovery.read(input);
+              return { draft: info ? draft(info) : null, warning, revision };
+            },
+            write: recovery.write,
+            clear: recovery.clear,
           },
-        })),
-      };
-    },
-    writeRecovery(relPath, content, preservePrevious) {
-      return bridge.writeRecovery(vaultPath, vaultId, relPath, content, preservePrevious);
-    },
-    async clearRecovery(relPath, token) {
-      await bridge.clearRecovery(vaultPath, vaultId, relPath, token);
-    },
   };
 }

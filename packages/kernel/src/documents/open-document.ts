@@ -4,6 +4,9 @@ import { RecoveryLog, type RecoverySource } from "./recovery-log";
 import {
   errorText,
   hasCode,
+  isUnconfirmed,
+  sameVersion,
+  versionOf,
   type DocumentStore,
   type ExternalChangeGuard,
   type ExternalChangeKind,
@@ -19,8 +22,13 @@ const CONFLICT = "文件已在外部修改。为保护你的内容，本次没�
 const MODIFIED = "文件已在外部修改。本地修改已保留在编辑器中，尚未写入磁盘。";
 const DELETED = "文件已在外部删除。本地内容已保留在编辑器中，尚未写入磁盘。";
 
-type Failure = { readonly message: string; readonly conflict: boolean };
-type Decision = { kind: "discard" } | { kind: "normalize"; overwrite: boolean; closing: boolean };
+type Failure = {
+  readonly message: string;
+  readonly kind: "failed" | "conflict" | "review" | "unconfirmed";
+};
+type Decision =
+  | { kind: "discard" }
+  | { kind: "normalize"; overwriteText: string | null; closing: boolean };
 type Phase =
   | { kind: "idle"; failure: Failure | null; decision: Decision | null }
   | { kind: "writing"; done: Promise<boolean> };
@@ -64,17 +72,33 @@ export class OpenDocument {
     this.disk = disk;
     this.text = disk.content;
     this.notify = notify;
-    this.recovery = new RecoveryLog(store, id, log, disk.content, () =>
-      this.notify(this, "change"),
-    );
+    this.recovery = new RecoveryLog(log, () => this.notify(this, "change"));
   }
 
   get content(): string {
     return this.text;
   }
   get diskVersion() {
-    return { mtimeMs: this.disk.mtimeMs, hash: this.disk.hash };
+    return versionOf(this.disk);
   }
+  /** Every accepted save or load installs a new disk object. Keep its identity
+   * private while a caller waits for the other tabs and draft cleanups. */
+  captureSource() {
+    const disk = this.disk;
+    return {
+      value: {
+        relPath: this.id,
+        version: versionOf(disk),
+        providerIdentity: disk.providerIdentity,
+      },
+      current: () => !this.closed && this.disk === disk,
+    };
+  }
+
+  get draftWork(): Promise<void> | null {
+    return this.recovery.inFlight;
+  }
+
   get kind() {
     return this.disk.kind;
   }
@@ -85,13 +109,17 @@ export class OpenDocument {
     return this.phase.kind === "idle" ? this.phase.failure : null;
   }
 
+  private get conflicted(): boolean {
+    return this.failure !== null && this.failure.kind !== "failed";
+  }
+
+  private get reviewRequired(): boolean {
+    return this.failure?.kind === "review" || this.failure?.kind === "unconfirmed";
+  }
+
   get dirty(): boolean {
     // Even undo to the old baseline is not safe while a different snapshot is being written.
-    return (
-      this.phase.kind === "writing" ||
-      this.failure?.conflict === true ||
-      this.text !== this.disk.content
-    );
+    return this.phase.kind === "writing" || this.conflicted || this.text !== this.disk.content;
   }
 
   get settled(): boolean {
@@ -123,7 +151,8 @@ export class OpenDocument {
       wordCount: this.wordCount,
       needsNormalization: this.needsNormalization,
       saveError: this.failure?.message ?? null,
-      conflict: this.failure?.conflict ?? false,
+      conflict: this.conflicted,
+      unconfirmed: this.failure?.kind === "unconfirmed",
       pending: this.decision?.kind ?? null,
       recovery: dirty ? null : this.recovery.prompt,
       recoveryError: this.recovery.error,
@@ -178,76 +207,109 @@ export class OpenDocument {
     if (this.closed || this.decision) return Promise.resolve(false);
     if (this.phase.kind === "writing") return this.phase.done;
     if (!this.dirty) return Promise.resolve(this.settled);
-    if (!overwrite && this.store.requiresExplicitOverwrite && this.failure?.conflict) {
-      return Promise.resolve(false);
-    }
+    if (!overwrite && this.reviewRequired) return Promise.resolve(false);
     this.stopTimers();
     if (this.needsNormalization && !this.conversionAccepted) {
-      this.phase.decision = { kind: "normalize", overwrite, closing: false };
+      this.phase.decision = {
+        kind: "normalize",
+        overwriteText: overwrite ? this.text : null,
+        closing: false,
+      };
       this.notify(this, "change");
       return Promise.resolve(false);
     }
-    const input = {
+    const input: SaveDocumentInput = {
       relPath: this.id,
       content: this.text,
       providerIdentity: this.disk.providerIdentity,
-      expectedMtimeMs: overwrite ? null : this.disk.mtimeMs,
-      expectedHash: overwrite ? null : this.disk.hash,
+      fileKey: this.disk.fileKey,
+      ...(overwrite
+        ? { expectedMtimeMs: null, expectedHash: null, baseline: this.diskVersion }
+        : { expectedMtimeMs: this.disk.mtimeMs, expectedHash: this.disk.hash }),
     };
     this.readVersion++;
-    const conflict = this.failure?.conflict ?? false;
+    const previous = this.failure;
     // Install the shared task before either a host callback or a subscriber can re-enter save().
-    const done = Promise.resolve().then(() => this.write(input, conflict));
+    const done = Promise.resolve().then(() => this.write(input, previous));
     this.phase = { kind: "writing", done };
     this.notify(this, "status");
     return done;
   }
 
-  private async write(input: SaveDocumentInput, wasConflict: boolean): Promise<boolean> {
+  private conflict(message: string): Failure {
+    return { kind: this.recovery.conflictPolicy === "review" ? "review" : "conflict", message };
+  }
+
+  private async write(input: SaveDocumentInput, previous: Failure | null): Promise<boolean> {
     if (this.closed) return false;
     let result;
+    let dispatched = false;
     try {
-      if (this.store.requiresExplicitOverwrite) {
-        await this.recovery.protectBeforeSave(input.content);
-        if (this.closed) return false;
-        // A newer edit can already be in the journal queue. Never dispatch
-        // the older snapshot after it or reuse explicit approval for new text.
-        if (this.text !== input.content) {
-          if (wasConflict || input.expectedMtimeMs === null) {
-            this.fail(
-              { conflict: true, message: "等待保存期间正文已变化，请重新核对后决定是否覆盖。" },
-              "change",
-            );
-            return false;
-          }
-          this.phase = { kind: "idle", failure: null, decision: null };
-          if (!this.dirty) this.recovery.sync(null);
-          this.scheduleSave();
-          this.notify(this, "change");
-          return true;
-        }
+      const preparation = this.recovery.prepareSave(input.content);
+      if (preparation) await preparation;
+      if (this.closed) return false;
+      // An ordinary checked write can submit its original snapshot. Waiting to
+      // protect a provider draft must never send an older snapshot over it.
+      if (this.text !== input.content && (preparation || input.expectedMtimeMs === null)) {
+        if (input.expectedMtimeMs === null) return this.refuseOverwrite(previous);
+        this.phase = { kind: "idle", failure: previous, decision: null };
+        this.settle();
+        if (!this.dirty) this.recovery.sync(null);
+        this.scheduleSave();
+        this.notify(this, "change");
+        return true;
       }
+      dispatched = true;
       result = await this.store.save(input);
+      if (
+        !Number.isSafeInteger(result?.mtimeMs) ||
+        result.mtimeMs < 0 ||
+        typeof result.hash !== "string" ||
+        !result.hash.trim() ||
+        ((input.fileKey !== undefined || result.fileKey !== undefined) &&
+          (typeof result.fileKey !== "string" || !result.fileKey.trim()))
+      ) {
+        throw new Error("保存回执不完整，请核对磁盘内容。");
+      }
     } catch (error) {
       if (this.closed) return false;
-      const conflict = hasCode(error, "conflict");
-      const missingReply = !!this.store.requiresExplicitOverwrite && hasCode(error, "unknown");
-      this.fail(
-        {
-          conflict: conflict || wasConflict || hasCode(error, "write-uncertain") || missingReply,
-          message: conflict
-            ? CONFLICT
-            : missingReply
-              ? "写入结果未知，请先核对。" + errorText(error)
+      if (dispatched && isUnconfirmed(error)) {
+        this.fail(
+          {
+            kind: "unconfirmed",
+            message: hasCode(error, "unknown")
+              ? "写入结果待核对。" + errorText(error)
               : errorText(error),
-        },
-        "failed",
-      );
+          },
+          "failed",
+          input.content,
+        );
+      } else if (previous?.kind === "unconfirmed") {
+        this.fail(
+          { kind: "unconfirmed", message: "上次写入结果仍待核对。" + errorText(error) },
+          "failed",
+        );
+      } else if (previous?.kind === "review" && hasCode(error, "conflict")) {
+        // Refusing an explicit overwrite cannot reopen ordinary retries.
+        this.fail(previous, "failed");
+      } else {
+        this.fail(
+          hasCode(error, "conflict")
+            ? this.conflict(CONFLICT)
+            : {
+                kind: previous?.kind ?? "failed",
+                message: errorText(error),
+              },
+          "failed",
+        );
+      }
       return false;
+    } finally {
+      this.recovery.endSave();
     }
     if (this.closed) return false;
     this.disk = {
-      ...result,
+      ...versionOf(result),
       kind: this.kind,
       providerIdentity: input.providerIdentity,
       content: input.content,
@@ -257,18 +319,20 @@ export class OpenDocument {
       lossy: false,
     };
     this.phase = { kind: "idle", failure: null, decision: null };
+    this.recovery.accept(this.disk, result.warning, true);
     this.recovery.sync(this.dirty ? this.text : null);
     this.scheduleSave();
     this.notify(this, "saved");
     return true;
   }
 
-  private fail(failure: Failure, event: "failed" | "change"): void {
+  private fail(failure: Failure, event: "failed" | "change", submitted?: string): void {
     this.stopTimers();
     this.phase = { kind: "idle", failure, decision: this.decision };
     // The text may have been undone while the write was out: then nothing failed.
     this.settle();
-    this.recovery.sync(this.dirty ? this.text : null, true);
+    if (submitted !== undefined) this.recovery.unconfirmed(submitted, this.text);
+    else this.recovery.sync(this.dirty ? this.text : null, true);
     this.notify(this, this.failure ? event : "change");
   }
 
@@ -277,10 +341,30 @@ export class OpenDocument {
     if (!this.dirty && !this.decision) this.phase = { kind: "idle", failure: null, decision: null };
   }
 
-  /** The user agreed to convert this file. The answer holds until the file is read again. */
-  acceptConversion(): void {
+  private refuseOverwrite(previous: Failure | null): false {
+    this.fail(
+      {
+        kind: previous?.kind === "unconfirmed" ? "unconfirmed" : "review",
+        message: "等待保存期间正文已变化，请重新核对后决定是否覆盖。",
+      },
+      "change",
+    );
+    return false;
+  }
+
+  /** Conversion is valid until a reload. Overwrite is valid only for the reviewed text. */
+  async acceptConversion(): Promise<boolean> {
+    if (this.phase.kind !== "idle" || this.phase.decision?.kind !== "normalize") return false;
+    const { overwriteText } = this.phase.decision;
     this.conversionAccepted = true;
-    this.cancelPending();
+    this.phase.decision = null;
+    if (overwriteText !== null && overwriteText !== this.text)
+      return this.refuseOverwrite(this.failure);
+    if (!this.dirty) {
+      this.notify(this, "status");
+      return this.settled;
+    }
+    return this.save(overwriteText !== null);
   }
 
   requestClose(): void {
@@ -309,14 +393,10 @@ export class OpenDocument {
     const log = this.recovery.take();
     if (!log) return;
     if (restore) {
-      this.setText(log.content);
-      if (
-        this.store.requiresExplicitOverwrite &&
-        this.text !== this.disk.content &&
-        this.phase.kind === "idle"
-      ) {
+      this.setText(log.draft.content);
+      if (log.save === "confirm" && this.text !== this.disk.content && this.phase.kind === "idle") {
         this.phase.failure = {
-          conflict: true,
+          kind: "review",
           message: "已恢复草稿。请核对后选择“覆盖磁盘”或“加载磁盘”。",
         };
       }
@@ -327,8 +407,8 @@ export class OpenDocument {
   }
 
   /**
-   * "Load from disk": the text becomes the file on disk and local edits are
-   * dropped. A request while one is in flight joins it, like a save.
+   * Load the current file, preserving edits when the original cannot safely
+   * be overwritten. A concurrent request joins the same read.
    */
   loadFromDisk(guard?: ExternalChangeGuard): Promise<void> {
     this.loading ??= this.readFromDisk(guard).finally(() => {
@@ -341,9 +421,36 @@ export class OpenDocument {
     const version = ++this.readVersion;
     const edits = this.editVersion;
     const baseline = this.disk;
-    if (this.phase.kind === "writing") await this.phase.done;
+    if (this.phase.kind === "writing") {
+      await this.phase.done;
+      if (this.failure?.kind === "unconfirmed") {
+        throw new Error("保存结果待核对，已取消先前的加载请求。请重新选择是否加载磁盘版本。");
+      }
+    }
     const stored = await this.readDisk(version, guard);
-    if (stored === null) {
+    // A destructive reload must prove the latest input is recoverable. This
+    // applies even before the watcher notices a change, on an unchanged local
+    // inode, or when a provider may have only partially written the file.
+    for (;;) {
+      const needsPreserve =
+        stored !== null &&
+        !this.closed &&
+        version === this.readVersion &&
+        edits === this.editVersion &&
+        this.dirty &&
+        (this.text !== stored.content || this.failure?.kind === "unconfirmed");
+      if (!needsPreserve) break;
+      try {
+        await this.recovery.preserveForReview(this.text);
+      } catch (error) {
+        if (!this.closed && version === this.readVersion) throw error;
+      }
+      if (!guard?.isComposing()) break;
+      // A long preedit invalidates the previous check, even on cancellation.
+      while (!this.closed && version === this.readVersion && guard.isComposing())
+        await guard.whenCompositionSettled();
+    }
+    if (stored === null || this.closed || version !== this.readVersion) {
       // A save in flight or done, or a read that adopted or is about to adopt
       // the disk, already gives this load what it asked for.
       if (
@@ -368,23 +475,29 @@ export class OpenDocument {
    * keeps its text. A read superseded by a newer read or a write is dropped.
    */
   async refresh(reason: ExternalChangeKind, guard?: ExternalChangeGuard): Promise<void> {
+    // A watcher cannot settle a write without a receipt, or cancel the user's
+    // explicit request to resolve it by loading the disk.
+    if (this.reviewRequired) return;
     const version = ++this.readVersion;
     if (this.phase.kind === "writing") {
       // A deletion racing a write may already have been repaired. Read back after the write.
       await this.phase.done;
+      if (this.reviewRequired) return;
     } else if (reason === "deleted") {
-      this.fail({ conflict: true, message: DELETED }, "change");
+      this.fail(this.conflict(DELETED), "change");
       return;
     }
     let stored: StoredDocument | null;
     try {
       stored = await this.readDisk(version, guard);
     } catch (error) {
-      if (hasCode(error, "not-found")) this.fail({ conflict: true, message: DELETED }, "change");
+      if (this.closed || version !== this.readVersion || this.reviewRequired) return;
+      if (hasCode(error, "not-found")) this.fail(this.conflict(DELETED), "change");
       else console.warn("[lore:documents] failed to reload externally changed file", error);
       return;
     }
-    if (stored !== null) this.reconcile(stored);
+    if (stored !== null && !this.closed && version === this.readVersion && !this.reviewRequired)
+      this.reconcile(stored);
   }
 
   /**
@@ -410,25 +523,25 @@ export class OpenDocument {
     return current() ? stored : null;
   }
 
-  private reconcile(stored: StoredDocument): void {
-    const replaced =
+  private replaced(stored: StoredDocument): boolean {
+    return (
+      stored.fileKey !== this.disk.fileKey ||
       stored.providerIdentity !== this.disk.providerIdentity ||
-      (!!this.store.requiresExplicitOverwrite && stored.kind !== this.disk.kind);
+      stored.kind !== this.disk.kind
+    );
+  }
+
+  private reconcile(stored: StoredDocument): void {
+    const replaced = this.replaced(stored);
     const unchanged =
-      !replaced &&
-      stored.content === this.disk.content &&
-      stored.mtimeMs === this.disk.mtimeMs &&
-      stored.hash === this.disk.hash;
-    if (unchanged && !this.failure?.conflict) return;
+      !replaced && stored.content === this.disk.content && sameVersion(stored, this.disk);
+    if (unchanged && !this.conflicted) return;
     if (!this.dirty && !this.decision) {
       this.adopt(stored, "reload");
-    } else if (this.store.requiresExplicitOverwrite && this.failure?.conflict) {
-      // Equivalent decoded text cannot prove that a provider wrote every byte.
-      return;
     } else if (replaced) {
       this.fail(
         {
-          conflict: true,
+          kind: "review",
           message: "同一路径的文件身份已变化，已保留本地编辑。请核对后加载磁盘版本。",
         },
         "change",
@@ -436,18 +549,20 @@ export class OpenDocument {
     } else if (stored.content === this.text) {
       this.adopt(stored, "saved");
     } else {
-      this.fail({ conflict: true, message: MODIFIED }, "change");
+      this.fail(this.conflict(MODIFIED), "change");
     }
   }
 
   private adopt(stored: StoredDocument, event: "reload" | "saved"): void {
+    const wasDirty = this.dirty;
     this.stopTimers();
     this.disk = stored;
     this.setText(stored.content);
     this.phase = { kind: "idle", failure: null, decision: null };
     this.conversionAccepted = false;
+    this.recovery.accept(stored);
     this.recovery.hide(false);
-    this.recovery.sync(null);
+    if (wasDirty) this.recovery.sync(null);
     this.notify(this, event);
   }
 

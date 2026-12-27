@@ -6,6 +6,8 @@ import type { ChapterSummary, DocumentSummary } from "@loreapp/host";
 
 import EditorMount from "./EditorMount.vue";
 import WelcomeView from "./WelcomeView.vue";
+import VaultReviewNotice from "./VaultReviewNotice.vue";
+import VaultRecoveryDialog from "./VaultRecoveryDialog.vue";
 import WorkbenchDialogs from "./WorkbenchDialogs.vue";
 import DesktopTopbar from "./desktop/DesktopTopbar.vue";
 import DocumentContextBar from "./desktop/DocumentContextBar.vue";
@@ -34,6 +36,7 @@ const {
   errorMessage,
   vaultPath,
   loading,
+  operationUncertain,
   busy,
   tree,
   importReport,
@@ -75,14 +78,13 @@ const {
   createChapter,
   createDirectory,
   createDocument,
-  renameEntry,
-  renameChapterTitle,
-  deleteEntry,
+  prepareEntry,
   pickImportFile,
   importBook,
   importDocument,
 } = useWorkbench();
 
+const recoveryOpen = ref(false);
 const runtime = getWorkbenchRuntime();
 const { modWarning } = runtime;
 // Load and apply the device's chapter typography before the editor mounts.
@@ -192,7 +194,7 @@ const {
   askConfirm,
   cancelConfirm,
   submitConfirm,
-} = useEntryDialogs();
+} = useEntryDialogs(operationUncertain);
 
 function newBook(): void {
   askPrompt({ title: "新建书", label: "书名", initial: "", confirmLabel: "新建" }, (name) =>
@@ -224,16 +226,15 @@ function newChapterInBook(bookRelPath: string, volume: string | null): void {
   );
 }
 
-function renameTarget(target: EntryTarget): void {
-  askPrompt(renamePromptOptions(target), (value) =>
-    target.kind === "chapter"
-      ? renameChapterTitle(target.relPath, value)
-      : renameEntry(target.relPath, value),
-  );
+async function renameTarget(target: EntryTarget, filename = false): Promise<void> {
+  const kind = target.kind === "chapter" && !filename ? "retitle" : "rename";
+  const operation = await prepareEntry(target.relPath, kind);
+  if (operation) askPrompt(renamePromptOptions(target, filename), operation.apply);
 }
 
-function deleteTarget(target: EntryTarget): void {
-  askConfirm(deleteConfirmOptions(target), () => deleteEntry(target.relPath));
+async function deleteTarget(target: EntryTarget): Promise<void> {
+  const operation = await prepareEntry(target.relPath, "delete");
+  if (operation) askConfirm(deleteConfirmOptions(target), operation.apply);
 }
 
 async function importBookAtRoot(): Promise<void> {
@@ -254,9 +255,6 @@ async function importDocumentInto(parentRelPath: string | null): Promise<void> {
 function performAction(target: EntryTarget, id: string): void {
   performEntryAction(target, id, {
     prompt: askPrompt,
-    deleteEntry,
-    renameEntry,
-    renameChapterTitle,
     createVolume,
     createChapter,
     createDirectory,
@@ -328,12 +326,15 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
+    <VaultReviewNotice @open="recoveryOpen = true" />
     <WelcomeView v-if="vaultPath === null" :loading="loading || busy" @choose="chooseVault" />
 
     <template v-else>
       <DesktopTopbar
         :left-collapsed="!resolved.leftVisible"
+        :recovery-disabled="busy || loading"
         @expand-sidebar="expandSidebarWithFocus"
+        @recovery="recoveryOpen = true"
       />
 
       <div ref="bodyEl" class="lore-body" :style="paneMetricsStyle">
@@ -456,7 +457,9 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
+    <VaultRecoveryDialog v-if="recoveryOpen && vaultPath" @close="recoveryOpen = false" />
     <WorkbenchDialogs
+      v-else
       :prompt="prompt"
       :confirm="confirm"
       :dialog-busy="dialogBusy"

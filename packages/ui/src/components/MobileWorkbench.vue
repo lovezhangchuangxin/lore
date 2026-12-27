@@ -4,6 +4,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useSlotSnapshot } from "@loreapp/ui-renderer-vue";
 
 import WelcomeView from "./WelcomeView.vue";
+import VaultReviewNotice from "./VaultReviewNotice.vue";
+import VaultRecoveryDialog from "./VaultRecoveryDialog.vue";
 import WorkbenchDialogs from "./WorkbenchDialogs.vue";
 import MobileActionSheet from "./mobile/MobileActionSheet.vue";
 import MobileBookView from "./mobile/MobileBookView.vue";
@@ -26,7 +28,6 @@ import {
   type EntryTarget,
   type PromptOptions,
 } from "../workbench/actions";
-import { requiresExplicitOverwrite } from "../workbench/document-store";
 import { sourceStem } from "../workbench/format";
 import { useEntryDialogs } from "../workbench/useEntryDialogs";
 import { useMobileNavigation } from "../workbench/useMobileNavigation";
@@ -38,6 +39,7 @@ const {
   loading,
   busy,
   operationUncertain,
+  recoveryKind,
   tree,
   importReport,
   clearImportReport,
@@ -67,9 +69,7 @@ const {
   createChapter,
   createDirectory,
   createDocument,
-  renameEntry,
-  renameChapterTitle,
-  deleteEntry,
+  prepareEntry,
   pickImportFile,
   importBook,
   importDocument,
@@ -112,7 +112,7 @@ const activePanel = ref<string | null>(null);
 const panelSheetOpen = ref(false);
 const rootMenuOpen = ref(false);
 const recoveryOpen = ref(false);
-const recoverySheet = ref<InstanceType<typeof LocalRecoverySheet> | null>(null);
+const recoverySheet = ref<{ back(): void } | null>(null);
 const actionTarget = ref<EntryTarget | null>(null);
 const chapterViewRef = ref<InstanceType<typeof MobileChapterView> | null>(null);
 
@@ -126,7 +126,7 @@ const {
   askConfirm,
   cancelConfirm,
   submitConfirm,
-} = useEntryDialogs();
+} = useEntryDialogs(operationUncertain);
 
 watch(panelEntries, (entries) => {
   if (entries.length === 0) {
@@ -150,7 +150,7 @@ const showLibrary = computed(() => {
   );
 });
 
-const explicitOverwrite = computed(() => requiresExplicitOverwrite(vaultPath.value));
+const explicitOverwrite = computed(() => recoveryKind.value === "checkpoint");
 
 function restoreActiveDraft(): void {
   const tab = recoveryPrompt.value;
@@ -184,12 +184,12 @@ function togglePanelSheet(): void {
 function openPrompt(options: PromptOptions, apply: (value: string) => Promise<boolean>): void {
   rootMenuOpen.value = false;
   hideKeyboard();
-  askPrompt(options, async (value) => (await apply(value)) || operationUncertain.value);
+  askPrompt(options, apply);
 }
 
 function openConfirm(options: ConfirmOptions, apply: () => Promise<boolean>): void {
   hideKeyboard();
-  askConfirm(options, async () => (await apply()) || operationUncertain.value);
+  askConfirm(options, apply);
 }
 
 async function createDocumentAndOpen(
@@ -268,16 +268,15 @@ function openTarget(target: EntryTarget): void {
   actionTarget.value = target;
 }
 
-function renameTarget(target: EntryTarget): void {
-  openPrompt(renamePromptOptions(target), (value) =>
-    target.kind === "chapter"
-      ? renameChapterTitle(target.relPath, value)
-      : renameEntry(target.relPath, value),
-  );
+async function renameTarget(target: EntryTarget, filename = false): Promise<void> {
+  const kind = target.kind === "chapter" && !filename ? "retitle" : "rename";
+  const operation = await prepareEntry(target.relPath, kind);
+  if (operation) openPrompt(renamePromptOptions(target, filename), operation.apply);
 }
 
-function deleteTarget(target: EntryTarget): void {
-  openConfirm(deleteConfirmOptions(target), () => deleteEntry(target.relPath));
+async function deleteTarget(target: EntryTarget): Promise<void> {
+  const operation = await prepareEntry(target.relPath, "delete");
+  if (operation) openConfirm(deleteConfirmOptions(target), operation.apply);
 }
 
 function newChapterInBook(bookRelPath: string, volume: string | null): void {
@@ -299,9 +298,6 @@ function chooseAction(id: string): void {
   if (!target) return;
   performEntryAction(target, id, {
     prompt: openPrompt,
-    deleteEntry,
-    renameEntry,
-    renameChapterTitle,
     createVolume,
     createChapter: createChapterAndOpen,
     createDirectory,
@@ -423,6 +419,7 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
+    <VaultReviewNotice @open="recoveryOpen = true" />
     <WelcomeView v-if="vaultPath === null" :loading="loading || busy" @choose="chooseVault">
       <UiButton v-if="localRecovery" variant="ghost" @click="recoveryOpen = true">
         本机恢复中心
@@ -550,6 +547,13 @@ onBeforeUnmount(() => {
       :recovery="localRecovery"
       @checked="rescanVault"
       @close="recoveryOpen = false"
+    />
+    <VaultRecoveryDialog
+      v-else-if="recoveryOpen && vaultPath"
+      ref="recoverySheet"
+      sheet
+      @close="recoveryOpen = false"
+      @exported="openCreatedDocument"
     />
     <WorkbenchDialogs
       v-else

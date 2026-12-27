@@ -10,9 +10,13 @@ lore-core.workspace = true
 notify.workspace = true
 uuid.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2.workspace = true
+unicode-normalization.workspace = true
 thiserror.workspace = true
-ts-rs.workspace = true
+# ts-rs 12 recognizes serde's deny_unknown_fields on structs but warns on
+# enums. Keep strict wire validation and exercise it in safety_contract.
+ts-rs = { workspace = true, features = ["no-serde-warnings"] }
 
 [target.'cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))'.dependencies]
 rustix.workspace = true

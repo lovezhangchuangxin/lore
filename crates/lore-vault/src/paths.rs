@@ -4,8 +4,25 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::VaultError;
 
+mod manifest;
+mod snapshot;
+mod staging;
+pub(crate) use manifest::Manifest;
+pub(crate) use snapshot::{reviewed_snapshot, snapshot};
+pub(crate) use staging::{Stage, staged};
+
 pub const LORE_DIR: &str = ".lore";
 pub const CONTENT_DIR: &str = "正文";
+
+/// Protect aliases on case-insensitive and normalization-insensitive volumes.
+/// On a case-sensitive volume we may conservatively block a second spelling.
+pub(crate) fn overlaps(a: &str, b: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    let key = |s: &str| s.to_lowercase().nfc().collect::<String>();
+    let a = key(a);
+    let b = key(b);
+    Path::new(&a).starts_with(&b) || Path::new(&b).starts_with(&a)
+}
 
 pub fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
@@ -15,6 +32,21 @@ pub fn is_hidden(name: &str) -> bool {
 /// resolver; otherwise a row would appear in the tree that cannot be opened.
 pub fn is_visible_entry(name: &str) -> bool {
     !is_hidden(name) && validate_rel(name).is_ok()
+}
+
+/// A book's recovery namespace can only be absent when the filesystem
+/// explicitly says so. An inaccessible or redirected directory is ambiguous.
+pub(crate) fn book_data_exists(book: &Path) -> Result<bool, VaultError> {
+    let path = book.join(LORE_DIR);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(VaultError::Conflict(format!(
+            "书内数据目录异常，请核对 {}",
+            path.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
 }
 
 pub fn is_real_dir(path: &Path) -> bool {
@@ -162,11 +194,6 @@ pub fn resolve_dir(root: &Path, rel: Option<&str>) -> Result<(PathBuf, Vec<Strin
         return Err(VaultError::InvalidPath(format!("not a directory: {rel}")));
     }
     Ok((path, parts))
-}
-
-/// Join a validated parent and one child name without accepting separators.
-pub fn child_path(parent: &Path, name: &str) -> PathBuf {
-    parent.join(name)
 }
 
 pub fn validate_entry_name(input: &str) -> Result<String, VaultError> {
@@ -355,21 +382,4 @@ pub fn trash_sibling(target: &Path) -> Result<PathBuf, VaultError> {
         .parent()
         .ok_or_else(|| VaultError::InvalidPath(target.display().to_string()))?;
     Ok(parent.join(format!(".lore-trash-{}", unique_token())))
-}
-
-pub fn remove_path(path: &Path) -> Result<(), VaultError> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(VaultError::Io(err)),
-    };
-    if meta.file_type().is_symlink() || meta.file_type().is_file() {
-        fs::remove_file(path)?;
-    } else if meta.file_type().is_dir() {
-        for entry in fs::read_dir(path)? {
-            remove_path(&entry?.path())?;
-        }
-        fs::remove_dir(path)?;
-    }
-    Ok(())
 }

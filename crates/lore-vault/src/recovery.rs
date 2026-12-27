@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lore_core::{md_stem, text::sha256_hex, write_text_new};
+use lore_core::{SaveResult, md_stem, text::sha256_hex, write_text_new};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -11,7 +11,13 @@ use crate::migration::{self, DataPaths, PathMove};
 use crate::ops::FileKind;
 use crate::paths::{canonical_root, check_no_symlink, validate_rel};
 
-pub const RECOVERY_VERSION: u32 = 3;
+use crate::mutation::WriteScope;
+
+mod catalog;
+pub use catalog::{DraftCatalog, DraftEntry, DraftPreview, DraftState, inspect_draft, list_drafts};
+pub(crate) use catalog::{discard_draft, save_draft_as};
+
+pub const RECOVERY_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../../packages/host/src/generated/")]
@@ -20,7 +26,7 @@ pub const RECOVERY_VERSION: u32 = 3;
 pub struct RecoveryLog {
     pub version: u32,
     pub rel_path: String,
-    /// "chapter" or "document".
+    // "chapter" or "document".
     pub kind: String,
     pub content: String,
     #[ts(type = "number")]
@@ -36,7 +42,7 @@ pub struct RecoveryLog {
 pub struct RecoveryInfo {
     pub log: RecoveryLog,
     pub from_other_device: bool,
-    /// Written earlier than the current on-disk file (same or other device).
+    // Written earlier than the current on-disk file (same or other device).
     pub stale: bool,
 }
 
@@ -44,6 +50,8 @@ pub struct RecoveryInfo {
 #[ts(export, export_to = "../../../packages/host/src/generated/")]
 pub struct RecoveryEntry {
     pub token: String,
+    pub baseline: SaveResult,
+    pub verified: bool,
     pub info: RecoveryInfo,
 }
 
@@ -59,6 +67,8 @@ pub struct RecoverySet {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Draft {
     version: u32,
+    vault_id: String,
+    baseline: SaveResult,
     kind: String,
     content: String,
     saved_at_ms: i64,
@@ -72,6 +82,19 @@ struct RecoveryTarget {
     disk_path: PathBuf,
     recovery_root: PathBuf,
     kind: FileKind,
+}
+
+impl RecoveryTarget {
+    fn verify_kind(&self, rel: &str) -> Result<(), VaultError> {
+        if self.kind == FileKind::Chapter
+            && !crate::scan::known_book(&self.root.join(rel.split('/').next().unwrap_or_default()))
+        {
+            return Err(VaultError::Conflict(format!(
+                "书籍标记缺失或无法识别，草稿归属待核对：{rel}"
+            )));
+        }
+        Ok(())
+    }
 }
 
 fn log_paths<'a>(app_data: &'a Path, root: &'a Path, vault_id: &'a str) -> DataPaths<'a> {
@@ -98,7 +121,7 @@ fn resolve_target(
     }
     let disk_path = check_no_symlink(&root, &parts)?;
     let paths = log_paths(app_data_dir, &root, vault_id);
-    let kind = paths.file_kind(&parts);
+    let kind = paths.file_kind(&parts)?;
     let (recovery_root, directory) = paths.location(&parts, kind, false)?;
     Ok(RecoveryTarget {
         root,
@@ -162,16 +185,93 @@ fn read_draft(path: &Path, kind: FileKind) -> Result<(Draft, Vec<u8>), VaultErro
     {
         return Err(unknown(path));
     }
-    let bytes = fs::read(path)
+    let mut file = fs::File::open(path)?;
+    // A malformed, sparse or future record can be arbitrarily large. Reject
+    // non-records with a streaming pass before allocating a full buffer. The
+    // threshold switches algorithms, it does not cap legitimate manuscripts.
+    if file.metadata()?.len() > 8 * 1024 * 1024 {
+        use std::io::{BufReader, Seek};
+        #[derive(Deserialize)]
+        struct Header {
+            version: u32,
+        }
+        let header = serde_json::from_reader::<_, Header>(BufReader::new(&mut file));
+        if !header.is_ok_and(|header| header.version == RECOVERY_VERSION) {
+            return Err(unknown(path));
+        }
+        file.rewind()?;
+    }
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes)
         .map_err(|e| std::io::Error::new(e.kind(), format!("{}：{e}", path.display())))?;
-    let draft: Draft = serde_json::from_slice(&bytes).map_err(|_| unknown(path))?;
+    let draft = parse_draft(path, kind, &bytes)?;
+    Ok((draft, bytes))
+}
+
+pub(crate) fn valid_version(version: &SaveResult) -> bool {
+    let digest = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    digest(&version.hash)
+        && version.file_key.as_deref().is_none_or(digest)
+        && (!cfg!(unix) || version.file_key.is_some())
+        && (0..=253_402_300_799_999).contains(&version.mtime_ms)
+}
+
+// Serde also accepts a positional array for a struct. A future or corrupt
+// encoding must not be interpreted as a v4 object or authorize deletion.
+#[derive(Deserialize)]
+struct BaselineShape<'a> {
+    #[serde(borrow)]
+    baseline: &'a serde_json::value::RawValue,
+}
+
+fn parse_draft(path: &Path, kind: FileKind, bytes: &[u8]) -> Result<Draft, VaultError> {
+    let draft: Draft = serde_json::from_slice(bytes).map_err(|_| unknown(path))?;
     if draft.version != RECOVERY_VERSION
         || draft.kind != kind.as_str()
-        || draft.device_id.is_empty()
+        || !(0..=253_402_300_799_999).contains(&draft.saved_at_ms)
+        || draft.device_id.trim().is_empty()
+        || draft.device_name.trim().is_empty()
+        || crate::migration::validate_vault_id(&draft.vault_id).is_err()
+        || !valid_version(&draft.baseline)
+        || !bytes.trim_ascii_start().starts_with(b"{")
+        || !serde_json::from_slice::<BaselineShape<'_>>(bytes)
+            .is_ok_and(|shape| shape.baseline.get().starts_with('{'))
     {
         return Err(unknown(path));
     }
-    Ok((draft, bytes))
+    Ok(draft)
+}
+
+/// Re-creating an externally deleted file is a name allocation. Unlike a
+/// new document it may have drafts of the very version still in this editor.
+pub(crate) fn verify_recreation(
+    scope: &WriteScope<'_>,
+    rel: &str,
+    baseline: &SaveResult,
+) -> Result<(), VaultError> {
+    let target = resolve_target(scope.data, &scope.root, scope.id, rel)?;
+    target.verify_kind(rel)?;
+    let parts = validate_rel(rel)?;
+    for (kind, path) in source_slots(scope, &parts, false)? {
+        if kind != target.kind && path.try_exists()? {
+            return Err(VaultError::Conflict(
+                "同名路径原有其他类型的草稿，请在书库恢复中核对。".into(),
+            ));
+        }
+    }
+    let entries = match fs::read_dir(&target.directory) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    for entry in entries {
+        let (draft, _) = read_draft(&entry?.path(), target.kind)?;
+        if draft.vault_id != scope.id || draft.baseline != *baseline {
+            return Err(VaultError::Conflict(
+                "有其他版本的恢复记录，请先到书库恢复核对。".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Publish a fresh immutable record. No write can take over another draft,
@@ -182,13 +282,21 @@ pub fn write_recovery(
     vault_id: &str,
     rel: &str,
     content: &str,
+    baseline: &SaveResult,
 ) -> Result<String, VaultError> {
     let _guard = crate::mutation_lock();
     let target = resolve_target(app_data, root, vault_id, rel)?;
     let (device_id, device_name) = registered_device(app_data, &target.root, vault_id)?;
+    target.verify_kind(rel)?;
+    crate::journal::guard(app_data, &target.root, vault_id, rel)?;
+    if !valid_version(baseline) {
+        return Err(VaultError::InvalidPath("草稿缺少有效的正文基线。".into()));
+    }
     fs::create_dir_all(&target.directory)?;
     let draft = Draft {
         version: RECOVERY_VERSION,
+        vault_id: vault_id.into(),
+        baseline: baseline.clone(),
         kind: target.kind.as_str().into(),
         content: content.into(),
         saved_at_ms: timestamp_ms(),
@@ -227,6 +335,17 @@ pub fn read_recovery(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(result),
         Err(err) => return Err(err.into()),
     };
+    let verified = local.is_some()
+        && match target
+            .verify_kind(rel)
+            .and_then(|_| crate::journal::guard(app_data, &target.root, vault_id, rel))
+        {
+            Ok(()) => true,
+            Err(error) => {
+                result.warnings.push(error.to_string());
+                false
+            }
+        };
     let modified = lore_core::mtime_ms(&target.disk_path).ok();
     for entry in entries {
         let path = entry?.path();
@@ -241,7 +360,15 @@ pub fn read_recovery(
             .file_stem()
             .and_then(|n| n.to_str())
             .expect("validated key");
+        if draft.vault_id != vault_id && local.is_some() {
+            result.warnings.push(format!(
+                "书库身份不符，草稿已保留，请前往书库恢复核对：{}",
+                path.display()
+            ));
+        }
         result.records.push(RecoveryEntry {
+            verified: verified && draft.vault_id == vault_id,
+            baseline: draft.baseline,
             token: receipt(vault_id, &target, id, &bytes),
             info: RecoveryInfo {
                 from_other_device: Some(&draft.device_id) != local.as_ref(),
@@ -280,6 +407,8 @@ pub fn clear_recovery(
     let _guard = crate::mutation_lock();
     let target = resolve_target(app_data, root, vault_id, rel)?;
     registered_device(app_data, &target.root, vault_id)?;
+    target.verify_kind(rel)?;
+    crate::journal::guard(app_data, &target.root, vault_id, rel)?;
     clear_record(&target, vault_id, token, || {})
 }
 
@@ -297,11 +426,11 @@ fn clear_record(
         .ok_or_else(|| VaultError::InvalidPath("恢复记录标识无效".into()))?;
     let path = target.directory.join(format!("{id}.json"));
     let verify = |current: &Path| {
-        let (_, bytes) = read_draft(current, target.kind).map_err(|error| match error {
+        let (draft, bytes) = read_draft(current, target.kind).map_err(|error| match error {
             VaultError::UnsupportedFormat(_) => unknown(&path),
             other => other,
         })?;
-        if receipt(vault_id, target, id, &bytes) != token {
+        if draft.vault_id != vault_id || receipt(vault_id, target, id, &bytes) != token {
             return Err(VaultError::Conflict(format!(
                 "恢复日志已被替换，已保留，请重新打开核对：{}",
                 path.display()
@@ -314,14 +443,7 @@ fn clear_record(
         result => result?,
     }
     before_claim();
-    let claim = PathMove::sibling(path.clone(), &format!("{}.json", new_key()))?;
-    // On failure restore the old name only if still free. Otherwise both
-    // records remain discoverable and the error identifies both paths.
-    migration::apply(std::slice::from_ref(&claim), || {
-        verify(&claim.to)?;
-        fs::remove_file(&claim.to)?;
-        Ok(())
-    })?;
+    PathMove::sibling(path.clone(), &format!("{}.json", new_key()))?.claim_and_remove(verify)?;
     let mut dir = target.directory.as_path();
     while dir != target.recovery_root
         && dir.starts_with(&target.recovery_root)
@@ -332,47 +454,7 @@ fn clear_record(
     Ok(true)
 }
 
-fn validate_tree(path: &Path, kind: FileKind, drafts: bool) -> Result<(), VaultError> {
-    if !fs::symlink_metadata(path)?.is_dir() {
-        return Err(unknown(path));
-    }
-    for entry in fs::read_dir(path)? {
-        let path = entry?.path();
-        if drafts {
-            read_draft(&path, kind)?;
-        } else {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or_else(|| unknown(&path))?;
-            validate_tree(
-                &path,
-                kind,
-                name.strip_prefix('.').and_then(md_stem).is_some(),
-            )?;
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn plan_rename(
-    app_data: &Path,
-    root: &Path,
-    vault_id: &str,
-    parts: &[String],
-    new_name: &str,
-    directory: bool,
-) -> Result<Vec<PathMove>, VaultError> {
-    let paths = log_paths(app_data, root, vault_id);
-    if !directory {
-        let (_, source) = paths.location(parts, paths.file_kind(parts), false)?;
-        check_old_slot(&source)?;
-        check_old_slot(&source.with_file_name(format!(".{new_name}")))?;
-    }
-    let mut moves = Vec::new();
-    for (kind, item) in paths.moves(parts, new_name, directory)? {
-        validate_tree(&item.from, kind, !directory)?;
-        moves.push(item);
-    }
-    Ok(moves)
-}
+mod associations;
+pub(crate) use associations::{
+    check_deletion, plan_rename, rename_slots, require_vacant, source_slots,
+};

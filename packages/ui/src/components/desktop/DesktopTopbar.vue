@@ -3,8 +3,11 @@ import { getWorkbenchRuntime } from "../../runtime";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
-withDefaults(defineProps<{ leftCollapsed?: boolean }>(), { leftCollapsed: false });
-const emit = defineEmits<{ expandSidebar: [] }>();
+withDefaults(defineProps<{ leftCollapsed?: boolean; recoveryDisabled?: boolean }>(), {
+  leftCollapsed: false,
+  recoveryDisabled: false,
+});
+const emit = defineEmits<{ expandSidebar: []; recovery: [] }>();
 
 const runtime = getWorkbenchRuntime();
 const { SlotList } = runtime.slots;
@@ -28,6 +31,9 @@ const { SlotList } = runtime.slots;
       <UiIcon name="panel-left-open" :size="17" />
     </UiIconButton>
     <div class="lore-topbar-spacer" />
+    <UiIconButton label="书库恢复" size="sm" :disabled="recoveryDisabled" @click="emit('recovery')"
+      ><UiIcon name="rotate-ccw" :size="17"
+    /></UiIconButton>
     <SlotList name="shell.topbar.actions" :slot-props="{ shell: 'desktop' }" />
   </header>
 </template>

@@ -1,4 +1,4 @@
-import { nextTick, onBeforeUnmount, onMounted, type Ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, watch, type Ref } from "vue";
 
 import { isImeComposing } from "../ime";
 
@@ -9,10 +9,44 @@ const FOCUSABLE =
  * Move focus into a modal dialog, keep Tab inside it, close on a real Escape
  * (not an IME candidate cancel), and restore focus when it unmounts.
  */
-export function useModalFocus(root: Ref<HTMLElement | null>, onClose: () => void): void {
+export function useModalFocus(
+  root: Ref<HTMLElement | null>,
+  onClose: () => void,
+  busy?: () => boolean,
+): void {
   let previous: HTMLElement | null = null;
 
+  function topmost() {
+    const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+    return root.value !== null && dialogs.item(dialogs.length - 1) === root.value;
+  }
+
+  function focusControl(): void {
+    const element = root.value;
+    if (!element || !topmost()) return;
+    const target =
+      element.querySelector<HTMLElement>("[data-autofocus]:not(:disabled)") ??
+      element.querySelector<HTMLElement>(FOCUSABLE) ??
+      element;
+    target.focus();
+  }
+
+  // A rejected operation may have disabled the submit button and reopened an
+  // editor. Keep the next keystroke in the still-open confirmation instead.
+  if (busy)
+    watch(
+      busy,
+      async (value) => {
+        if (!value) {
+          await nextTick();
+          focusControl();
+        }
+      },
+      { flush: "post" },
+    );
+
   function onKeydown(event: KeyboardEvent): void {
+    if (!topmost()) return;
     if (event.key === "Escape") {
       if (isImeComposing(event)) {
         return;
@@ -54,11 +88,7 @@ export function useModalFocus(root: Ref<HTMLElement | null>, onClose: () => void
     if (!element) {
       return;
     }
-    const target =
-      element.querySelector<HTMLElement>("[data-autofocus]") ??
-      element.querySelector<HTMLElement>(FOCUSABLE) ??
-      element;
-    target.focus();
+    focusControl();
     document.addEventListener("keydown", onKeydown, true);
   });
 

@@ -18,6 +18,9 @@ catalog:
   vue-tsc: 3.4.4
   tsdown: 0.23.11
 
+  # WebView 内校验正文 IPC
+  "@noble/hashes": 2.0.1
+
   # Tauri
   "@tauri-apps/cli": 2.13.1
   "@tauri-apps/api": 2.13.0

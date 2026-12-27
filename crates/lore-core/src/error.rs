@@ -12,6 +12,8 @@ pub enum CoreError {
     Conflict { expected_ms: i64, actual_ms: i64 },
     #[error("invalid path: {0}")]
     InvalidPath(String),
+    #[error("{0}")]
+    Unconfirmed(String),
     #[error("already exists: {0}")]
     AlreadyExists(String),
 }
@@ -23,6 +25,7 @@ impl CoreError {
             CoreError::NotAChapter(_) => "not-a-chapter",
             CoreError::Conflict { .. } => "conflict",
             CoreError::InvalidPath(_) => "invalid-path",
+            CoreError::Unconfirmed(_) => "unconfirmed",
             CoreError::AlreadyExists(_) => "already-exists",
         }
     }

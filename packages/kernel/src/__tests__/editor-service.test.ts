@@ -396,7 +396,7 @@ describe("EditorService", () => {
     await documents.open(CHAPTER_A);
     const before = backend.calls.length;
 
-    documents.detachVault();
+    expect(documents.detachIfSettled()).toBe(true);
     documents.attachVault("/other-vault", {
       async open() {
         return stored("另一书库的同名章节");

@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import {
   CHAPTER_PATHS,
   FIRST_CHAPTER_CONTENT,
+  FIRST_VERSION,
   FIRST_VAULT,
   SECOND_CHAPTER_CONTENT,
   installTauriMock,
@@ -38,9 +39,10 @@ test("打开书库、编辑章节、自动保存与编码转换提示", async ({
   expect(saved).toHaveLength(1);
   expect(saved[0]).toEqual({
     vaultPath: FIRST_VAULT,
+    vaultId: "vault-mock-1",
     relPath: CHAPTER_PATHS.first,
     content: `${FIRST_CHAPTER_CONTENT}新内容`,
-    mode: { checked: { mtimeMs: 1000, hash: "hash-1" } },
+    mode: { checked: FIRST_VERSION },
   });
 
   // Second chapter is GBK + CRLF: first save asks before converting to UTF-8/LF.

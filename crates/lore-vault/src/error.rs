@@ -17,6 +17,8 @@ pub enum VaultError {
     #[error("unsupported format: {0}")]
     UnsupportedFormat(String),
     #[error("{0}")]
+    Unconfirmed(String),
+    #[error("{0}")]
     Conflict(String),
     #[error("needs normalization: {0}")]
     NeedsNormalization(String),
@@ -36,6 +38,7 @@ impl VaultError {
                     "io"
                 }
             }
+            VaultError::Unconfirmed(_) => "unconfirmed",
             VaultError::NotADirectory(_) => "not-a-directory",
             VaultError::InvalidPath(_) => "invalid-path",
             VaultError::NotFound(_) => "not-found",

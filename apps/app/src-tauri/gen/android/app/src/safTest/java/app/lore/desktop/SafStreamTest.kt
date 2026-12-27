@@ -14,6 +14,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SafStreamTest {
+  @Test fun subtreeFilesMatchEditorIdentityAndDirectoryIdsMatchProviderReceipts() {
+    val uri = "content://provider/document/id"
+    fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).hex()
+    for (book in listOf(false, true)) {
+      val file = snapshotIdentity(uri, directory = false, markedBook = book)
+      assertEquals(documentIdentity(uri, book), file)
+      assertEquals(digest("$book:$uri"), file)
+      assertNotEquals(providerIdentity(uri), file)
+      assertEquals(digest(uri), snapshotIdentity(uri, directory = true, markedBook = book))
+    }
+  }
+
   @Test fun editorIdentityBindsDocumentUriAndBookMarker() {
     val uri = "content://provider/document/id"
     val original = documentIdentity(uri, false)

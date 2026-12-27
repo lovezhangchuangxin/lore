@@ -16,7 +16,7 @@ use crate::error::VaultError;
 use crate::import::{import_book_from_txt, import_document};
 use crate::ops::create_book;
 use crate::scan::scan_vault;
-use crate::test_support::temp_vault;
+use crate::test_support::{temp_vault, writer};
 
 /// Chapter titles as the tree shows them, in display order.
 fn titles(chapters: &[crate::model::ChapterSummary]) -> Vec<String> {

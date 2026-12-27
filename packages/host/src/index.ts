@@ -8,24 +8,24 @@ export type {
   LocalRecoveryEntry,
   LocalRecoveryCopy,
   OpenedDocument,
-  SaveFileInput,
 } from "./bridge";
 export { HostError, toHostError } from "./errors";
 export type { BookSummary } from "./generated/BookSummary";
-export type { CreateResult } from "./generated/CreateResult";
 export type { DirectorySummary } from "./generated/DirectorySummary";
 export type { DocumentSummary } from "./generated/DocumentSummary";
-export type { ImportBookResult } from "./generated/ImportBookResult";
-export type { ImportDocumentResult } from "./generated/ImportDocumentResult";
 export type { ImportReport } from "./generated/ImportReport";
-export type { RenameResult } from "./generated/RenameResult";
 export type { ScanNotice } from "./generated/ScanNotice";
 export type { ChapterSummary } from "./generated/ChapterSummary";
 export type { NewlineKind } from "./generated/NewlineKind";
 export type { OpenChapterMeta } from "./generated/OpenChapterMeta";
 export type { RecoverySet } from "./generated/RecoverySet";
+export type { CheckpointRead } from "./generated/CheckpointRead";
+export type { CheckpointRevision } from "./generated/CheckpointRevision";
 export type { RecoveryInfo } from "./generated/RecoveryInfo";
 export type { RecoveryLog } from "./generated/RecoveryLog";
+export type { SourceKind } from "./generated/SourceKind";
+export type { SourceSelection } from "./generated/SourceSelection";
+export type { SourceVersion } from "./generated/SourceVersion";
 export type { SaveResult } from "./generated/SaveResult";
 export type { VaultChange } from "./generated/VaultChange";
 export type { VaultChangedEvent } from "./generated/VaultChangedEvent";
@@ -33,3 +33,16 @@ export type { VaultChangeKind } from "./generated/VaultChangeKind";
 export type { VaultRegistration } from "./generated/VaultRegistration";
 export type { VaultTree, SafActions } from "./bridge";
 export type { VolumeSummary } from "./generated/VolumeSummary";
+export type { VaultMutation } from "./generated/VaultMutation";
+export type { MutationEffect } from "./generated/MutationEffect";
+export type { MutationReceipt } from "./generated/MutationReceipt";
+export type { SaveReceipt } from "./generated/SaveReceipt";
+export type { WriteOutcome } from "./generated/WriteOutcome";
+export type { DraftCatalog } from "./generated/DraftCatalog";
+export type { DraftEntry } from "./generated/DraftEntry";
+export type { DraftPreview } from "./generated/DraftPreview";
+export type { DraftState } from "./generated/DraftState";
+export type { PendingRename } from "./generated/PendingRename";
+export type { RenameResolution } from "./generated/RenameResolution";
+export type { VaultStorage, SaveFileInput, DraftRecords, Checkpoints } from "./storage";
+export type { SaveMode } from "./generated/SaveMode";

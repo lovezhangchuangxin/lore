@@ -28,16 +28,17 @@ pub struct ScanNotice {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct BookSummary {
+    pub entry_key: String,
     pub name: String,
-    /// Vault-relative path of the book directory.
+    // Vault-relative path of the book directory.
     pub rel_path: String,
-    /// Chapters directly under `正文/`.
+    // Chapters directly under `正文/`.
     pub chapters: Vec<ChapterSummary>,
-    /// Volume folders under `正文/`, in display order.
+    // Volume folders under `正文/`, in display order.
     pub volumes: Vec<VolumeSummary>,
-    /// Ordinary directories outside `正文/`.
+    // Ordinary directories outside `正文/`.
     pub directories: Vec<DirectorySummary>,
-    /// Ordinary documents outside `正文/`, plus misplaced `.md` under `正文/`.
+    // Ordinary documents outside `正文/`, plus misplaced `.md` under `正文/`.
     pub documents: Vec<DocumentSummary>,
 }
 
@@ -46,6 +47,7 @@ pub struct BookSummary {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct VolumeSummary {
+    pub entry_key: String,
     pub name: String,
     pub rel_path: String,
     pub chapters: Vec<ChapterSummary>,
@@ -56,10 +58,11 @@ pub struct VolumeSummary {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct ChapterSummary {
+    pub entry_key: String,
     pub title: String,
-    /// Vault-relative path, always `/` separated.
+    // Vault-relative path, always `/` separated.
     pub rel_path: String,
-    /// File name as stored on disk, in case the UI needs to show it.
+    // File name as stored on disk, in case the UI needs to show it.
     pub file_name: String,
 }
 
@@ -68,6 +71,7 @@ pub struct ChapterSummary {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct DirectorySummary {
+    pub entry_key: String,
     pub name: String,
     pub rel_path: String,
     pub directories: Vec<DirectorySummary>,
@@ -79,26 +83,10 @@ pub struct DirectorySummary {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct DocumentSummary {
+    pub entry_key: String,
     pub title: String,
     pub rel_path: String,
     pub file_name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../packages/host/src/generated/")]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct CreateResult {
-    pub tree: VaultTree,
-    pub rel_path: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../packages/host/src/generated/")]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct RenameResult {
-    pub rel_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -115,26 +103,6 @@ pub struct ImportReport {
     pub is_book: bool,
     pub used_fallback: bool,
     pub warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../packages/host/src/generated/")]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct ImportBookResult {
-    pub tree: VaultTree,
-    pub rel_path: String,
-    pub report: ImportReport,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../packages/host/src/generated/")]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct ImportDocumentResult {
-    pub tree: VaultTree,
-    pub rel_path: String,
-    pub report: ImportReport,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

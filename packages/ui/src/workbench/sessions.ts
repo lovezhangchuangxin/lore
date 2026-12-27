@@ -1,8 +1,8 @@
-import type { VaultTree } from "@loreapp/host";
+import type { PendingRename, VaultTree } from "@loreapp/host";
 import type { DocumentsService, DocumentsSession } from "@loreapp/kernel";
 import type { DocumentsSnapshot } from "@loreapp/mod-api";
 
-import { titleLookup } from "./tree";
+import { pathAffected, titleLookup } from "./tree";
 
 const VAULT_STORAGE_KEY = "lore.vaultPath";
 const SESSIONS_STORAGE_KEY = "lore.sessions";
@@ -26,18 +26,54 @@ export interface SessionStore {
   persist(vaultPath: string | null, snapshot: DocumentsSnapshot): void;
 }
 
-function readSessions(storage?: SessionStorage): StoredSessions {
+function isSession(value: unknown): value is StoredSession {
+  if (!value || typeof value !== "object" || !("tabs" in value) || !("activeId" in value))
+    return false;
+  const { tabs, activeId } = value;
+  return (
+    Object.keys(value).length === 2 &&
+    Array.isArray(tabs) &&
+    tabs.every(
+      (id: unknown) =>
+        typeof id === "string" &&
+        id
+          .split("/")
+          .every(
+            (part) =>
+              !!part && !part.startsWith(".") && !part.includes("\\") && !/\p{Cc}/u.test(part),
+          ),
+    ) &&
+    new Set(tabs).size === tabs.length &&
+    (activeId === null || tabs.includes(activeId))
+  );
+}
+
+function readSessions(
+  storage: SessionStorage | undefined,
+  report: () => void,
+): StoredSessions | null {
+  let raw: string | null;
   try {
-    // Accessing the WebView's localStorage property can itself throw.
-    const raw = (storage ?? localStorage).getItem(SESSIONS_STORAGE_KEY);
-    const parsed: unknown = raw === null ? {} : JSON.parse(raw);
-    // Corrupt or foreign data is ignored instead of failing every publish.
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as StoredSessions)
-      : {};
+    raw = (storage ?? localStorage).getItem(SESSIONS_STORAGE_KEY);
   } catch {
-    return {};
+    return null;
   }
+  if (raw === null) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      Object.entries(parsed).every(([key, value]) => key.length > 0 && isSession(value))
+    ) {
+      return parsed as StoredSessions;
+    }
+  } catch {
+    // A parse failure must not turn a damaged cache into an empty writable one.
+  }
+  report();
+  return null;
 }
 
 function entryOf(snapshot: DocumentsSnapshot): StoredSession | undefined {
@@ -48,14 +84,17 @@ function entryOf(snapshot: DocumentsSnapshot): StoredSession | undefined {
 }
 
 /** Keeps the open tabs of every vault in `localStorage`, keyed by vault path. */
-export function createSessionStore(storage?: SessionStorage): SessionStore {
-  const sessions = readSessions(storage);
+export function createSessionStore(storage?: SessionStorage, onInvalid?: () => void): SessionStore {
+  let reported = false;
+  const invalid = () => {
+    if (!reported) onInvalid?.();
+    reported = true;
+  };
+  const initial = readSessions(storage, invalid);
+  const sessions = new Map(Object.entries(initial ?? {}));
   return {
     get(vaultPath) {
-      const stored = sessions[vaultPath];
-      return stored !== undefined && stored !== null && Array.isArray(stored.tabs)
-        ? stored
-        : undefined;
+      return sessions.get(vaultPath);
     },
     persist(vaultPath, snapshot) {
       if (vaultPath === null) {
@@ -64,17 +103,19 @@ export function createSessionStore(storage?: SessionStorage): SessionStore {
       const entry = entryOf(snapshot);
       // Snapshots arrive many times a second while typing; the session only
       // changes when the tab set or the active tab does.
-      if (JSON.stringify(entry) === JSON.stringify(sessions[vaultPath])) {
+      if (JSON.stringify(entry) === JSON.stringify(sessions.get(vaultPath))) {
         return;
       }
-      if (entry === undefined) {
-        delete sessions[vaultPath];
-      } else {
-        sessions[vaultPath] = entry;
-      }
-      // Persisting the session is best-effort.
+      if (entry === undefined) sessions.delete(vaultPath);
+      else sessions.set(vaultPath, entry);
+      if (!initial || reported) return;
+      // Another window may have saved a different vault since the last tab
+      // change. Merge only this vault, after checking the current format.
+      const current = readSessions(storage, invalid);
+      if (!current) return;
+      const next = { ...current, [vaultPath]: entry };
       try {
-        (storage ?? localStorage).setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
+        (storage ?? localStorage).setItem(SESSIONS_STORAGE_KEY, JSON.stringify(next));
       } catch {
         // Ignore quota and privacy-mode failures.
       }
@@ -83,7 +124,7 @@ export function createSessionStore(storage?: SessionStorage): SessionStore {
 }
 
 /** Persist only complete tab sets. The kernel owns tab order and activation. */
-export function createWorkbenchSessions(documents: DocumentsService) {
+export function createWorkbenchSessions(documents: DocumentsService, onInvalid?: () => void) {
   // Read the cache only after the previous runtime has finished releasing it.
   let storage: SessionStore | undefined;
   let suspended = 0;
@@ -92,7 +133,7 @@ export function createWorkbenchSessions(documents: DocumentsService) {
   function record(snapshot: DocumentsSnapshot): void {
     const path = documents.getVaultPath();
     if (disposed || suspended > 0 || path === null) return;
-    (storage ??= createSessionStore()).persist(path, snapshot);
+    (storage ??= createSessionStore(undefined, onInvalid)).persist(path, snapshot);
   }
 
   async function deferPersistence<T>(action: () => Promise<T>): Promise<T> {
@@ -105,13 +146,24 @@ export function createWorkbenchSessions(documents: DocumentsService) {
     }
   }
 
-  async function restore(tree: VaultTree): Promise<void> {
+  async function restore(tree: VaultTree, plan?: PendingRename | null): Promise<void> {
     const path = documents.getVaultPath();
     if (path === null || disposed) return;
-    const stored = (storage ??= createSessionStore()).get(path);
+    const stored = (storage ??= createSessionStore(undefined, onInvalid)).get(path);
     if (stored?.tabs.length) {
       const titles = titleLookup(tree);
-      await deferPersistence(() => documents.restoreSession(stored, (id) => titles.get(id)));
+      // Reopening either side would itself prevent the pending plan from
+      // being reconciled. Unrelated tabs are safe to restore.
+      const affected = [plan?.from, plan?.to]
+        .filter((p): p is string => !!p)
+        .map((p) => p.normalize().toLowerCase());
+      await deferPersistence(() =>
+        documents.restoreSession(stored, (id) =>
+          affected.some((p) => pathAffected(id.normalize().toLowerCase(), p))
+            ? undefined
+            : titles.get(id),
+        ),
+      );
     }
     if (disposed || documents.getVaultPath() !== path) return;
     try {

@@ -71,11 +71,13 @@ pub async fn register_vault(
 
 #[tauri::command]
 pub async fn read_recovery(
+    request: lore_core::ipc::Request,
     app: tauri::AppHandle,
     vault_path: String,
     vault_id: String,
     rel_path: String,
-) -> Result<RecoverySet, CommandError> {
+) -> Result<lore_core::ipc::Reply<RecoverySet>, CommandError> {
+    let target = Some(rel_path.clone());
     let data = app_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         lore_vault::read_recovery(&data, Path::new(&vault_path), &vault_id, &rel_path)
@@ -83,16 +85,21 @@ pub async fn read_recovery(
     .await
     .map_err(join_error)?
     .map_err(CommandError::from)
+    .map(|value| request.reply(target, value))
 }
 
 #[tauri::command]
 pub async fn write_recovery(
+    request: lore_core::ipc::Request,
     app: tauri::AppHandle,
     vault_path: String,
     vault_id: String,
     rel_path: String,
     content: String,
-) -> Result<String, CommandError> {
+    baseline: lore_core::SaveResult,
+) -> Result<lore_core::ipc::Reply<String>, CommandError> {
+    let target = Some(rel_path.clone());
+    crate::commands::check_content(&request, &content)?;
     let data = app_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         lore_vault::write_recovery(
@@ -101,21 +108,25 @@ pub async fn write_recovery(
             &vault_id,
             &rel_path,
             &content,
+            &baseline,
         )
     })
     .await
     .map_err(join_error)?
     .map_err(CommandError::from)
+    .map(|value| request.reply(target, value))
 }
 
 #[tauri::command]
 pub async fn clear_recovery(
+    request: lore_core::ipc::Request,
     app: tauri::AppHandle,
     vault_path: String,
     vault_id: String,
     rel_path: String,
     token: String,
-) -> Result<bool, CommandError> {
+) -> Result<lore_core::ipc::Reply<bool>, CommandError> {
+    let target = Some(rel_path.clone());
     let data = app_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         lore_vault::clear_recovery(&data, Path::new(&vault_path), &vault_id, &rel_path, &token)
@@ -123,6 +134,80 @@ pub async fn clear_recovery(
     .await
     .map_err(join_error)?
     .map_err(CommandError::from)
+    .map(|value| request.reply(target, value))
+}
+
+#[tauri::command]
+pub async fn list_drafts(
+    app: tauri::AppHandle,
+    vault_path: String,
+    vault_id: String,
+) -> Result<lore_vault::DraftCatalog, CommandError> {
+    let data = app_data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        lore_vault::list_drafts(&data, Path::new(&vault_path), &vault_id)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn inspect_draft(
+    app: tauri::AppHandle,
+    vault_path: String,
+    vault_id: String,
+    id: String,
+) -> Result<lore_vault::DraftPreview, CommandError> {
+    let data = app_data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        lore_vault::inspect_draft(&data, Path::new(&vault_path), &vault_id, &id)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn pending_rename(
+    app: tauri::AppHandle,
+    vault_path: String,
+    vault_id: String,
+) -> Result<Option<lore_vault::PendingRename>, CommandError> {
+    let data = app_data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        lore_vault::pending_rename(&data, Path::new(&vault_path), &vault_id)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn reconcile_rename(
+    request: lore_core::ipc::Request,
+    app: tauri::AppHandle,
+    vault_path: String,
+    vault_id: String,
+    token: String,
+    open_paths: Vec<String>,
+) -> lore_core::ipc::Reply<lore_vault::WriteOutcome<lore_vault::RenameResolution>> {
+    let target = None;
+    let result = super::write_task(move || {
+        let data = match app_data_dir(&app) {
+            Ok(data) => data,
+            Err(err) => return err.rejected(),
+        };
+        lore_vault::WriteOutcome::from(lore_vault::reconcile_rename(
+            &data,
+            Path::new(&vault_path),
+            &vault_id,
+            &token,
+            &open_paths,
+        ))
+    })
+    .await;
+    request.reply(target, result)
 }
 
 #[tauri::command]

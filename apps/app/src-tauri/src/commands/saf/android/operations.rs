@@ -1,6 +1,10 @@
 //! One attempt per structural change. A failed callback leaves the intent for explicit review.
+use super::super::source::Initial;
 use super::*;
-use lore_vault::{validate_entry_name, validate_rel};
+use lore_vault::{
+    MutationEffect, MutationReceipt, VaultMutation, require_closed, validate_entry_name,
+    validate_rel,
+};
 
 fn observe(app: &AppHandle, plan: &rename::Plan) -> Result<rename::Observed, CommandError> {
     access(
@@ -19,7 +23,7 @@ fn observe(app: &AppHandle, plan: &rename::Plan) -> Result<rename::Observed, Com
 // replica. Either step can succeed on disk but fail to return confirmation.
 fn invalidate(state: &Saf, plan: &rename::Plan) {
     state
-        .kinds
+        .opened
         .lock()
         .unwrap()
         .retain(|(tree, path), _| tree != &plan.tree || !plan.affects(path));
@@ -72,151 +76,187 @@ fn sibling(parent: &str, name: &str) -> String {
     }
 }
 
-#[derive(serde::Deserialize)]
-struct Initial {
-    identity: String,
-    snapshot: rename::Snapshot,
-}
-
-async fn change(
+#[tauri::command]
+pub async fn source_token(
     app: AppHandle,
-    uri: String,
-    op: &'static str,
-    rel: String,
-    mut name: String,
-) -> Result<Changed, CommandError> {
+    vault_path: String,
+    vault_id: String,
+    selection: lore_vault::SourceSelection,
+    accepted: Vec<lore_vault::SourceVersion>,
+) -> Result<String, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
+        let rel_path = &selection.rel_path;
+        validate_rel(rel_path)?;
         let state = app.state::<Saf>();
-        // Serialize provider changes with saves, but let private drafts for known,
-        // unaffected documents proceed while the provider is busy or unreachable.
         let _guard = state.saves.lock().unwrap();
-        let root = data(&app)?;
-        if !matches!(rename::load(&root, &uri), Ok(None)) {
-            return Err(rename::uncertain());
-        }
-        let renaming = op == "rename";
-        if !rel.is_empty() || renaming {
-            validate_rel(&rel)?;
-        }
-        let (from, parent, snapshot, identity) = if renaming {
-            let Initial { identity, snapshot }: Initial =
-                access(&app, json!({"tree":uri,"op":"snapshot","rel":rel}))?;
-            name = if snapshot.get("").is_some_and(|t| t == "dir") {
-                validate_entry_name(&name)?
-            } else {
-                let stem = lore_core::md_stem(&name).unwrap_or(name);
-                format!("{}.md", validate_entry_name(&stem)?)
-            };
-            (
-                rel.as_str(),
-                rel.rsplit_once('/').map_or("", |(dir, _)| dir),
-                Some(snapshot),
-                Some(identity),
-            )
-        } else {
-            ("", rel.as_str(), None, None)
-        };
-        let target = sibling(parent, &name);
-        let check: rename::Observed = access(
+        verify_registration(&app, &vault_path, &vault_id)?;
+        let initial: Initial = access(
             &app,
-            json!({
-                "tree":uri,"op":"observe","rel":from,"target":target,"preflight":true,"action":op
-            }),
+            json!({"tree":vault_path,"op":"snapshot","rel":rel_path}),
         )?;
-        if check.new.is_some() || check.names.contains(&name) {
-            return Err(CommandError::new("already-exists", "同名条目已存在"));
-        }
-        if check.old != snapshot || identity.is_some_and(|id| id != check.identity) {
-            return Err(CommandError::new("conflict", "操作前原位置已变化"));
-        }
-        let args = json!({"tree":uri,"op":op,"rel":rel,"name":name,"snapshot":snapshot,
-            "identity":check.identity,"parentIdentity":check.parent_identity,"names":check.names});
-        let mut plan = {
-            let _paths = state.paths.write().unwrap();
-            if op == "document" {
-                Journal::new(&root, &uri, &target, FileKind::Document)?.ensure_no_draft()?;
-            }
-            let plan = rename::Plan::prepare(&root, &uri, from, &target, op == "directory", check)?;
-            invalidate(&state, &plan);
-            plan
-        };
-        let identity: String = access(&app, args).map_err(|err| {
-            CommandError::new(
-                "operation-uncertain",
-                format!("{} 请到本机恢复中心核对结果，勿重复操作。", err.message),
-            )
-        })?;
-        {
-            let _paths = state.paths.write().unwrap();
-            plan.confirm(&root, identity).map_err(|err| {
-                CommandError::new(
-                    "operation-uncertain",
-                    format!(
-                        "操作已返回，尚未确认目标身份。请到恢复中心核对。{}",
-                        err.message
-                    ),
-                )
-            })?;
-        }
-        if !reconcile(&app, plan)? {
-            return Err(rename::uncertain());
-        }
-        let tree = scan(&app, &uri).map_err(|_| {
-            CommandError::new(
-                "operation-uncertain",
-                "文件操作已执行，书库刷新失败。请重新扫描，勿重复操作。",
-            )
-        })?;
-        Ok(Changed {
-            tree,
-            rel_path: Some(target),
-        })
+        initial.verify(&selection)?;
+        initial.token(&vault_path, &vault_id, rel_path, &accepted)
     })
     .await
     .map_err(commands::join_error)?
 }
 
-#[tauri::command]
-pub async fn create_directory(
-    app: AppHandle,
-    vault_path: String,
-    parent_rel_path: Option<String>,
-    name: String,
-) -> Result<Changed, CommandError> {
-    change(
+fn change(
+    app: &AppHandle,
+    uri: &str,
+    vault_id: &str,
+    change: VaultMutation,
+    open_paths: &[String],
+) -> Result<MutationReceipt, CommandError> {
+    let (op, rel, mut name, expected) = match change {
+        VaultMutation::CreateDirectory {
+            parent_rel_path,
+            name,
+        } => (
+            "directory",
+            parent_rel_path.unwrap_or_default(),
+            validate_entry_name(&name)?,
+            None,
+        ),
+        VaultMutation::CreateDocument {
+            parent_rel_path,
+            title,
+        } => (
+            "document",
+            parent_rel_path.unwrap_or_default(),
+            format!("{}.md", validate_entry_name(&title)?),
+            None,
+        ),
+        VaultMutation::Rename {
+            rel_path,
+            new_name,
+            expected,
+        } => ("rename", rel_path, new_name, Some(expected)),
+        _ => {
+            return Err(CommandError::new(
+                "unsupported-format",
+                "当前提供方不支持这项操作",
+            ));
+        }
+    };
+    let state = app.state::<Saf>();
+    // Serialize provider changes with saves, but let private drafts for known,
+    // unaffected documents proceed while the provider is busy or unreachable.
+    let _guard = state.saves.lock().unwrap();
+    let root = data(app)?;
+    verify_registration(app, uri, vault_id)?;
+    if !matches!(rename::load(&root, uri), Ok(None)) {
+        return Err(rename::uncertain());
+    }
+    let renaming = op == "rename";
+    if !rel.is_empty() || renaming {
+        validate_rel(&rel)?;
+    }
+    let (from, parent, source) = if renaming {
+        require_closed(open_paths, &rel)?;
+        let initial: Initial = access(app, json!({"tree":uri,"op":"snapshot","rel":rel}))?;
+        if expected != Some(initial.token(uri, vault_id, &rel, &[])?) {
+            return Err(CommandError::new(
+                "conflict",
+                "确认期间原位置已变化，请重新核对。",
+            ));
+        }
+        name = if initial.snapshot.get("").is_some_and(|t| t == "dir") {
+            validate_entry_name(&name)?
+        } else {
+            let stem = lore_core::md_stem(&name).unwrap_or(name);
+            format!("{}.md", validate_entry_name(&stem)?)
+        };
+        (
+            rel.as_str(),
+            rel.rsplit_once('/').map_or("", |(dir, _)| dir),
+            Some(initial),
+        )
+    } else {
+        ("", rel.as_str(), None)
+    };
+    let target = sibling(parent, &name);
+    require_closed(open_paths, &target)?;
+    let check: rename::Observed = access(
         app,
-        vault_path,
-        "directory",
-        parent_rel_path.unwrap_or_default(),
-        validate_entry_name(&name)?,
-    )
-    .await
+        json!({
+            "tree":uri,"op":"observe","rel":from,"target":target,"preflight":true,"action":op
+        }),
+    )?;
+    if check.new.is_some() || check.names.contains(&name) {
+        return Err(CommandError::new("already-exists", "同名条目已存在"));
+    }
+    if let Some(initial) = source
+        && (check.old.as_ref() != Some(&initial.snapshot)
+            || check.identity != initial.identity
+            || check.identities != initial.identities)
+    {
+        return Err(CommandError::new("conflict", "操作前原位置已变化"));
+    }
+    let args = json!({
+        "tree":uri,"op":op,"rel":rel,"name":name,"snapshot":check.old,
+        "identities":check.identities,"identity":check.identity,
+        "parentIdentity":check.parent_identity,"names":check.names
+    });
+    let mut plan = {
+        let _paths = state.paths.write().unwrap();
+        let plan = rename::Plan::prepare(
+            &root,
+            uri,
+            vault_id,
+            from,
+            &target,
+            op == "directory",
+            check,
+        )?;
+        invalidate(&state, &plan);
+        plan
+    };
+    let identity: String = access(app, args).map_err(|err| {
+        CommandError::new(
+            "operation-uncertain",
+            format!("{} 请到本机恢复中心核对结果，勿重复操作。", err.message),
+        )
+    })?;
+    {
+        let _paths = state.paths.write().unwrap();
+        plan.confirm(&root, identity).map_err(|err| {
+            CommandError::new(
+                "operation-uncertain",
+                format!(
+                    "操作已返回，尚未确认目标身份。请到恢复中心核对。{}",
+                    err.message
+                ),
+            )
+        })?;
+    }
+    if !reconcile(app, plan).map_err(|e| CommandError::new("operation-uncertain", e.message))? {
+        return Err(rename::uncertain());
+    }
+    Ok(MutationReceipt::new(
+        target,
+        if renaming {
+            MutationEffect::Renamed
+        } else {
+            MutationEffect::Created
+        },
+    ))
 }
 
 #[tauri::command]
-pub async fn create_document(
+pub async fn mutate_vault(
+    request: lore_core::ipc::Request,
     app: AppHandle,
     vault_path: String,
-    parent_rel_path: Option<String>,
-    title: String,
-) -> Result<Changed, CommandError> {
-    let name = format!("{}.md", validate_entry_name(&title)?);
-    change(
-        app,
-        vault_path,
-        "document",
-        parent_rel_path.unwrap_or_default(),
-        name,
-    )
+    vault_id: String,
+    change: VaultMutation,
+    open_paths: Vec<String>,
+) -> lore_core::ipc::Reply<WriteOutcome<MutationReceipt>> {
+    let target = None;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        self::change(&app, &vault_path, &vault_id, change, &open_paths)
+    })
     .await
-}
-
-#[tauri::command]
-pub async fn rename_entry(
-    app: AppHandle,
-    vault_path: String,
-    rel_path: String,
-    new_name: String,
-) -> Result<Changed, CommandError> {
-    change(app, vault_path, "rename", rel_path, new_name).await
+    .unwrap_or_else(|error| Err(commands::join_error(error)));
+    request.reply(target, outcome(result))
 }

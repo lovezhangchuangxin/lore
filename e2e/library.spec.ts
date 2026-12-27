@@ -7,6 +7,7 @@ import {
   chooseMockVault,
   chooseRowAction,
   chooseSidebarMenu,
+  externalEdit,
   failNextCommand,
   mockEmit,
   mockState,
@@ -147,6 +148,7 @@ test("目标已有草稿时保留原标签和目标日志，刚提交的中文�
   await fillPrompt(page, "重命名章节文件", "文件名", "其他");
   await expect(page.locator(".lore-error-banner")).toContainText("目标已有恢复日志");
   const dialog = page.getByRole("dialog", { name: "重命名章节文件" });
+  await expect(dialog.getByLabel("文件名")).toBeFocused();
   await dialog.getByRole("button", { name: "取消" }).click();
   await expect(page.locator(".cm-content")).toContainText("正文第一行。你好");
   const state = await mockState(page);
@@ -235,7 +237,9 @@ test("桌面端：普通目录与文档新建、重命名、删除，取消导�
   await chooseSidebarMenu(page, "导入", "导入文档");
   await expect(page.getByRole("dialog", { name: "导入完成" })).toHaveCount(0);
   await expect.poll(async () => (await mockState(page)).dialogPaths.length).toBe(0);
-  expect((await calledCommands(page)).filter((call) => call === "import_document")).toHaveLength(0);
+  expect(
+    (await mockState(page)).mutations.filter((change) => change.kind === "importDocument"),
+  ).toHaveLength(0);
 
   // Deleting the active document with unsaved edits saves and closes it first.
   await page.locator(".cm-content").click();
@@ -255,9 +259,16 @@ test("桌面端：普通目录与文档新建、重命名、删除，取消导�
   expect((await mockState(page)).saved.at(-1)?.content).toContain("删除前修改");
   const calls = await calledCommands(page);
   const saveIndex = calls.lastIndexOf("save_file");
-  const deleteIndex = calls.lastIndexOf("delete_entry");
+  const proofIndex = calls.lastIndexOf("source_token");
+  const deleteIndex = calls.lastIndexOf("mutate_vault");
+  expect((await mockState(page)).mutations.at(-1)).toEqual({
+    kind: "delete",
+    relPath: "设定/角色.md",
+    expected: expect.stringMatching(/^[0-9a-f]{64}$/),
+  });
   expect(saveIndex).toBeGreaterThanOrEqual(0);
-  expect(deleteIndex).toBeGreaterThan(saveIndex);
+  expect(proofIndex).toBeGreaterThan(saveIndex);
+  expect(deleteIndex).toBeGreaterThan(proofIndex);
 });
 
 test("桌面端：删除前保存失败会取消删除并保留修改", async ({ page }) => {
@@ -275,13 +286,43 @@ test("桌面端：删除前保存失败会取消删除并保留修改", async ({
     page.locator(".lore-tree-doc").filter({ hasText: "草稿" }),
     "删除文档",
   );
-  const confirm = page.getByRole("dialog", { name: "删除文档" });
-  await confirm.getByRole("button", { name: "删除", exact: true }).click();
   await expect(page.locator(".lore-error-banner")).toContainText("未能保存");
-  await expect(confirm).toBeVisible();
-  expect((await calledCommands(page)).filter((call) => call === "delete_entry")).toHaveLength(0);
+  await expect(page.getByRole("dialog", { name: "删除文档" })).toHaveCount(0);
+  await expect(page.locator(".lore-tree-doc").filter({ hasText: "草稿" })).toBeVisible();
+  await expect(page.locator(".lore-tab-title")).toHaveText("草稿");
   await expect(page.locator(".cm-content")).toContainText("未保存内容");
+  expect(await calledCommands(page)).not.toContain("source_token");
+  expect((await mockState(page)).mutations).toEqual([
+    { kind: "createDocument", parentRelPath: null, title: "草稿" },
+  ]);
+});
+
+test("桌面端：确认后删除被拒绝，恢复标签并保留对话框以便取消", async ({ page }) => {
+  await openEmptyVault(page);
+  await chooseSidebarMenu(page, "新建", "新建文档");
+  await fillPrompt(page, "新建文档", "文档名", "草稿");
+  await expect(page.locator(".lore-tab-title")).toHaveText("草稿");
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("删除前修改");
+  await chooseRowAction(
+    page,
+    page.locator(".lore-tree-doc").filter({ hasText: "草稿" }),
+    "删除文档",
+  );
+  const confirm = page.getByRole("dialog", { name: "删除文档" });
+  await expect(confirm).toBeVisible();
+  expect((await mockState(page)).saved.at(-1)?.content).toBe("删除前修改");
+  await failNextCommand(page, "mutate_vault", "conflict");
+  await confirm.getByRole("button", { name: "删除", exact: true }).click();
+  await expect(page.locator(".lore-error-banner")).toContainText("删除失败");
+  await expect(confirm).toBeVisible();
+  await expect(page.locator(".lore-tab-title")).toHaveText("草稿");
+  await expect(page.locator(".cm-content")).toContainText("删除前修改");
+  await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
+  expect((await calledCommands(page)).filter((cmd) => cmd === "mutate_vault")).toHaveLength(2);
   await confirm.getByRole("button", { name: "取消" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.locator(".lore-tree-doc").filter({ hasText: "草稿" })).toBeVisible();
 });
 
 test("桌面端：创建失败展示可读错误并保留输入", async ({ page }) => {
@@ -295,6 +336,49 @@ test("桌面端：创建失败展示可读错误并保留输入", async ({ page 
   await expect(error).toContainText("already exists");
   await expect(page.getByRole("dialog", { name: "新建书" }).getByLabel("书名")).toHaveValue("重复");
   await page.getByRole("dialog", { name: "新建书" }).getByRole("button", { name: "取消" }).click();
+});
+
+test("桌面端：新增与删除确认锁定焦点，组字取消和退出都不会提交", async ({ page }) => {
+  await installTauriMock(page);
+  await chooseMockVault(page);
+  await chooseSidebarMenu(page, "新建", "新建文档");
+  const prompt = page.getByRole("dialog", { name: "新建文档" });
+  const field = prompt.getByLabel("文档名");
+  await expect(field).toBeFocused();
+  await field.fill("待核对");
+  await field.dispatchEvent("keydown", { key: "Escape", isComposing: true });
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(prompt).toHaveCount(0);
+  await chooseRowAction(page, page.locator(".lore-book-row"), "删除书");
+  const confirm = page.getByRole("dialog", { name: "删除书" });
+  const cancel = confirm.getByRole("button", { name: "取消" });
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(confirm.getByRole("button", { name: "删除", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(confirm).toHaveCount(0);
+  await expect(page.locator(".lore-book-row")).toBeVisible();
+  expect(await calledCommands(page)).not.toContain("mutate_vault");
+});
+
+test("桌面端：整书删除前核对已打开章节，不接受后台改写的版本", async ({ page }) => {
+  await installTauriMock(page);
+  await chooseMockVault(page);
+  await page.getByRole("button", { name: "第1章 初入", exact: true }).click();
+  await expect(page.locator(".cm-content")).toContainText("正文第一行。");
+  await externalEdit(page, FIRST_VAULT, CHAPTER_PATHS.first, "# 另一份正文\n", false);
+  await chooseRowAction(page, page.locator(".lore-book-row"), "删除书");
+  await expect(page.locator(".lore-error-banner")).toContainText("核对");
+  await expect(page.getByRole("dialog", { name: "删除书" })).toHaveCount(0);
+  await expect(page.locator(".lore-book-row")).toBeVisible();
+  await expect(page.locator(".cm-content")).toContainText("正文第一行。");
+  const commands = await calledCommands(page);
+  expect(commands).toContain("source_token");
+  expect(commands).not.toContain("mutate_vault");
+  expect(commands).not.toContain("save_file");
 });
 
 test.describe("移动端文件操作", () => {
@@ -368,9 +452,9 @@ test.describe("移动端文件操作", () => {
       .click();
     await expect(page.getByRole("dialog", { name: "导入完成" })).toHaveCount(0);
     await expect.poll(async () => (await mockState(page)).dialogPaths.length).toBe(0);
-    expect((await calledCommands(page)).filter((call) => call === "import_document")).toHaveLength(
-      0,
-    );
+    expect(
+      (await mockState(page)).mutations.filter((change) => change.kind === "importDocument"),
+    ).toHaveLength(0);
     await expect(page.locator(".lore-mobile-row")).toHaveCount(0);
   });
 

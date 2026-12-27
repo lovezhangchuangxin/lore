@@ -7,7 +7,7 @@ use lore_core::chapter_location;
 
 use crate::VaultError;
 use crate::ops::FileKind;
-use crate::paths::{CONTENT_DIR, LORE_DIR, check_no_symlink, is_real_dir};
+use crate::paths::{CONTENT_DIR, LORE_DIR, book_data_exists, check_no_symlink};
 
 #[cfg(test)]
 mod tests;
@@ -36,19 +36,19 @@ pub(crate) struct DataPaths<'a> {
 
 impl DataPaths<'_> {
     // A missing book.json must not redirect existing chapter logs to app data.
-    fn in_book(&self, parts: &[String]) -> bool {
-        let book = self.root.join(&parts[0]);
-        parts.len() >= 3
-            && parts[1] == CONTENT_DIR
-            && is_real_dir(&book)
-            && is_real_dir(&book.join(LORE_DIR))
+    fn in_book(&self, parts: &[String]) -> Result<bool, VaultError> {
+        if parts.len() < 3 || parts[1] != CONTENT_DIR {
+            return Ok(false);
+        }
+        let book = check_no_symlink(self.root, &parts[..1])?;
+        book_data_exists(&book)
     }
 
-    pub fn file_kind(&self, parts: &[String]) -> FileKind {
-        if self.in_book(parts) && chapter_location(Path::new(&parts[1..].join("/"))).is_some() {
-            FileKind::Chapter
+    pub fn file_kind(&self, parts: &[String]) -> Result<FileKind, VaultError> {
+        if self.in_book(parts)? && chapter_location(Path::new(&parts[1..].join("/"))).is_some() {
+            Ok(FileKind::Chapter)
         } else {
-            FileKind::Document
+            Ok(FileKind::Document)
         }
     }
 
@@ -82,41 +82,41 @@ impl DataPaths<'_> {
         Ok((data_root, path))
     }
 
-    pub fn moves(
+    /// The same slots are checked for creation, relocation, deletion and
+    /// interrupted relocation, even when no source association exists.
+    pub fn slots(
         &self,
         parts: &[String],
-        new_name: &str,
         directory: bool,
-    ) -> Result<Vec<(FileKind, PathMove)>, VaultError> {
-        // Book-local data travels with the book. A volume can also contain
-        // deeper ordinary documents, so both roots must be checked.
-        let kinds = if !directory {
-            vec![self.file_kind(parts)]
-        } else if parts.len() == 3 && self.in_book(parts) {
+    ) -> Result<Vec<(FileKind, PathBuf)>, VaultError> {
+        let kinds = if (!directory && self.file_kind(parts)? == FileKind::Chapter)
+            || (directory && parts.len() == 3 && self.in_book(parts)?)
+        {
+            // A volume may contain deeper ordinary documents. The same chapter
+            // may also have been an ordinary document before .lore arrived.
             vec![FileKind::Chapter, FileKind::Document]
         } else {
+            // The book's own .lore moves with the book.
             vec![FileKind::Document]
         };
-        let mut moves = Vec::new();
-        let prefix = if directory { "" } else { "." };
-        for kind in kinds {
-            let (_, path) = self.location(parts, kind, directory)?;
-            let item = PathMove::sibling(path, &format!("{prefix}{new_name}"))?;
-            if item.from.try_exists()? {
-                moves.push((kind, item));
-            }
-        }
-        Ok(moves)
+        kinds
+            .into_iter()
+            .map(|kind| {
+                let (_, path) = self.location(parts, kind, directory)?;
+                Ok((kind, path))
+            })
+            .collect()
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub(crate) struct PathMove {
     pub from: PathBuf,
     pub to: PathBuf,
 }
 
 /// True only for a case-only rename resolving to the same directory entry.
-fn check_destination(from: &Path, to: &Path) -> Result<bool, VaultError> {
+pub(crate) fn check_destination(from: &Path, to: &Path) -> Result<bool, VaultError> {
     match fs::symlink_metadata(to) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(err) => Err(err.into()),
@@ -141,6 +141,29 @@ impl PathMove {
         check_destination(&from, &to)?;
         Ok(Self { from, to })
     }
+
+    /// Claim one immutable draft under a fresh, still discoverable record ID.
+    /// A crash leaves it readable. Only a verified claim may be unlinked, and
+    /// any failure returns it to its original ID only if that ID is free.
+    /// Multi-location moves belong to the durable rename journal.
+    pub fn claim_and_remove(
+        self,
+        verify: impl FnOnce(&Path) -> Result<(), VaultError>,
+    ) -> Result<(), VaultError> {
+        move_path(&self.from, &self.to)?;
+        let remove = verify(&self.to).and_then(|()| fs::remove_file(&self.to).map_err(Into::into));
+        if let Err(error) = remove {
+            if let Err(undo) = move_path(&self.to, &self.from) {
+                return Err(VaultError::Unconfirmed(format!(
+                    "{error}。未能撤销草稿认领，请核对 {} → {} ({undo})",
+                    self.to.display(),
+                    self.from.display()
+                )));
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn move_path(from: &Path, to: &Path) -> Result<(), VaultError> {
@@ -156,43 +179,5 @@ pub(crate) fn move_path(from: &Path, to: &Path) -> Result<(), VaultError> {
         }
     }
     fs::rename(from, to)?;
-    Ok(())
-}
-
-/// Data roots may be on different volumes. Each individual move stays within
-/// its own parent. A failure in the final metadata update also undoes moves.
-pub(crate) fn apply(
-    moves: &[PathMove],
-    finish: impl FnOnce() -> Result<(), VaultError>,
-) -> Result<(), VaultError> {
-    let mut completed = 0;
-    let result = moves
-        .iter()
-        .try_for_each(|item| {
-            move_path(&item.from, &item.to)?;
-            completed += 1;
-            Ok(())
-        })
-        .and_then(|()| finish());
-    if let Err(error) = result {
-        let mut failures = Vec::new();
-        for item in moves[..completed].iter().rev() {
-            if let Err(err) = move_path(&item.to, &item.from) {
-                failures.push(format!(
-                    "{} → {} ({err})",
-                    item.to.display(),
-                    item.from.display()
-                ));
-            }
-        }
-        if failures.is_empty() {
-            return Err(error);
-        }
-        return Err(std::io::Error::other(format!(
-            "{error}。部分改名未能撤销，请核对：{}",
-            failures.join("、")
-        ))
-        .into());
-    }
     Ok(())
 }

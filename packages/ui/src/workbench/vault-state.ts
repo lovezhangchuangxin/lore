@@ -1,6 +1,13 @@
 import { computed, ref, shallowRef } from "vue";
 
-import type { BookSummary, ImportReport, VaultTree, VolumeSummary } from "@loreapp/host";
+import type {
+  BookSummary,
+  ImportReport,
+  VaultTree,
+  VolumeSummary,
+  VaultStorage,
+  PendingRename,
+} from "@loreapp/host";
 
 import { bookChapterCount } from "./tree";
 
@@ -8,6 +15,7 @@ import { bookChapterCount } from "./tree";
 export interface AttachedVault {
   readonly path: string;
   readonly id: string;
+  readonly storage: VaultStorage;
 }
 
 export interface PathChange {
@@ -26,7 +34,16 @@ export function createVaultState() {
   const pathChange = ref<PathChange | null>(null);
   const lastCreatedPath = ref<string | null>(null);
 
+  const pendingRename = shallowRef<PendingRename | null>(null);
+  const operationUncertain = ref(false);
+  const needsReview = ref<string | null>(null);
+  const reviewToken = ref<string | null>(null);
+
   function clear(): void {
+    pendingRename.value = null;
+    operationUncertain.value = false;
+    needsReview.value = null;
+    reviewToken.value = null;
     current.value = null;
     tree.value = null;
     expandedBooks.value = {};
@@ -67,7 +84,11 @@ export function createVaultState() {
     tree,
     loading: ref(false),
     busy: ref(false),
-    operationUncertain: ref(false),
+    operationUncertain,
+    pendingRename,
+    needsReview,
+    reviewToken,
+    recoveryKind: computed(() => current.value?.storage.recovery.kind),
     errorMessage,
     importReport,
     pathChange,

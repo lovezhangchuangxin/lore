@@ -52,6 +52,42 @@ fn sample() -> Vec<u8> {
     encode(&header(parts[0], parts[1], parts[2]), &parts)
 }
 
+#[test]
+fn active_version_one_bytes_can_be_rescued_but_cannot_be_assigned_by_path() {
+    let (data, journal) = fixture();
+    journal.check_dir(true).unwrap();
+    let path = journal.dir.join("pending.lore");
+    let raw = sample();
+    fs::write(&path, &raw).unwrap();
+    let old = journal.read_checkpoint().unwrap();
+    assert!(old.info.is_none());
+    assert!(old.warning.unwrap().contains("恢复中心"));
+    assert!(journal.clear_checkpoint(&old.revision).is_err());
+    assert_eq!(fs::read(&path).unwrap(), raw);
+    let entry = center::list(&data, 0, "").unwrap().entries.pop().unwrap();
+    let source = center::selected(&data, &entry.id).unwrap();
+    assert_eq!(source.bytes(Draft).unwrap(), DRAFT.as_bytes());
+    assert_eq!(source.bytes(Before).unwrap(), ORIGINAL);
+    assert_eq!(source.bytes(Prior).unwrap(), PRIOR.as_bytes());
+    source.archive().unwrap();
+    assert_eq!(
+        fs::read(
+            journal
+                .dir
+                .join(format!("interrupted-{}.lore", source.digest))
+        )
+        .unwrap(),
+        raw
+    );
+    let mut falsely_upgraded = raw.clone();
+    falsely_upgraded[7] = 2;
+    fs::write(&path, &falsely_upgraded).unwrap();
+    assert!(journal.read_checkpoint().is_err());
+    assert!(journal.clear_checkpoint(&old.revision).is_err());
+    assert_eq!(fs::read(path).unwrap(), falsely_upgraded);
+    fs::remove_dir_all(data).unwrap();
+}
+
 fn stage(data: &Path, bytes: &[u8]) -> Slot {
     let slot = Slot::new(data, bytes.len()).unwrap();
     slot.writer().unwrap().write_all(bytes).unwrap();

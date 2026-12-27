@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import {
   CHAPTER_PATHS,
   FIRST_CHAPTER_CONTENT,
+  FIRST_VERSION,
   FIRST_VAULT,
   SECOND_VAULT,
   installTauriMock,
@@ -48,7 +49,7 @@ test("保存冲突时可以覆盖磁盘或加载磁盘版本", async ({ page }) 
   await expect(page.locator(".cm-content")).not.toContainText("本地修改");
   await expect(page.locator(".lore-status-save-error")).toHaveCount(0);
 
-  // "Keep mine" writes without the on-disk change check.
+  // Approval retains the version originally accepted by the editor.
   await setConflictNext(page);
   await page.keyboard.type("再次修改");
   await expect(page.locator(".lore-status-save")).toHaveText("保存失败");
@@ -58,9 +59,9 @@ test("保存冲突时可以覆盖磁盘或加载磁盘版本", async ({ page }) 
 
   const state = await mockState(page);
   expect(state.saved.map((entry) => [entry.content, entry.mode])).toEqual([
-    [`${FIRST_CHAPTER_CONTENT}本地修改`, { checked: { mtimeMs: 1000, hash: "hash-1" } }],
-    [`${FIRST_CHAPTER_CONTENT}再次修改`, { checked: { mtimeMs: 1000, hash: "hash-1" } }],
-    [`${FIRST_CHAPTER_CONTENT}再次修改`, "overwrite"],
+    [`${FIRST_CHAPTER_CONTENT}本地修改`, { checked: FIRST_VERSION }],
+    [`${FIRST_CHAPTER_CONTENT}再次修改`, { checked: FIRST_VERSION }],
+    [`${FIRST_CHAPTER_CONTENT}再次修改`, { overwrite: FIRST_VERSION }],
   ]);
 });
 

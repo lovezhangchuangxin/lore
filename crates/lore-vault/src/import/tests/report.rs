@@ -19,7 +19,7 @@ fn txt_import_keeps_a_sentence_after_a_special_word_as_text_unless_a_chapter_fol
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "简介").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "简介").unwrap();
     assert!(result.report.warnings.is_empty());
     assert_eq!(
         loose(&root, "简介"),
@@ -50,7 +50,7 @@ fn txt_import_keeps_a_sentence_after_a_special_word_as_text_unless_a_chapter_fol
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "简介2").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "简介2").unwrap();
     assert_eq!(
         loose(&root, "简介2"),
         vec![
@@ -77,7 +77,7 @@ fn txt_import_reports_when_the_split_looks_incomplete() {
     let long: String = "正文。\n".repeat(20_000);
     let file = src.join("超长.txt");
     fs::write(&file, format!("第一章 开始\n{long}")).unwrap();
-    let result = import_book_from_txt(&root, &file, "超长").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "超长").unwrap();
     assert_eq!(
         result.report.warnings,
         vec!["最长的一章约 6 万字，可能还有没识别出的章节标题。"]
@@ -94,7 +94,7 @@ fn txt_import_reports_when_the_split_looks_incomplete() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "残留").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "残留").unwrap();
     let example: String = format!("第二章{}", "很长".repeat(24))
         .chars()
         .take(30)
@@ -125,7 +125,7 @@ fn txt_import_reports_glued_headings_left_in_the_text_but_not_repeated_titles() 
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "戏神").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "戏神").unwrap();
     assert_eq!(
         loose(&root, "戏神"),
         vec![
@@ -164,7 +164,7 @@ fn txt_import_reports_glued_headings_left_in_the_text_but_not_repeated_titles() 
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "遮天").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "遮天").unwrap();
     assert_eq!(
         result.report.warnings,
         vec![
@@ -196,7 +196,7 @@ fn txt_import_leaves_a_long_line_after_a_special_word_in_the_text() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "书").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "书").unwrap();
     assert_eq!(
         loose(&root, "书"),
         vec![
@@ -220,7 +220,7 @@ fn txt_import_leaves_a_long_line_after_a_special_word_in_the_text() {
         "简介：少年崛起的故事。\n第一段。\n第一章 开始\n正文一。\n",
     )
     .unwrap();
-    import_book_from_txt(&root, &file, "短").unwrap();
+    import_book_from_txt(&writer(&root), &file, "短").unwrap();
     assert_eq!(
         loose(&root, "短"),
         vec![
@@ -252,7 +252,7 @@ fn txt_import_reports_chapters_far_longer_than_usual_on_average() {
         format!("第一章 甲\n{long}\n第二章 乙\n{long}\n第三章 丙\n{long}\n"),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "平均").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "平均").unwrap();
     assert_eq!(
         result.report.warnings,
         vec!["平均每章约 3 万字，远超常见的两到六千字，可能还有没识别出的章节标题。"]

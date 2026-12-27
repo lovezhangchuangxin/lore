@@ -11,6 +11,8 @@ use std::path::Path;
 #[derive(Deserialize)]
 pub(super) struct Listing {
     name: String,
+    #[serde(rename = "entryKey")]
+    entry_key: String,
     children: Option<Vec<Listing>>,
     marker: Option<String>,
     first: Option<String>,
@@ -29,6 +31,7 @@ pub(super) fn kind(rel: &str, marked: bool) -> FileKind {
 }
 
 fn directory(
+    entry_key: String,
     name: String,
     rel_path: String,
     mut entries: Vec<Listing>,
@@ -55,9 +58,10 @@ fn directory(
                     message: format!("“{file}”位于普通目录中，按普通目录处理。"),
                 });
             }
-            directories.push(directory(file, path, children, notices)?);
+            directories.push(directory(entry.entry_key, file, path, children, notices)?);
         } else if let Some(stem) = md_stem(&file) {
             documents.push(DocumentSummary {
+                entry_key: entry.entry_key,
                 title: title_from_content(entry.first.as_deref().unwrap_or_default(), &stem),
                 rel_path: path,
                 file_name: file,
@@ -65,6 +69,7 @@ fn directory(
         }
     }
     Ok(DirectorySummary {
+        entry_key,
         name,
         rel_path,
         directories,
@@ -76,6 +81,7 @@ fn chapters(files: Vec<DocumentSummary>) -> Vec<ChapterSummary> {
     files
         .into_iter()
         .map(|doc| ChapterSummary {
+            entry_key: doc.entry_key,
             title: doc.title,
             rel_path: doc.rel_path,
             file_name: doc.file_name,
@@ -103,7 +109,13 @@ pub(super) fn scan(list: Vec<Listing>) -> Result<VaultTree, CommandError> {
         .filter_map(|e| Some((e.name.clone(), e.marker.clone()?)))
         .collect();
     let mut notices = vec![];
-    let root = directory(String::new(), String::new(), list, &mut notices)?;
+    let root = directory(
+        String::new(),
+        String::new(),
+        String::new(),
+        list,
+        &mut notices,
+    )?;
     let mut directories = vec![];
     let mut books = vec![];
     for dir in root.directories {
@@ -117,6 +129,7 @@ pub(super) fn scan(list: Vec<Listing>) -> Result<VaultTree, CommandError> {
             .filter(|s| !s.is_empty())
             .unwrap_or(dir.name);
         let mut book = BookSummary {
+            entry_key: dir.entry_key,
             name,
             rel_path: dir.rel_path,
             chapters: vec![],
@@ -132,6 +145,7 @@ pub(super) fn scan(list: Vec<Listing>) -> Result<VaultTree, CommandError> {
             book.chapters = chapters(child.documents);
             for volume in child.directories {
                 book.volumes.push(VolumeSummary {
+                    entry_key: volume.entry_key,
                     name: volume.name,
                     rel_path: volume.rel_path,
                     chapters: chapters(volume.documents),
@@ -157,12 +171,33 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn nested_markers_are_reported_without_becoming_books() {
+        let listing = json!([
+            {"entryKey":"outer", "name":"资料", "children":[
+              {"entryKey":"inner", "name":"嵌套", "marker":"{}", "children":[
+                {"entryKey":"doc", "name":"说明.md"}
+              ]}
+            ]}
+        ]);
+        let tree = scan(serde_json::from_value(listing).unwrap()).unwrap();
+        assert!(tree.books.is_empty());
+        assert_eq!(tree.directories[0].directories[0].name, "嵌套");
+        assert_eq!(
+            tree.directories[0].directories[0].documents[0].title,
+            "说明"
+        );
+        assert_eq!(tree.notices.len(), 1);
+        assert_eq!(tree.notices[0].code, "nested-book");
+        assert_eq!(tree.notices[0].rel_path, "资料/嵌套");
+    }
+
+    #[test]
     fn only_marked_top_level_books_have_chapters() {
         let listing = json!([
-            {"name":"资料", "children":[{"name":"说明.MD"}]},
-            {"name":"书", "marker":"{}", "children":[{"name":"正文", "children":[
-              {"name":"第10章.md"},{"name":"第2章.md","first":"# 雨夜"},
-              {"name":"卷", "children":[{"name":"章.md"},{"name":"深", "children":[{"name":"例.md"}]}]}
+            {"entryKey":"test", "name":"资料", "children":[{"entryKey":"test", "name":"说明.MD"}]},
+            {"entryKey":"test", "name":"书", "marker":"{}", "children":[{"entryKey":"test", "name":"正文", "children":[
+              {"entryKey":"test", "name":"第10章.md"},{"entryKey":"chapter", "name":"第2章.md","first":"# 雨夜"},
+              {"entryKey":"test", "name":"卷", "children":[{"entryKey":"test", "name":"章.md"},{"entryKey":"test", "name":"深", "children":[{"entryKey":"test", "name":"例.md"}]}]}
             ]}]}
         ]);
         let tree = scan(serde_json::from_value(listing).unwrap()).unwrap();
@@ -170,6 +205,7 @@ mod tests {
         let book = &tree.books[0];
         assert_eq!(book.name, "书");
         assert_eq!(book.chapters[0].title, "雨夜");
+        assert_eq!(book.chapters[0].entry_key, "chapter");
         assert_eq!(
             kind(&book.volumes[0].chapters[0].rel_path, true),
             FileKind::Chapter

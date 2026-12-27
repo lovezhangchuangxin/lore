@@ -211,6 +211,32 @@ fn removal_requires_both_complete_copies_and_never_applies_to_an_active_draft() 
 }
 
 #[test]
+fn unfamiliar_private_filenames_are_reported_without_becoming_exportable_paths() {
+    let (data, j) = fixture();
+    j.write("已知稿").unwrap();
+    let paths = [
+        j.dir.join("draft-v3.lore"),
+        data.join("saf-imports").join("unrecognized.bin"),
+        data.join("saf-rename")
+            .join(format!("{}.future", sha256_hex(j.tree.as_bytes()))),
+    ];
+    for path in &paths {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "未知格式，保留原件").unwrap();
+    }
+    let inv = list(&data, 0, "").unwrap();
+    assert_eq!(inv.unreadable, paths.len());
+    assert_eq!(inv.total_entries, 1);
+    assert!(inv.operations.is_empty());
+    for path in paths {
+        let name = path.strip_prefix(&data).unwrap().to_str().unwrap();
+        assert!(Selection::locate(&data, name).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "未知格式，保留原件");
+    }
+    fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
 fn foreign_draft_and_archive_collision_never_get_replaced() {
     let (data, j) = fixture();
     j.write("old").unwrap();

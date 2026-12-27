@@ -241,7 +241,7 @@ pub(crate) fn age_records_under(dir: &Path, by: Duration) {
 mod tests {
     use super::*;
     use crate::test_support::temp_vault;
-    use lore_core::write_text_atomic;
+    use lore_core::write_text_new;
 
     fn temp(tag: &str) -> PathBuf {
         // Recorded paths are real paths, as the watcher reports them.
@@ -252,7 +252,7 @@ mod tests {
     fn a_recorded_file_is_the_app_s_while_its_hash_matches() {
         let root = temp("self-writes-content");
         let path = root.join("章.md");
-        let saved = write_text_atomic(&path, "自己写的", None).unwrap();
+        let saved = write_text_new(&path, "自己写的").unwrap();
         note_self_write(SelfWrite::Content {
             path: &path,
             hash: &saved.hash,
@@ -273,7 +273,7 @@ mod tests {
     fn a_recorded_file_that_cannot_be_read_is_reported() {
         let root = temp("self-writes-unreadable");
         let path = root.join("章.md");
-        let saved = write_text_atomic(&path, "自己写的", None).unwrap();
+        let saved = write_text_new(&path, "自己写的").unwrap();
         note_self_write(SelfWrite::Content {
             path: &path,
             hash: &saved.hash,
@@ -402,7 +402,7 @@ mod tests {
     fn records_expire() {
         let root = temp("self-writes-ttl");
         let path = root.join("章.md");
-        let saved = write_text_atomic(&path, "自己写的", None).unwrap();
+        let saved = write_text_new(&path, "自己写的").unwrap();
         note_self_write(SelfWrite::Content {
             path: &path,
             hash: &saved.hash,

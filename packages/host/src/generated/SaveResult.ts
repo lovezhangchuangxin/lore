@@ -3,4 +3,4 @@
 /**
  * A disk version, also returned by a successful save. The hash covers raw bytes.
  */
-export type SaveResult = { mtimeMs: number, hash: string, };
+export type SaveResult = { mtimeMs: number, hash: string, fileKey?: string, };

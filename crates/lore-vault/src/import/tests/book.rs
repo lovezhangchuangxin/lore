@@ -10,10 +10,11 @@ fn imports_txt_as_book_with_volumes_and_fallback() {
             "长夜\n作者：某人\r\n\r\n第一卷 起势\r\n第1章 初入\r\n\r\n正文一。\r\n第2章 夜雨\r\n正文二。\r\n序章\r\n序章正文。",
         )
         .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
     assert_eq!(result.rel_path, "长夜");
     assert!(!result.report.used_fallback);
-    let book = &result.tree.books[0];
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert_eq!(book.chapters.len(), 1);
     assert_eq!(book.chapters[0].title, "长夜");
     assert_eq!(book.volumes.len(), 1);
@@ -38,10 +39,10 @@ fn imports_txt_as_book_with_volumes_and_fallback() {
 
     let plain = src.join("无标题.txt");
     fs::write(&plain, "只是普通正文，没有章节标题。").unwrap();
-    let fallback = import_book_from_txt(&root, &plain, "无标题").unwrap();
+    let fallback = import_book_from_txt(&writer(&root), &plain, "无标题").unwrap();
     assert!(fallback.report.used_fallback);
-    let fallback_book = fallback
-        .tree
+    let tree = scan_vault(&root).unwrap();
+    let fallback_book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "无标题")
@@ -68,9 +69,10 @@ fn reads_utf16_txt_as_book_and_keeps_original_file() {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
     fs::write(&file, &bytes).unwrap();
-    let result = import_book_from_txt(&root, &file, "旧书").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "旧书").unwrap();
     assert_eq!(result.report.source_encoding, "UTF-16LE");
-    assert_eq!(result.tree.books[0].chapters[0].title, "第1章 开始");
+    let tree = scan_vault(&root).unwrap();
+    assert_eq!(tree.books[0].chapters[0].title, "第1章 开始");
     assert_eq!(fs::read(&file).unwrap(), bytes);
     assert_eq!(
         fs::read_to_string(root.join("旧书/正文/第1章 开始.md")).unwrap(),
@@ -90,8 +92,9 @@ fn txt_import_keeps_volume_preface_and_deduplicates_toc_headers() {
         "第一卷 起势\n卷首语。\n第1章 初入\n正文一。\n第1章 初入\n正文二。\n番外会在完结后发布。",
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert_eq!(book.volumes.len(), 1);
     let titles: Vec<_> = book.volumes[0]
         .chapters
@@ -135,9 +138,9 @@ fn txt_import_keeps_volume_preface_and_deduplicates_toc_headers() {
         "第1章 初入\n第2章 夜雨\n第1章 初入\n正文一。\n第2章 夜雨\n正文二。\n第三节课上，老师讲了很多。",
     )
     .unwrap();
-    let toc_result = import_book_from_txt(&root, &toc, "目录").unwrap();
-    let toc_book = toc_result
-        .tree
+    import_book_from_txt(&writer(&root), &toc, "目录").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let toc_book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "目录")
@@ -177,8 +180,9 @@ fn txt_import_treats_volume_prefixed_chapter_lines_as_chapters() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "莽荒").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "莽荒").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
 
     // Every line names a chapter of volume six, not a volume of its own.
     assert_eq!(book.volumes.len(), 2);
@@ -241,8 +245,9 @@ fn txt_import_reads_more_heading_forms() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "形态").unwrap();
-    let book = &result.tree.books[0];
+    import_book_from_txt(&writer(&root), &file, "形态").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert!(book.volumes.is_empty());
     let chapters = loose(&root, "形态");
     let mut names: Vec<&str> = chapters.iter().map(|(title, _)| title.as_str()).collect();
@@ -296,8 +301,9 @@ fn txt_import_reads_more_volume_forms() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "诡秘").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "诡秘").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     let names: Vec<&str> = book
         .volumes
         .iter()
@@ -343,7 +349,7 @@ fn txt_import_keeps_one_line_per_paragraph_and_intentional_blank_lines() {
         "第一章　开始\n　　第一段。  \n　　第二段。\n\n　　第三段。\n　\u{200B}零宽开头的段。\n第二章 结束\n\n　　正文二。\n",
     )
     .unwrap();
-    import_book_from_txt(&root, &file, "缩进").unwrap();
+    import_book_from_txt(&writer(&root), &file, "缩进").unwrap();
     assert_eq!(
         loose(&root, "缩进"),
         vec![
@@ -371,7 +377,7 @@ fn txt_import_keeps_multiple_internal_blank_paragraphs_but_trims_chapter_edges()
         "\n\n第一章 开始\n\n\n第一段。\n \n\n第二段。\n\n\n第二章 结束\n\n正文二。\n\n\n",
     )
     .unwrap();
-    import_book_from_txt(&root, &file, "空段").unwrap();
+    import_book_from_txt(&writer(&root), &file, "空段").unwrap();
     assert_eq!(
         loose(&root, "空段"),
         vec![
@@ -395,7 +401,7 @@ fn txt_import_fallback_keeps_internal_blank_and_invisible_lines_but_trims_edges(
     let src = temp_vault("source-fallback-blank");
     let file = src.join("空行兜底.txt");
     fs::write(&file, "\n\n第一段。\n\u{200B}\u{3000}\n\n第二段。\n\n\n").unwrap();
-    import_book_from_txt(&root, &file, "空行兜底").unwrap();
+    import_book_from_txt(&writer(&root), &file, "空行兜底").unwrap();
     assert_eq!(
         loose(&root, "空行兜底"),
         vec![(
@@ -426,7 +432,7 @@ fn txt_import_copes_with_brackets_left_open_in_the_text() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "括号").unwrap();
+    let result = import_book_from_txt(&writer(&root), &file, "括号").unwrap();
     assert_eq!(
         loose(&root, "括号"),
         vec![
@@ -462,8 +468,9 @@ fn txt_import_reads_the_rarer_heading_forms() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "册").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "册").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     let volume = |name: &str| {
         book.volumes
             .iter()
@@ -493,9 +500,9 @@ fn txt_import_reads_the_rarer_heading_forms() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "英文").unwrap();
-    let book = result
-        .tree
+    let result = import_book_from_txt(&writer(&root), &file, "英文").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "英文")

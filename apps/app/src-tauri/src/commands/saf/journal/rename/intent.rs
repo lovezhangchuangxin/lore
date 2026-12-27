@@ -5,18 +5,18 @@ use super::super::{
     record::{RAW_LIMIT, copy_file},
 };
 use super::{
-    CommandError, Plan, center, directory, exists, io, key, sha256_hex, sync_dir, uncertain,
+    CommandError, Destination, Observed, Plan, Record, center, directory, exists, io, key,
+    sha256_hex, sync_dir, uncertain,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
 const FORMAT: &str = "lore.saf.intent";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const SUFFIXES: [&str; 4] = ["json", "mirror", "publishing", "confirmed"];
 pub(super) const LIMIT: usize = 2 * 1024 * 1024;
 
@@ -60,6 +60,8 @@ struct Envelope<T> {
 struct Publication<T> {
     intent: T,
     identity: String,
+    target_objects: String,
+    destinations: Vec<Destination>,
 }
 
 fn encode(plan: &impl Serialize) -> Result<Vec<u8>, CommandError> {
@@ -93,11 +95,15 @@ fn read_intent(bytes: &[u8], tree_key: &str, publishing: bool) -> Result<Plan, C
         let Publication {
             mut intent,
             identity,
+            target_objects,
+            destinations,
         } = decode::<Publication<Plan>>(bytes)?;
         if intent.creating || !center::hash_key(&identity) || identity == intent.parent_identity {
             return Err(uncertain());
         }
         intent.confirmed = Some(identity);
+        intent.target_objects = Some(target_objects);
+        intent.destinations = destinations;
         intent
     } else {
         decode::<Plan>(bytes)?
@@ -106,12 +112,12 @@ fn read_intent(bytes: &[u8], tree_key: &str, publishing: bool) -> Result<Plan, C
     Ok(plan)
 }
 
-fn slot(name: &str) -> Option<&str> {
+pub fn plan_slot(name: &str) -> Option<&str> {
     let (tree, suffix) = name.split_once('.')?;
     (center::hash_key(tree) && SUFFIXES.contains(&suffix)).then_some(tree)
 }
 pub fn raw_path(data: &Path, name: &str) -> Result<PathBuf, CommandError> {
-    slot(name).ok_or_else(uncertain)?;
+    plan_slot(name).ok_or_else(uncertain)?;
     let dir = data.join("saf-rename");
     directory(&dir, false)?;
     Ok(dir.join(name))
@@ -126,6 +132,9 @@ impl Receipt {
     }
     pub(super) fn publishing(&self) -> bool {
         self.0[2].is_some()
+    }
+    pub(super) fn has_callback(&self) -> bool {
+        self.0[3].is_some()
     }
     fn raw_ids(&self, tree: &str) -> Vec<String> {
         self.0
@@ -305,6 +314,14 @@ impl Plan {
             encode(&Publication {
                 intent: &*self,
                 identity: self.identity.clone(),
+                target_objects: self.source_objects.clone(),
+                destinations: vec![
+                    Destination {
+                        identity: self.identity.clone(),
+                        digest: self.identity.clone()
+                    };
+                    self.transfers.len()
+                ],
             })?;
         }
         let digest = sha256_hex(&raw);
@@ -334,6 +351,9 @@ impl Plan {
         self.check_receipt(data)
     }
     pub(super) fn check_receipt(&self, data: &Path) -> Result<(), CommandError> {
+        if lore_vault::registered_tree_uri(data, &self.tree)?.vault_id != self.vault_id {
+            return Err(uncertain());
+        }
         let slot = inspect(data, &key(&self.tree))?.ok_or_else(stale)?;
         if self.receipt != slot.receipt || slot.plan.is_none() {
             return Err(stale());
@@ -343,24 +363,46 @@ impl Plan {
     pub(super) fn begin_publication(
         &mut self,
         data: &Path,
-        identity: &str,
+        actual: &Observed,
     ) -> Result<(), CommandError> {
         self.check_receipt(data)?;
+        let identity = &actual.identity;
         if self.creating
+            || actual.old.is_some()
+            || actual.new.as_ref() != Some(&self.snapshot)
             || !center::hash_key(identity)
-            || identity == self.parent_identity
+            || identity == &self.parent_identity
             || self.confirmed.as_ref().is_some_and(|id| id != identity)
         {
             return Err(uncertain());
         }
+        let target_objects = actual.object_digest()?;
+        let root = data.join("saf").join(key(&self.tree));
+        let mut destinations = Vec::with_capacity(self.transfers.len());
+        for t in &self.transfers {
+            let tail = t.to[self.to.len()..].trim_start_matches('/');
+            let object = actual.identities.get(tail).ok_or_else(uncertain)?;
+            let record = Record::open(&root.join(key(&t.from)).join(&t.name))?;
+            if record.digest != t.original {
+                return Err(uncertain());
+            }
+            destinations.push(Destination {
+                identity: object.clone(),
+                digest: record.rebind(object)?.migrated_digest(&t.to)?,
+            });
+        }
         let raw = encode(&Publication {
             intent: &*self,
-            identity: identity.into(),
+            identity: identity.clone(),
+            target_objects: target_objects.clone(),
+            destinations: destinations.clone(),
         })?;
         let marker = raw_path(data, &format!("{}.publishing", key(&self.tree)))?;
         publish_copy(&marker, &raw)?;
         self.receipt.0[2] = Some(sha256_hex(&raw));
-        self.confirmed = Some(identity.into());
+        self.confirmed = Some(identity.clone());
+        self.target_objects = Some(target_objects);
+        self.destinations = destinations;
         self.check_receipt(data)
     }
     pub(super) fn finish(&self, data: &Path) -> Result<(), CommandError> {
@@ -419,7 +461,7 @@ pub fn pending(data: &Path) -> Result<Vec<Pending>, CommandError> {
     }
     let mut keys = BTreeSet::new();
     for file in fs::read_dir(&dir).map_err(io)? {
-        if let Some(key) = file.map_err(io)?.file_name().to_str().and_then(slot) {
+        if let Some(key) = file.map_err(io)?.file_name().to_str().and_then(plan_slot) {
             keys.insert(key.to_owned());
         }
     }

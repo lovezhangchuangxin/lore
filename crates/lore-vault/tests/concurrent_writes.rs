@@ -5,9 +5,13 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lore_core::{read_text_file, write_text_atomic};
-use lore_vault::{
-    SaveMode, create_book, delete_entry, rename_chapter_title, rename_entry, save_content,
-};
+use lore_vault::{SaveMode, VaultMutation::*, VaultWriter};
+
+fn writer(root: &std::path::Path) -> VaultWriter {
+    let data = root.join(".data");
+    let id = lore_vault::register_vault(&data, root).unwrap().vault_id;
+    VaultWriter::new(&data, root, &id, &[])
+}
 
 struct Vault(PathBuf);
 impl Vault {
@@ -19,7 +23,9 @@ impl Vault {
         let root =
             std::env::temp_dir().join(format!("lore-race-{tag}-{}-{stamp}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        create_book(&root, "书").unwrap();
+        writer(&root)
+            .apply(CreateBook { name: "书".into() })
+            .unwrap();
         Self(root)
     }
 }
@@ -33,6 +39,7 @@ impl Drop for Vault {
 fn only_one_submission_can_consume_the_same_baseline() {
     let vault = Vault::new("writers");
     let root = &vault.0;
+    let storage = writer(root);
     #[derive(Clone, Copy)]
     enum Writer {
         Atomic,
@@ -58,6 +65,9 @@ fn only_one_submission_can_consume_the_same_baseline() {
             let original = "# 旧题\n原稿";
             fs::write(&path, original).unwrap();
             let before = read_text_file(&path).unwrap().version();
+            let source_token = storage
+                .source_token(&lore_vault::SourceSelection::read(root, rel).unwrap(), &[])
+                .unwrap();
             let meeting = Barrier::new(2);
             let submit = |writer, value: &str| {
                 let text = match writer {
@@ -67,17 +77,22 @@ fn only_one_submission_can_consume_the_same_baseline() {
                 };
                 meeting.wait();
                 let result = match writer {
-                    Atomic => write_text_atomic(&path, &text, Some(&before))
+                    Atomic => write_text_atomic(&path, &text, &before)
                         .map(|_| ())
                         .map_err(|e| e.code()),
-                    Title => rename_chapter_title(root, rel, value, &before)
+                    Title => storage
+                        .apply(Retitle {
+                            rel_path: rel.into(),
+                            title: value.into(),
+                            expected: before.clone(),
+                            source_token: source_token.clone(),
+                        })
                         .map(|_| ())
                         .map_err(|e| e.code()),
-                    Save | Unchanged => {
-                        save_content(root, rel, &text, SaveMode::Checked(before.clone()))
-                            .map(|_| ())
-                            .map_err(|e| e.code())
-                    }
+                    Save | Unchanged => storage
+                        .save_content(rel, &text, SaveMode::Checked(before.clone()))
+                        .map(|_| ())
+                        .map_err(|e| e.code()),
                 };
                 result.map(|()| text)
             };
@@ -107,36 +122,50 @@ fn only_one_submission_can_consume_the_same_baseline() {
 fn a_save_cannot_resurrect_a_moved_or_deleted_document() {
     let vault = Vault::new("paths");
     let root = &vault.0;
-    let id = lore_vault::register_vault(&root.join(".data"), root)
-        .unwrap()
-        .vault_id;
+    let storage = writer(root);
     for delete in [false, true] {
         let rel = "原稿.md";
         fs::write(root.join(rel), "旧").unwrap();
         let version = read_text_file(&root.join(rel)).unwrap().version();
+        let expected = storage
+            .source_token(&lore_vault::SourceSelection::read(root, rel).unwrap(), &[])
+            .unwrap();
         let meeting = Barrier::new(2);
-        let saved = thread::scope(|scope| {
+        let (saved, changed) = thread::scope(|scope| {
             let save = scope.spawn(|| {
                 meeting.wait();
-                save_content(root, rel, "新", SaveMode::Checked(version))
+                storage.save_content(rel, "新", SaveMode::Checked(version))
             });
             meeting.wait();
-            if delete {
-                delete_entry(root, rel).unwrap();
+            let changed = if delete {
+                storage.apply(Delete {
+                    rel_path: rel.into(),
+                    expected,
+                })
             } else {
-                rename_entry(&root.join(".data"), root, &id, rel, "新名").unwrap();
-            }
-            save.join().unwrap()
+                storage.apply(Rename {
+                    rel_path: rel.into(),
+                    new_name: "新名".into(),
+                    expected,
+                })
+            };
+            (save.join().unwrap(), changed)
         });
-        assert!(!root.join(rel).exists());
-        if let Err(err) = &saved {
+        // A confirmation is tied to exactly the reviewed bytes. Either the
+        // checked save wins or the structural operation wins, never both.
+        if let Err(err) = changed {
             assert_eq!(err.code(), "conflict");
-        }
-        if !delete {
-            assert_eq!(
-                fs::read_to_string(root.join("新名.md")).unwrap(),
-                if saved.is_ok() { "新" } else { "旧" }
-            );
+            saved.unwrap();
+            assert_eq!(fs::read_to_string(root.join(rel)).unwrap(), "新");
+            if !delete {
+                assert!(!root.join("新名.md").exists());
+            }
+        } else {
+            assert_eq!(saved.unwrap_err().code(), "conflict");
+            assert!(!root.join(rel).exists());
+            if !delete {
+                assert_eq!(fs::read_to_string(root.join("新名.md")).unwrap(), "旧");
+            }
         }
     }
 }

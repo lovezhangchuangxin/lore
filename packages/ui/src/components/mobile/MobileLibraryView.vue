@@ -58,7 +58,10 @@ function documentAction(document: DocumentSummary): void {
 <template>
   <MobileTopbar brand>
     <SlotList name="shell.topbar.actions" :slot-props="{ shell: 'mobile' }" />
-    <UiIconButton v-if="hasLocalRecovery" label="本机恢复中心" @click="emit('openLocalRecovery')">
+    <UiIconButton
+      :label="hasLocalRecovery ? '本机恢复中心' : '书库恢复'"
+      @click="emit('openLocalRecovery')"
+    >
       <UiIcon name="rotate-ccw" :size="19" />
     </UiIconButton>
     <UiIconButton
@@ -84,6 +87,14 @@ function documentAction(document: DocumentSummary): void {
   </MobileTopbar>
 
   <main class="lore-mobile-page">
+    <details v-if="tree?.notices.length" class="lore-scan-notices" open>
+      <summary>书库有 {{ tree.notices.length }} 项需要核对</summary>
+      <ul>
+        <li v-for="(notice, index) in tree.notices" :key="index">
+          <strong>{{ notice.relPath }}</strong> {{ notice.message }}
+        </li>
+      </ul>
+    </details>
     <button
       v-if="hasLocalRecovery && tree?.safPending"
       class="lore-link-button"
@@ -186,3 +197,22 @@ function documentAction(document: DocumentSummary): void {
     <SlotList name="library.page.sections" :slot-props="librarySlotProps" />
   </main>
 </template>
+
+<style scoped>
+.lore-scan-notices {
+  color: var(--lore-on-secondary-container);
+  background: var(--lore-secondary-container);
+  border-radius: var(--lore-radius-md);
+  padding: 12px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.lore-scan-notices ul {
+  padding-inline-start: 1.25em;
+  max-height: 26dvh;
+  overflow: auto;
+}
+.lore-scan-notices li {
+  margin-block-start: 8px;
+}
+</style>

@@ -15,7 +15,10 @@ export function newlineLabel(newline: DocumentStatus["newline"]): string {
   }
 }
 
-export function saveStateLabel(tab: Pick<DocumentStatus, "saveState">): string {
+export function saveStateLabel(
+  tab: Pick<DocumentStatus, "saveState"> & Partial<Pick<DocumentStatus, "unconfirmed">>,
+): string {
+  if (tab.unconfirmed) return "写入待核对";
   switch (tab.saveState) {
     case "saved":
       return "已保存";

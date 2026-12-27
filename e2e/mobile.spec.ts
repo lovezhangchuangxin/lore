@@ -1,6 +1,11 @@
 import { expect, test } from "@playwright/test";
 
-import { CHAPTER_PATHS, FIRST_CHAPTER_CONTENT, installTauriMock } from "./fixtures/tauri-mock";
+import {
+  CHAPTER_PATHS,
+  DEFAULT_VAULT_TREE,
+  FIRST_CHAPTER_CONTENT,
+  installTauriMock,
+} from "./fixtures/tauri-mock";
 import { UNDO_KEY, chooseMockVault, mockEmit, mockState, setConflictNext } from "./helpers";
 
 test.describe("移动端外壳", () => {
@@ -153,6 +158,28 @@ test.describe("移动端外壳", () => {
     state = await mockState(page);
     expect(state.appExited).toBe(0);
     expect(state.saved.every((entry) => entry.relPath !== CHAPTER_PATHS.second)).toBe(true);
+  });
+
+  test("Android 书库根页展示扫描提示", async ({ page }) => {
+    await installTauriMock(page, {
+      vaultTree: {
+        ...DEFAULT_VAULT_TREE,
+        notices: [
+          {
+            code: "nested-book",
+            relPath: "资料/嵌套",
+            message: "“嵌套”位于普通目录中，按普通目录处理。",
+          },
+        ],
+      },
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "选择书库文件夹" }).click();
+    const notices = page.locator("details.lore-scan-notices");
+    await expect(notices).toBeVisible();
+    await expect(notices.locator("summary")).toHaveText("书库有 1 项需要核对");
+    await expect(notices).toContainText("资料/嵌套");
+    await expect(notices).toContainText("按普通目录处理");
   });
 
   test("Android 书库根页返回退出前先保存，重复返回只退出一次", async ({ page }) => {

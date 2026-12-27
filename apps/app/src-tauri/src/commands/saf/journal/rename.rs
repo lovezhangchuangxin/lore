@@ -4,9 +4,9 @@ mod intent;
 mod tests;
 
 use super::{CommandError, Record, center, directory, exists, io, sync_dir, validate};
-pub use intent::{Pending, load, pending, raw_path, selected};
+pub use intent::{Pending, load, pending, plan_slot, raw_path, selected};
 use lore_core::text::sha256_hex;
-use lore_vault::validate_rel;
+use lore_vault::{registered_tree_uri, validate_rel};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,6 +18,30 @@ use std::{
 pub type Snapshot = BTreeMap<String, String>;
 const ACTIVE: [&str; 2] = ["draft.lore", "pending.lore"];
 
+fn valid_snapshot(entries: &Snapshot) -> bool {
+    entries.contains_key("")
+        && entries.iter().all(|(path, value)| {
+            (value == "dir" || center::hash_key(value))
+                && (path.is_empty()
+                    || (component(leaf(path))
+                        && !path.starts_with('/')
+                        && entries.get(parent(path)).is_some_and(|kind| kind == "dir")))
+        })
+}
+
+// Callback receipts always identify a raw URI. Only directories use that same
+// ID inside a snapshot. Files use the editor ID, including the book marker.
+pub fn valid_objects(root: &str, entries: &Snapshot, identities: &Snapshot) -> bool {
+    let mut seen = BTreeSet::new();
+    center::hash_key(root)
+        && valid_snapshot(entries)
+        && entries.keys().eq(identities.keys())
+        && (entries[""] != "dir" || identities[""] == root)
+        && identities
+            .values()
+            .all(|id| center::hash_key(id) && seen.insert(id))
+}
+
 #[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Observed {
@@ -27,6 +51,30 @@ pub struct Observed {
     // The provider object can change on rename. Compare this only for the same position.
     pub identity: String,
     pub parent_identity: String,
+    pub identities: Snapshot,
+}
+
+impl Observed {
+    // Empty paths identify the root. Only compare descendants at the same
+    // position: a provider may issue new object IDs on a directory rename.
+    fn object_digest(&self) -> Result<String, CommandError> {
+        let entries = self.old.as_ref().or(self.new.as_ref());
+        let same_paths = match entries {
+            None => self.identities.is_empty(),
+            Some(entries) => valid_objects(&self.identity, entries, &self.identities),
+        };
+        if !same_paths
+            || self
+                .identities
+                .values()
+                .any(|id| id == &self.parent_identity)
+        {
+            return Err(uncertain());
+        }
+        Ok(sha256_hex(
+            &serde_json::to_vec(&self.identities).map_err(io)?,
+        ))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,14 +84,22 @@ struct Transfer {
     to: String,
     name: String,
     original: String,
-    migrated: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct Destination {
+    identity: String,
+    digest: String,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
     nonce: String,
+    vault_id: String,
     identity: String,
+    source_objects: String,
     parent_identity: String,
     siblings: BTreeSet<String>,
     pub creating: bool,
@@ -59,6 +115,10 @@ pub struct Plan {
     // agreeing observations that precede publication of the first local copy.
     #[serde(skip)]
     confirmed: Option<String>,
+    #[serde(skip)]
+    target_objects: Option<String>,
+    #[serde(skip)]
+    destinations: Vec<Destination>,
     #[serde(skip)]
     pub damaged: bool,
 }
@@ -114,6 +174,15 @@ impl Plan {
         }
         let mut unique = BTreeSet::new();
         if !center::hash_key(&self.nonce)
+            || self.vault_id.trim().is_empty()
+            || !center::hash_key(&self.source_objects)
+            || self.target_objects.as_ref().is_some_and(|digest| {
+                !center::hash_key(digest) || self.destinations.len() != self.transfers.len()
+            })
+            || self
+                .destinations
+                .iter()
+                .any(|d| !center::hash_key(&d.identity) || !center::hash_key(&d.digest))
             || !center::hash_key(&self.identity)
             || !center::hash_key(&self.parent_identity)
             || self.creating != (self.parent_identity == self.identity)
@@ -121,16 +190,7 @@ impl Plan {
             || !lore_vault::valid_tree_uri(&self.tree)
             || self.siblings.iter().any(|name| !component(name))
             || self.siblings.contains(leaf(&self.to))
-            || self.snapshot.iter().any(|(path, value)| {
-                value != "dir" && !center::hash_key(value)
-                    || !path.is_empty()
-                        && (!component(leaf(path))
-                            || path.starts_with('/')
-                            || !self
-                                .snapshot
-                                .get(parent(path))
-                                .is_some_and(|kind| kind == "dir"))
-            })
+            || !valid_snapshot(&self.snapshot)
             || (self.creating
                 && (!self.from.is_empty()
                     || !self.transfers.is_empty()
@@ -145,7 +205,6 @@ impl Plan {
                     || validate(&t.from).is_err()
                     || validate(&t.to).is_err()
                     || !center::hash_key(&t.original)
-                    || !center::hash_key(&t.migrated)
                     || self.destination(&t.from).as_ref().ok() != Some(&t.to)
             })
         {
@@ -252,11 +311,18 @@ impl Plan {
     pub fn prepare(
         data: &Path,
         tree: &str,
+        vault_id: &str,
         from: &str,
         to: &str,
         directory: bool,
         check: Observed,
     ) -> Result<Self, CommandError> {
+        if registered_tree_uri(data, tree)?.vault_id != vault_id {
+            return Err(CommandError::new(
+                "conflict",
+                "书库身份已变化，请重新选择书库。",
+            ));
+        }
         if !matches!(load(data, tree), Ok(None))
             || check.new.is_some()
             || from.is_empty() != check.old.is_none()
@@ -264,11 +330,9 @@ impl Plan {
             return Err(uncertain());
         }
         let mut plan = Self {
-            nonce: key(&format!(
-                "{}-{}",
-                std::process::id(),
-                super::now().as_nanos()
-            )),
+            nonce: super::nonce(),
+            vault_id: vault_id.into(),
+            source_objects: check.object_digest()?,
             identity: check.identity,
             parent_identity: check.parent_identity,
             siblings: check.names,
@@ -285,6 +349,8 @@ impl Plan {
             transfers: vec![],
             receipt: Default::default(),
             confirmed: None,
+            target_objects: None,
+            destinations: vec![],
             damaged: false,
         };
         plan.validate(&key(tree))?;
@@ -298,13 +364,21 @@ impl Plan {
             if record.digest != original {
                 return Err(uncertain());
             }
-            let migrated = record.migrated_digest(&next)?;
+            let tail = path[plan.from.len()..].trim_start_matches('/');
+            let object = check.identities.get(tail).ok_or_else(uncertain)?;
+            if !record.matches(&plan.vault_id, object, &plan.snapshot[tail]) {
+                return Err(io(
+                    "原位置有无法确认归属的恢复记录，已保留原件。请到本机恢复中心核对。",
+                ));
+            }
+            // Reject any path the checkpoint format cannot represent before
+            // asking the provider to act. All object IDs have the same width.
+            record.migrated_digest(&next)?;
             plan.transfers.push(Transfer {
                 from: path,
                 to: next,
                 name,
                 original,
-                migrated,
             });
         }
         plan.persist(data)?;
@@ -325,43 +399,48 @@ impl Plan {
     }
 
     fn publish(&self, data: &Path) -> Result<(), CommandError> {
+        if self.target_objects.is_none() || self.transfers.len() != self.destinations.len() {
+            return Err(uncertain());
+        }
         let root = data.join("saf").join(key(&self.tree));
         let mut records = self.active(data)?;
         let mut copies = vec![];
         // Validate the entire set before starting or resuming, including on both sides
         // of a partial publication. Do not accept an unrelated destination before publish.
-        for t in &self.transfers {
+        for (t, target) in self.transfers.iter().zip(&self.destinations) {
             let source = records.remove(&(t.from.clone(), t.name.clone()));
             let copy = records.remove(&(t.to.clone(), t.name.clone()));
             if source.is_none() && copy.is_none()
                 || source.as_ref().is_some_and(|r| r != &t.original)
-                || copy.as_ref().is_some_and(|r| r != &t.migrated)
+                || copy.as_ref().is_some_and(|r| r != &target.digest)
             {
                 return Err(uncertain());
             }
             if copy.is_none() {
-                copies.push(t);
+                copies.push((t, target));
             }
         }
         if !records.is_empty() {
             return Err(uncertain());
         }
-        for t in copies {
+        for (t, target) in copies {
             let record = Record::open(&root.join(key(&t.from)).join(&t.name))?;
             if record.digest != t.original {
                 return Err(uncertain());
             }
             let destination = root.join(key(&t.to));
             directory(&destination, true)?;
-            record.migrate(&t.to, &destination.join(&t.name))?;
+            record
+                .rebind(&target.identity)?
+                .migrate(&t.to, &destination.join(&t.name))?;
         }
         // Only after ALL copies are present. Catch late additional drafts before removing any source.
         let mut records = self.active(data)?;
         let mut originals = vec![];
-        for t in &self.transfers {
+        for (t, target) in self.transfers.iter().zip(&self.destinations) {
             if records
                 .remove(&(t.to.clone(), t.name.clone()))
-                .is_none_or(|r| r != t.migrated)
+                .is_none_or(|r| r != target.digest)
             {
                 return Err(uncertain());
             }
@@ -369,15 +448,34 @@ impl Plan {
                 if r != t.original {
                     return Err(uncertain());
                 }
-                originals.push(t);
+                originals.push((t, target));
             }
         }
         if !records.is_empty() {
             return Err(uncertain());
         }
+        // Matching snapshots after a lost callback prove current contents,
+        // not continuity of a changed provider ID. Retain the exact originals
+        // in the recovery center before retiring even the first source slot.
+        if !self.receipt.has_callback()
+            && self.target_objects.as_ref() != Some(&self.source_objects)
+        {
+            for (t, _) in &originals {
+                let record = Record::open(&root.join(key(&t.from)).join(&t.name))?;
+                if record.digest != t.original {
+                    return Err(uncertain());
+                }
+                record.archive().map_err(|err| {
+                    io(format!(
+                        "未收到改名回执，无法完整归档旧稿。已保留原件和计划，请在恢复中心核对。{}",
+                        err.message
+                    ))
+                })?;
+            }
+        }
         self.check_receipt(data)?;
-        for t in originals {
-            for (path, expected) in [(&t.from, &t.original), (&t.to, &t.migrated)] {
+        for (t, target) in originals {
+            for (path, expected) in [(&t.from, &t.original), (&t.to, &target.digest)] {
                 let record = Record::open(&root.join(key(path)).join(&t.name))?;
                 if &record.digest != expected {
                     return Err(uncertain());
@@ -407,7 +505,7 @@ impl Plan {
             if !self.receipt.publishing() {
                 // No target is ours until the publication marker was durable.
                 self.check_unmoved(data)?;
-                self.begin_publication(data, &actual.identity)?;
+                self.begin_publication(data, actual)?;
             }
             self.publish(data)?;
         } else {
@@ -434,7 +532,10 @@ impl Plan {
         };
         let source = leaf(&self.from);
         let target = leaf(&self.to);
+        let objects = actual.object_digest()?;
         if !center::hash_key(&actual.identity)
+            || actual.old.is_some() && self.source_objects != objects
+            || self.target_objects.as_ref().is_some_and(|d| d != &objects)
             || actual.parent_identity != self.parent_identity
             || self.confirmed.as_ref().is_some_and(|id| {
                 actual.old.is_some() || actual.new.is_none() || id != &actual.identity

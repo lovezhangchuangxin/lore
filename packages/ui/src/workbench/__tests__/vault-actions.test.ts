@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { HostError, type HostBridge } from "@loreapp/host";
+import { HostError, type VaultStorage } from "@loreapp/host";
+import { createBridge, committed, rejected, sourceToken } from "./fixtures/workbench";
 import type { DocumentId, DocumentStatus } from "@loreapp/mod-api";
 
 import { createVaultActions, type VaultActionsDeps } from "../vault-actions";
@@ -20,6 +21,7 @@ function tab(id: string, overrides: Partial<DocumentStatus> = {}): DocumentStatu
     lossy: false,
     needsNormalization: false,
     saveError: null,
+    unconfirmed: false,
     conflict: false,
     pending: null,
     recovery: null,
@@ -32,11 +34,15 @@ function setup(initialTabs: DocumentStatus[]) {
   let tabs = [...initialTabs];
   let activeId: DocumentId | null = initialTabs.at(-1)?.id ?? null;
   const documents = {
-    getDiskVersion: vi.fn(() => ({ mtimeMs: 42, hash: "accepted" })),
     waitForPendingOpens: vi.fn(async () => undefined),
-    withClosedPaths: (_affected: unknown, rename: () => Promise<unknown>) => rename(),
+    withClosedPaths: (_affected: unknown, change: (paths: string[]) => Promise<unknown>) =>
+      change(tabs.map((entry) => entry.id)),
+    withReservedPaths: (change: (paths: string[]) => Promise<unknown>) =>
+      change(tabs.map((entry) => entry.id)),
     snapshot: vi.fn(() => ({ tabs: [...tabs], activeId, revision: 0 })),
-    save: vi.fn(async () => true),
+    prepareSources: vi.fn(async (ids: readonly string[]) =>
+      ids.map((relPath) => ({ relPath, version: { mtimeMs: 42, hash: "accepted" } })),
+    ),
     close: vi.fn(async (id: DocumentId) => {
       tabs = tabs.filter((entry) => entry.id !== id);
       if (activeId === id) {
@@ -51,15 +57,42 @@ function setup(initialTabs: DocumentStatus[]) {
     activate: vi.fn(async (id: DocumentId) => {
       activeId = id;
     }),
+    getText: vi.fn(() => ""),
   };
-  const bridge = {
-    renameEntry: vi.fn(async () => ({
-      relPath: "notes/renamed.md",
-    })),
-    deleteEntry: vi.fn(async () => undefined),
-  } as unknown as HostBridge;
+  const { bridge, storage } = createBridge();
+  const mutate = vi.fn<VaultStorage["mutate"]>(async (change) => {
+    switch (change.kind) {
+      case "rename":
+        return committed("notes/renamed.md", { kind: "renamed" });
+      case "delete":
+        return committed(change.relPath, { kind: "deleted" });
+      case "retitle":
+        return committed(change.relPath, {
+          kind: "retitled",
+          version: { mtimeMs: 43, hash: "new" },
+        });
+      default:
+        throw new Error("unexpected change");
+    }
+  });
+  storage.mutate = mutate;
   const state = createVaultState();
-  state.current.value = { path: "/vault", id: "local-vault" };
+  state.current.value = {
+    path: "/vault",
+    id: "local-vault",
+    storage: bridge.bindVault("/vault", "local-vault"),
+  };
+  state.tree.value = {
+    books: [],
+    directories: [],
+    documents: initialTabs.map((entry) => ({
+      entryKey: "e".repeat(64),
+      title: entry.id.slice(entry.id.lastIndexOf("/") + 1).replace(/\.md$/u, ""),
+      relPath: entry.id,
+      fileName: entry.id.slice(entry.id.lastIndexOf("/") + 1),
+    })),
+    notices: [],
+  };
   const deferred = vi.fn();
   const deps: VaultActionsDeps = {
     bridge,
@@ -76,6 +109,7 @@ function setup(initialTabs: DocumentStatus[]) {
   };
   return {
     deps,
+    mutate,
     bridge,
     documents,
     deferred,
@@ -85,19 +119,24 @@ function setup(initialTabs: DocumentStatus[]) {
 }
 
 describe("createVaultActions", () => {
+  beforeEach(() => localStorage.clear());
   it("submits the accepted editor baseline for title changes and reopens on conflict", async () => {
     const id = "书/正文/初稿.md";
     const context = setup([tab(id, { kind: "chapter" })]);
-    context.bridge.renameChapterTitle = vi
-      .fn()
-      .mockRejectedValue(new HostError("conflict", "章节已修改"));
+    context.mutate.mockResolvedValueOnce(rejected("章节已修改", "conflict"));
     const actions = createVaultActions(context.deps);
-    expect(await actions.renameChapterTitle(id, "新标题")).toBe(false);
-    expect(context.bridge.renameChapterTitle).toHaveBeenCalledExactlyOnceWith(
-      "/vault",
-      id,
-      "新标题",
-      { mtimeMs: 42, hash: "accepted" },
+    const prepared = await actions.prepareEntry(id, "retitle");
+    expect(prepared).not.toBeNull();
+    expect(await prepared!.apply("新标题")).toBe(false);
+    expect(context.mutate).toHaveBeenCalledExactlyOnceWith(
+      {
+        kind: "retitle",
+        relPath: id,
+        title: "新标题",
+        expected: { mtimeMs: 42, hash: "accepted" },
+        sourceToken,
+      },
+      [],
     );
     expect(context.documents.open).toHaveBeenCalledOnce();
     expect(context.errorMessage.value).toContain("章节已修改");
@@ -110,23 +149,31 @@ describe("createVaultActions", () => {
       const context = setup([tab(id, { kind: "chapter" })]);
       const { bridge, documents } = context;
       bridge.scanVault = vi.fn().mockRejectedValue(new Error("offline"));
-      bridge.renameChapterTitle = vi.fn().mockResolvedValue({ mtimeMs: 43, hash: "new" });
+
       const actions = createVaultActions(context.deps);
+      const prepared = await actions.prepareEntry(
+        id,
+        operation === "title" ? "retitle" : operation,
+      );
+      expect(prepared).not.toBeNull();
       const ok = await {
-        rename: () => actions.renameEntry(id, "renamed.md"),
-        title: () => actions.renameChapterTitle(id, "新标题"),
-        delete: () => actions.deleteEntry(id),
+        rename: () => prepared!.apply("renamed.md"),
+        title: () => prepared!.apply("新标题"),
+        delete: () => prepared!.apply(),
       }[operation]();
       expect(ok).toBe(true);
       expect(bridge.scanVault).toHaveBeenCalledOnce();
       expect(context.errorMessage.value).toContain("列表刷新失败");
+      expect(context.mutate).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          kind: operation === "title" ? "retitle" : operation,
+          relPath: id,
+        }),
+        [],
+      );
       if (operation === "delete") {
-        expect(bridge.deleteEntry).toHaveBeenCalledOnce();
         expect(documents.open).not.toHaveBeenCalled();
       } else {
-        expect(
-          operation === "rename" ? bridge.renameEntry : bridge.renameChapterTitle,
-        ).toHaveBeenCalledOnce();
         expect(documents.open).toHaveBeenCalledExactlyOnceWith(
           operation === "rename" ? "notes/renamed.md" : id,
           expect.anything(),
@@ -137,12 +184,12 @@ describe("createVaultActions", () => {
 
   it("cancels deletion when an affected tab cannot be saved first", async () => {
     const context = setup([tab("notes/a.md", { hasUnsaved: true, saveState: "dirty" })]);
-    context.documents.save.mockResolvedValueOnce(false);
+    context.documents.prepareSources.mockRejectedValueOnce(new Error("该文档未能保存"));
     const actions = createVaultActions(context.deps);
 
-    await expect(actions.deleteEntry("notes/a.md")).resolves.toBe(false);
+    await expect(actions.prepareEntry("notes/a.md", "delete")).resolves.toBeNull();
 
-    expect(context.bridge.deleteEntry).not.toHaveBeenCalled();
+    expect(context.mutate).not.toHaveBeenCalled();
     expect(context.documents.close).not.toHaveBeenCalled();
     expect(context.deferred).not.toHaveBeenCalled();
     expect(context.errorMessage.value).toContain("未能保存");
@@ -152,10 +199,11 @@ describe("createVaultActions", () => {
     const context = setup([tab("notes/a.md")]);
     context.documents.close.mockImplementationOnce(async () => undefined);
     const actions = createVaultActions(context.deps);
+    const prepared = await actions.prepareEntry("notes/a.md", "delete");
+    expect(prepared).not.toBeNull();
+    await expect(prepared!.apply()).resolves.toBe(false);
 
-    await expect(actions.deleteEntry("notes/a.md")).resolves.toBe(false);
-
-    expect(context.bridge.deleteEntry).not.toHaveBeenCalled();
+    expect(context.mutate).not.toHaveBeenCalled();
     expect(context.deferred).toHaveBeenCalledTimes(1);
     expect(context.documents.open).toHaveBeenCalledWith(
       "notes/a.md",
@@ -166,10 +214,12 @@ describe("createVaultActions", () => {
 
   it("reopens affected tabs at their old path when renaming fails", async () => {
     const context = setup([tab("notes/a.md")]);
-    vi.mocked(context.bridge.renameEntry).mockRejectedValueOnce(new Error("disk full"));
+    context.mutate.mockResolvedValueOnce(rejected("disk full"));
     const actions = createVaultActions(context.deps);
+    const prepared = await actions.prepareEntry("notes/a.md", "rename");
+    expect(prepared).not.toBeNull();
 
-    await expect(actions.renameEntry("notes/a.md", "renamed.md")).resolves.toBe(false);
+    await expect(prepared!.apply("renamed.md")).resolves.toBe(false);
 
     expect(context.pathChange.value).toBeNull();
     expect(context.deferred).toHaveBeenCalledTimes(1);
@@ -184,15 +234,34 @@ describe("createVaultActions", () => {
     "rescans once and never reopens a guessed path after a %s response",
     async (code) => {
       const context = setup([tab("notes/a.md")]);
-      context.deps.state.current.value = { path: "content://provider/tree/1", id: "test" };
-      const tree = { books: [], directories: [], documents: [], notices: [] };
+      const path = "content://provider/tree/1";
+      context.deps.state.current.value = {
+        path,
+        id: "test",
+        storage: context.bridge.bindVault(path, "test"),
+      };
+      const tree = {
+        books: [],
+        directories: [],
+        documents: [
+          {
+            entryKey: "e".repeat(64),
+            title: "a",
+            relPath: "notes/a.md",
+            fileName: "a.md",
+          },
+        ],
+        notices: [],
+      };
+      context.deps.state.applyTree(tree);
       context.bridge.scanVault = vi.fn().mockResolvedValue(tree);
-      vi.mocked(context.bridge.renameEntry).mockRejectedValueOnce(new HostError(code, "需核对"));
-      await expect(createVaultActions(context.deps).renameEntry("notes/a.md", "new")).resolves.toBe(
-        false,
-      );
+      vi.mocked(context.mutate).mockRejectedValueOnce(new HostError(code, "需核对"));
+      const actions = createVaultActions(context.deps);
+      const prepared = await actions.prepareEntry("notes/a.md", "rename");
+      expect(prepared).not.toBeNull();
+      await expect(prepared!.apply("new")).resolves.toBe(false);
       expect(context.documents.open).not.toHaveBeenCalled();
-      expect(context.bridge.renameEntry).toHaveBeenCalledOnce();
+      expect(context.mutate).toHaveBeenCalledOnce();
       expect(context.bridge.scanVault).toHaveBeenCalledOnce();
       expect(context.deps.state.tree.value).toBe(tree);
       expect(context.deps.state.operationUncertain.value).toBe(true);

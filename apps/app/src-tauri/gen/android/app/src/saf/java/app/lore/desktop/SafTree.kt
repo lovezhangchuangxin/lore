@@ -8,9 +8,8 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
-import java.security.MessageDigest
 
-internal fun Uri.identity() = MessageDigest.getInstance("SHA-256").digest(toString().toByteArray()).hex()
+internal fun Uri.identity() = providerIdentity(toString())
 
 /** Bound listing metadata independently of the size of individual manuscripts. */
 internal class ListingBudget {
@@ -31,7 +30,7 @@ internal class ListingBudget {
 /** A fresh lookup for each operation. Never derive a child ID from a display name. */
 internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePersisted: Boolean = true) {
   data class Entry(val uri: Uri, val name: String, val directory: Boolean, val flags: Int, val modified: Long?)
-  data class Listing(val name: String, val children: List<Listing>?, val marker: String?, val first: String?)
+  data class Listing(val name: String, val children: List<Listing>?, val marker: String?, val first: String?, val entryKey: String)
   private val rootFlags: Int
   val root = DC.buildDocumentUriUsingTree(tree, DC.getTreeDocumentId(tree))
   val rootName: String
@@ -148,6 +147,16 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
     }
   }
 
+  private fun dense(entries: Map<String, Entry>) = entries.values.count { !it.directory && it.name.endsWith(".md", true) } > 100
+
+  // Match the title shown in the list, including the dense-directory policy.
+  // The validation package only authorizes renames of ordinary entries.
+  fun reviewedFirstLine(entry: Entry, rel: String): String? {
+    if (entry.directory) return null
+    val parent = if ('/' in rel) find(rel.substringBeforeLast('/')).uri else root
+    return if (dense(list(parent))) null else title(entry.uri)
+  }
+
   fun scan(blocked: Set<String>): Map<String, Any> {
     val actions = mutableMapOf<String, List<String>>()
     val create = listOf("new-document", "new-directory")
@@ -158,7 +167,7 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
       check(depth <= 48) { "目录层级过深" }
       // Opening 500 streams took ~15 s on the reference phone. Keep chapter
       // titles authoritative, use filenames for dense ordinary directories.
-      val dense = entries.values.count { !it.directory && it.name.endsWith(".md", true) } > 100
+      val dense = dense(entries)
       return entries.values.mapNotNull { e ->
         val path = prefix + e.name
         budget.entry(path)
@@ -167,7 +176,7 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
         val ordinary = !inBook || path.substringAfter('/').substringBefore('/') != "正文"
         when {
           e.name.startsWith('.') -> null
-          path in blocked -> Listing(e.name, if (e.directory) emptyList() else null, null, null)
+          path in blocked -> Listing(e.name, if (e.directory) emptyList() else null, null, null, "")
           e.directory -> {
             val items = list(e.uri)
             val meta = marker(items)?.let { String(resolver.smallBytes(it.uri, 65536), Charsets.UTF_8) }
@@ -177,7 +186,7 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
               if (canCreate(e)) addAll(create)
               if (meta == null && e.flags and Doc.FLAG_SUPPORTS_RENAME != 0) add("rename")
             }
-            Listing(e.name, visit(items, depth + 1, "$path/", book || inBook), meta, null)
+            Listing(e.name, visit(items, depth + 1, "$path/", book || inBook), meta, null, e.uri.identity())
           }
           e.name.endsWith(".md", ignoreCase = true) -> {
             if (ordinary) actions[path] = buildList {
@@ -185,7 +194,7 @@ internal class SafTree(val resolver: ContentResolver, val tree: Uri, requirePers
             }
             val first = if (dense && ordinary) null else title(e.uri)
             budget.text(first)
-            Listing(e.name, null, null, first)
+            Listing(e.name, null, null, first, documentIdentity(e.uri.toString(), inBook))
           }
           else -> null
         }

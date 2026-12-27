@@ -26,8 +26,9 @@ fn txt_import_keeps_unprefixed_chapters_in_the_current_volume() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
 
     assert_eq!(titles(&book.chapters), vec!["第一章 开篇"]);
     assert_eq!(book.volumes.len(), 2);
@@ -75,8 +76,9 @@ fn txt_import_files_misplaced_chapters_without_switching_the_current_volume() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
 
     assert_eq!(book.chapters.len(), 0);
     assert_eq!(book.volumes.len(), 2);
@@ -139,8 +141,9 @@ fn txt_import_infers_volumes_when_chapter_numbers_start_over() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
 
     assert_eq!(book.chapters.len(), 0);
     assert_eq!(result.report.volumes, 3);
@@ -171,8 +174,9 @@ fn txt_import_infers_volumes_when_chapter_numbers_start_over() {
         "序章\n序章正文。\n第1章 甲\n正文。\n第二章 乙\n正文。\n第1章 丙\n正文。\n第2章 丁\n正文。\n",
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &arabic, "数字").unwrap();
-    let book = &result.tree.books[0];
+    import_book_from_txt(&writer(&root), &arabic, "数字").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     let names: Vec<&str> = book
         .volumes
         .iter()
@@ -197,9 +201,9 @@ fn txt_import_infers_volumes_when_chapter_numbers_start_over() {
         "第1章 甲\n正文。\n第2章 乙\n正文。\n第3章 丙\n正文。\n第2章 丁\n正文。\n第4章 戊\n正文。\n",
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &slips, "重号").unwrap();
-    let book = result
-        .tree
+    let result = import_book_from_txt(&writer(&root), &slips, "重号").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "重号")
@@ -219,8 +223,9 @@ fn txt_import_infers_volumes_when_chapter_numbers_start_over() {
         "第1章 甲\n正文。\n第二章 乙\n正文。\n第三章 丙\n正文。\n",
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &flat, "不分卷").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &flat, "不分卷").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert!(book.volumes.is_empty());
     assert_eq!(
         titles(&book.chapters),
@@ -257,8 +262,9 @@ fn txt_import_keeps_author_notes_that_start_with_a_volume_number() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert!(book.volumes.is_empty());
     // The repeated heading with no text of its own is dropped even though its
     // spacing differs from the one that carries the chapter.
@@ -300,8 +306,9 @@ fn txt_import_reads_a_mistyped_volume_designator_from_the_chapter_numbers() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert_eq!(book.volumes.len(), 1);
     assert_eq!(
         titles(&book.volumes[0].chapters),
@@ -354,8 +361,9 @@ fn txt_import_names_a_volume_by_its_most_common_name() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     // The most common spelling names the volume; a tie keeps the first name.
     // The tree lists volumes by their number, not by where they appear.
     assert_eq!(
@@ -405,8 +413,9 @@ fn txt_import_keeps_a_run_of_misplaced_chapters_under_the_volume_they_name() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     // Each misplaced chapter goes on with its own volume's numbers, not with
     // the volume it sits in; the mistitled one after a stray chapter still
     // goes on with the volume it sits in.
@@ -450,8 +459,9 @@ fn txt_import_leaves_the_text_after_a_misplaced_volume_header_in_its_chapter() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert_eq!(book.volumes.len(), 1);
     assert_eq!(
         titles(&book.volumes[0].chapters),
@@ -503,8 +513,9 @@ fn txt_import_gives_a_volume_its_longest_stretch_when_it_appears_twice() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     // Too long to be a slip between two stretches of the same volume, the two
     // chapters are still the shorter stretch of their volume: they are filed
     // under it without making chapters without a prefix follow them.
@@ -549,8 +560,9 @@ fn txt_import_names_an_inferred_volume_as_its_own_chapters_write_numbers() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "数字").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "数字").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     let names: Vec<&str> = book
         .volumes
         .iter()

@@ -26,8 +26,9 @@ fn txt_import_drops_update_notes_and_headings_repeated_after_the_chapter() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert_eq!(book.volumes.len(), 1);
     assert_eq!(
         titles(&book.volumes[0].chapters),
@@ -83,8 +84,9 @@ fn txt_import_does_not_let_a_table_of_contents_decide_the_volumes() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "长夜").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "长夜").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     // The chapters after the table name no volume: without this rule they would
     // all follow the table's last volume header and the first volume would vanish.
     assert!(book.volumes.is_empty());
@@ -117,9 +119,9 @@ fn txt_import_does_not_let_a_table_of_contents_decide_the_volumes() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &own, "自带卷标题").unwrap();
-    let book = result
-        .tree
+    let result = import_book_from_txt(&writer(&root), &own, "自带卷标题").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "自带卷标题")
@@ -151,8 +153,9 @@ fn txt_import_reads_the_first_chapters_of_a_book_that_lost_its_volume_headers() 
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "修炼").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "修炼").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     // The notice at the top is one chapter outside every volume, not a volume of its own.
     assert!(book.volumes.is_empty());
     assert_eq!(
@@ -188,8 +191,9 @@ fn txt_import_joins_a_title_written_on_the_line_after_its_chapter_number() {
         .concat(),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "戏神").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "戏神").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert_eq!(
         titles(&book.chapters),
         vec!["第514章 别无选择的前进", "第515章 回家的路"]
@@ -216,9 +220,9 @@ fn txt_import_joins_a_title_written_on_the_line_after_its_chapter_number() {
     // Chapter numbers followed by ordinary prose are left alone.
     let file = src.join("短句.txt");
     fs::write(&file, "第一章\n“你好。”\n第二章\n天黑了，请点灯。\n").unwrap();
-    let result = import_book_from_txt(&root, &file, "短句").unwrap();
-    let book = result
-        .tree
+    let result = import_book_from_txt(&writer(&root), &file, "短句").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "短句")
@@ -239,8 +243,9 @@ fn txt_import_drops_table_of_contents_entries_that_carry_a_page_number() {
         "目录\n第一章 初入………………1\n第二章 夜雨………………2\n第一章 初入\n正文一。\n第二章 夜雨\n正文二。\n",
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "目录").unwrap();
-    let book = &result.tree.books[0];
+    let result = import_book_from_txt(&writer(&root), &file, "目录").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = &tree.books[0];
     assert_eq!(
         titles(&book.chapters),
         vec!["目录", "第一章 初入", "第二章 夜雨"]
@@ -254,9 +259,9 @@ fn txt_import_drops_table_of_contents_entries_that_carry_a_page_number() {
         "第一章 初入 1\n第二章 夜雨 2\n\n第一章 初入\n正文一。\n第二章 夜雨\n正文二。\n",
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "目录2").unwrap();
-    let book = result
-        .tree
+    let result = import_book_from_txt(&writer(&root), &file, "目录2").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "目录2")
@@ -284,8 +289,9 @@ fn txt_import_does_not_let_a_table_of_volumes_decide_the_volumes() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "书").unwrap();
-    assert!(result.tree.books[0].volumes.is_empty());
+    let result = import_book_from_txt(&writer(&root), &file, "书").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    assert!(tree.books[0].volumes.is_empty());
     assert_eq!(
         loose(&root, "书"),
         vec![
@@ -317,9 +323,9 @@ fn txt_import_does_not_let_a_table_of_volumes_decide_the_volumes() {
         ),
     )
     .unwrap();
-    let result = import_book_from_txt(&root, &file, "卷首语").unwrap();
-    let book = result
-        .tree
+    let result = import_book_from_txt(&writer(&root), &file, "卷首语").unwrap();
+    let tree = scan_vault(&root).unwrap();
+    let book = tree
         .books
         .iter()
         .find(|book| book.rel_path == "卷首语")

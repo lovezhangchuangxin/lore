@@ -139,6 +139,57 @@ describe("createExitGate", () => {
     await expect(gate.request(finish, "关闭窗口失败")).resolves.toBe(true);
   });
 
+  it("freezes edits after a successful flush and unlocks only when finish fails", async () => {
+    let locked = false;
+    const lock = vi.fn(() => {
+      locked = true;
+      return () => {
+        locked = false;
+      };
+    });
+    const onError = vi.fn();
+    const gate = createExitGate({
+      flush: async () => ({ ok: true }),
+      lock,
+      onStart: () => undefined,
+      onRefused: () => undefined,
+      onError,
+    });
+    await expect(
+      gate.request(async () => {
+        expect(locked).toBe(true);
+        throw new Error("window busy");
+      }, "关闭窗口失败"),
+    ).resolves.toBe(false);
+    expect(locked).toBe(false);
+    expect(onError).toHaveBeenLastCalledWith("关闭窗口失败", expect.any(Error));
+
+    await expect(
+      gate.request(async () => {
+        expect(locked).toBe(true);
+      }),
+    ).resolves.toBe(true);
+    expect(lock).toHaveBeenCalledTimes(2);
+    expect(locked).toBe(true);
+  });
+
+  it("refuses to finish when locking before destroy is rejected", async () => {
+    const finish = vi.fn(async () => undefined);
+    const onError = vi.fn();
+    const gate = createExitGate({
+      flush: async () => ({ ok: true }),
+      lock: () => {
+        throw new Error("仍有未决操作");
+      },
+      onStart: () => undefined,
+      onRefused: () => undefined,
+      onError,
+    });
+    await expect(gate.request(finish)).resolves.toBe(false);
+    expect(finish).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith("退出前锁定失败", expect.any(Error));
+  });
+
   it("uses the default finish error and survives throwing callbacks", async () => {
     const onError = vi.fn();
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);

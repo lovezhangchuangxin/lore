@@ -34,6 +34,12 @@ android {
         sourceSets.getByName("debug").res.srcDir("src/saf/res")
         buildTypes.getByName("debug").applicationIdSuffix = ".saf1226"
     }
+    // A separate debug sandbox keeps verification data and URI grants out of normal installs.
+    System.getenv("LORE_TEST_INSTALL_ID")?.let { id ->
+        require(id.matches(Regex("[a-z0-9]{6,24}"))) { "Invalid test install ID" }
+        val debugBuild = buildTypes.getByName("debug")
+        debugBuild.applicationIdSuffix = debugBuild.applicationIdSuffix.orEmpty() + ".test$id"
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"

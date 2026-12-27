@@ -1,18 +1,20 @@
 //! Never touch a provider stream until both sides of the write are in private storage.
 pub(super) mod center;
+pub(super) mod checkpoint;
 pub(super) mod portable;
+mod publication;
+use publication::publish_private;
 pub(super) mod rename;
 
 use super::CommandError;
 use lore_core::{SaveResult, md_stem, text::sha256_hex};
 use lore_vault::{
-    FileKind, RecoveryInfo, RecoveryLog, VaultRegistration, register_tree_uri, validate_rel,
+    FileKind, RecoveryLog, SaveReceipt, VaultRegistration, registered_tree_uri, validate_rel,
 };
 pub(super) mod record;
 use record::Record;
 use std::{
     fs,
-    io::{BufWriter, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -32,6 +34,22 @@ fn now() -> std::time::Duration {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
+}
+
+// Wall-clock time is display metadata. Even equal edits in the same millisecond
+// need distinct receipts, including after a slot was cleared and recreated.
+fn nonce() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    sha256_hex(
+        format!(
+            "{}-{}-{}",
+            std::process::id(),
+            now().as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )
+        .as_bytes(),
+    )
 }
 
 fn sync_dir(dir: &Path) -> Result<(), CommandError> {
@@ -66,67 +84,39 @@ fn directory(dir: &Path, create: bool) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn publish_private(
-    path: &Path,
-    replace: bool,
-    write: impl FnOnce(&mut BufWriter<fs::File>) -> Result<(), CommandError>,
-    verify: impl FnOnce(&Path) -> Result<(), CommandError>,
-) -> Result<(), CommandError> {
-    let dir = path.parent().ok_or_else(|| io("无效的记录位置"))?;
-    if !center::regular_dir(dir) {
-        return Err(io("恢复目录不可用"));
-    }
-    let tmp = dir.join(format!(
-        ".saf-{}-{}.tmp",
-        std::process::id(),
-        now().as_nanos()
-    ));
-    let mut writer = BufWriter::with_capacity(65536, fs::File::create_new(&tmp).map_err(io)?);
-    let publish = || {
-        write(&mut writer)?;
-        writer.flush().map_err(io)?;
-        writer.get_ref().sync_all().map_err(io)?;
-        drop(writer);
-        verify(&tmp)?;
-        if replace {
-            fs::rename(&tmp, path).map_err(io)?;
-        } else {
-            #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
-            {
-                use rustix::fs::{CWD, RenameFlags, renameat_with};
-                renameat_with(CWD, &tmp, CWD, path, RenameFlags::NOREPLACE).map_err(io)?;
-            }
-            #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
-            fs::hard_link(&tmp, path).map_err(io)?;
-        }
-        sync_dir(dir)
-    };
-    let result = publish();
-    if let Err(e) = fs::remove_file(tmp)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        log::warn!("无法清理本次恢复暂存文件: {e}");
-    }
-    result
-}
-
 pub(super) struct Journal {
     dir: PathBuf,
     tree: String,
     rel: String,
     kind: FileKind,
     registration: VaultRegistration,
+    identity: String,
+    baseline: String,
 }
 
 impl Journal {
-    pub(super) fn new(
+    pub(super) fn bind(
         data: &Path,
         uri: &str,
         rel: &str,
         kind: FileKind,
+        vault_id: &str,
+        identity: &str,
+        baseline: &SaveResult,
     ) -> Result<Self, CommandError> {
         validate(rel)?;
-        let registration = register_tree_uri(data, uri)?;
+        let registration = registered_tree_uri(data, uri)?;
+        if registration.vault_id != vault_id
+            || !center::hash_key(identity)
+            || !center::hash_key(&baseline.hash)
+            || baseline.mtime_ms != 0
+            || baseline.file_key.is_some()
+        {
+            return Err(CommandError::new(
+                "conflict",
+                "书库、文件身份或原文版本无效，请重新打开。",
+            ));
+        }
         // Keep drafts reachable on regrant even if the config registry is rebuilt.
         let dir = data
             .join("saf")
@@ -138,6 +128,8 @@ impl Journal {
             rel: rel.into(),
             kind,
             registration,
+            identity: identity.into(),
+            baseline: baseline.hash.clone(),
         })
     }
 
@@ -173,101 +165,24 @@ impl Journal {
             &sha256_hex(self.rel.as_bytes()),
             name,
         )?;
-        if r.kind != self.kind.as_str() {
-            return Err(io("文档类型已变化，已保留原件"));
-        }
         Ok(Some(r))
-    }
-    pub(super) fn read(&self) -> Result<Option<RecoveryInfo>, CommandError> {
-        let draft = self.load("draft.lore")?;
-        let pending = self.load("pending.lore")?;
-        let current = match (draft, pending) {
-            (Some(d), Some(p)) if p.is_prior(&d) => Some(p),
-            (Some(d), _) => Some(d),
-            (None, p) => p,
-        };
-        let Some(current) = current else {
-            return Ok(None);
-        };
-        let log = current.log()?;
-        Ok(Some(RecoveryInfo {
-            from_other_device: log.device_id != self.registration.device_id,
-            log,
-            stale: false,
-        }))
-    }
-    pub(super) fn ensure_no_draft(&self) -> Result<(), CommandError> {
-        for name in ["draft.lore", "pending.lore"] {
-            if self.load(name)?.is_some() {
-                return Err(io("此路径有未处理的恢复记录，请先核对"));
-            }
-        }
-        Ok(())
-    }
-    pub(super) fn write_draft(&self, content: &str, preserve: bool) -> Result<(), CommandError> {
-        self.check_dir(true)?;
-        let previous = self.load("draft.lore")?;
-        if preserve && let Some(d) = &previous {
-            self.archive(d)?;
-        }
-        Record::create(
-            self,
-            "draft.lore",
-            content,
-            None,
-            None,
-            previous.as_ref().map(|p| p.digest.as_str()),
-        )?;
-        Ok(())
-    }
-    fn archive(&self, r: &Record) -> Result<(), CommandError> {
-        let path = self.dir.join(format!("interrupted-{}.lore", r.digest));
-        r.verify()?;
-        if !exists(&path)? {
-            r.migrate(&self.rel, &path)?;
-        }
-        let saved = Record::open(&path)?;
-        if saved.digest != r.digest {
-            return Err(io("归档冲突，已保留未完成记录"));
-        }
-        saved.verify()
-    }
-    fn archive_pending(&self) -> Result<Option<Record>, CommandError> {
-        let pending = self.load("pending.lore")?;
-        if let Some(p) = &pending {
-            self.archive(p)?;
-        }
-        Ok(pending)
     }
     fn remove(&self, record: &Record) -> Result<(), CommandError> {
         record.verify()?;
         fs::remove_file(&record.path).map_err(io)?;
         sync_dir(&self.dir)
     }
-    pub(super) fn clear(&self) -> Result<bool, CommandError> {
-        let draft = self.load("draft.lore")?;
-        if let Some(d) = &draft {
-            d.verify()?;
-        }
-        let pending = self.archive_pending()?;
-        if let Some(p) = &pending {
-            self.remove(p)?;
-        }
-        if let Some(d) = &draft {
-            self.remove(d)?;
-        }
-        Ok(pending.is_some() || draft.is_some())
-    }
     // Capture the original inode before waiting for other saves, scans or any
     // provider call. New edits are allowed to replace the active draft meanwhile.
     pub(super) fn prepare_save(&self) -> Result<PreparedSave<'_>, CommandError> {
-        let mut prior = self.load("draft.lore")?;
+        let mut prior = self.load("draft.lore")?.filter(|draft| self.matches(draft));
         if let Some(draft) = &mut prior {
             draft.freeze()?;
         }
         Ok(PreparedSave {
             journal: self,
             prior,
+            pending: self.load("pending.lore")?.map(|r| r.digest),
         })
     }
 }
@@ -275,6 +190,7 @@ impl Journal {
 pub(super) struct PreparedSave<'a> {
     journal: &'a Journal,
     prior: Option<Record>,
+    pending: Option<String>,
 }
 
 impl PreparedSave<'_> {
@@ -285,11 +201,15 @@ impl PreparedSave<'_> {
         expected_hash: Option<&str>,
         read: impl Fn() -> Result<Vec<u8>, CommandError>,
         replace: impl FnOnce(&str, &str) -> Result<(), CommandError>,
-    ) -> Result<SaveResult, CommandError> {
+    ) -> Result<SaveReceipt, CommandError> {
         if content.len() > record::SEGMENT {
             return Err(io("超过 16 MiB，已停止保存"));
         }
-        let Self { journal, prior } = self;
+        let Self {
+            journal,
+            prior,
+            pending: queued,
+        } = self;
         let before = read()?;
         let hash = sha256_hex(&before);
         if !overwrite && expected_hash != Some(&hash) || overwrite && expected_hash.is_some() {
@@ -304,7 +224,14 @@ impl PreparedSave<'_> {
         };
         let saved = sha256_hex(text.as_bytes());
         journal.check_dir(true)?;
-        let previous = journal.archive_pending()?;
+        let previous = journal.load("pending.lore")?;
+        if let Some(record) = &previous {
+            if queued.as_ref() != Some(&record.digest) {
+                return Err(checkpoint::conflict());
+            }
+            // Preserve all segments, even on explicit repair of a short write.
+            record.archive()?;
+        }
         let pending = Record::create(
             journal,
             "pending.lore",
@@ -330,15 +257,21 @@ impl PreparedSave<'_> {
         if read().map_err(|e| uncertain(&e.message))? != text.as_bytes() {
             return Err(uncertain("回读字节不同。"));
         }
-        journal.remove(&pending).map_err(|e| {
-            CommandError::new(
-                "write-uncertain",
-                format!("正文回读一致，检查点清理未确认。{}", e.message),
+        // Verified read-back is the commit point. Cleanup is separately
+        // reportable and must never prompt a second provider write.
+        let warning = journal.remove(&pending).err().map(|e| {
+            format!(
+                "正文已回读确认，本机检查点清理未确认。请到恢复中心核对。{}",
+                e.message
             )
-        })?;
-        Ok(SaveResult {
-            mtime_ms: 0,
-            hash: saved,
+        });
+        Ok(SaveReceipt {
+            version: SaveResult {
+                file_key: None,
+                mtime_ms: 0,
+                hash: saved,
+            },
+            warning,
         })
     }
 }

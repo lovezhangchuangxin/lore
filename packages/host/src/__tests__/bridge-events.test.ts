@@ -272,13 +272,30 @@ describe("native vault directory selection", () => {
         id: "record",
         version: "draft",
       });
-      await createHostBridge().writeRecovery("content://tree", "vault", "章.md", "新", true);
-      expect(mocks.invoke).toHaveBeenCalledWith("write_recovery", {
-        vaultPath: "content://tree",
-        vaultId: "vault",
+      const checkpoint = createHostBridge().bindVault("content://tree", "vault").recovery;
+      if (checkpoint.kind !== "checkpoint") throw new Error("Expected a provider checkpoint");
+      const input = {
         relPath: "章.md",
         content: "新",
         preservePrevious: true,
+        revision: { draft: null, pending: null },
+        providerIdentity: "4".repeat(64),
+        baseline: { mtimeMs: 0, hash: "2".repeat(64) },
+      };
+      mocks.invoke.mockImplementationOnce(async (_cmd, { request, relPath }) => ({
+        requestId: request.id,
+        relPath,
+        result: { draft: "1".repeat(64), pending: null },
+      }));
+      await checkpoint.write(input);
+      expect(mocks.invoke).toHaveBeenCalledWith("write_recovery", {
+        request: {
+          id: expect.stringMatching(/^[a-f0-9]{32}$/),
+          contentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        },
+        vaultPath: "content://tree",
+        vaultId: "vault",
+        ...input,
       });
       expect(mocks.invoke).toHaveBeenCalledWith("export_local_recovery", {
         id: "record",
@@ -288,115 +305,6 @@ describe("native vault directory selection", () => {
       vi.unstubAllGlobals();
     }
   });
-
-  it("only sends a local clear with the exact receipt and rejects malformed records", async () => {
-    mocks.invoke.mockClear();
-    const bridge = createHostBridge();
-    const scope = ["/vault", "v", "稿.md"] as const;
-    await expect(bridge.clearRecovery(...scope, null)).rejects.toMatchObject({ code: "protocol" });
-    expect(mocks.invoke).not.toHaveBeenCalled();
-    for (const token of [null, "", 1, {}]) {
-      mocks.invoke.mockResolvedValueOnce(token).mockResolvedValueOnce({
-        records: [{ token, info: { log: { relPath: "稿.md", content: "内容" } } }],
-        warnings: [],
-      });
-      await expect(bridge.writeRecovery(...scope, "内容")).rejects.toMatchObject({
-        code: "protocol",
-      });
-      await expect(bridge.readRecovery(...scope)).rejects.toMatchObject({ code: "protocol" });
-    }
-    mocks.invoke.mockResolvedValueOnce("receipt").mockResolvedValueOnce(true);
-    const token = await bridge.writeRecovery(...scope, "内容");
-    await bridge.clearRecovery(...scope, token);
-    expect(mocks.invoke).toHaveBeenLastCalledWith("clear_recovery", {
-      vaultPath: "/vault",
-      vaultId: "v",
-      relPath: "稿.md",
-      token: "receipt",
-    });
-  });
-
-  it("rejects delayed responses bound to another document", async () => {
-    const meta = {
-      relPath: "B.md",
-      kind: "document",
-      encoding: "UTF-8",
-      newline: "lf",
-      bom: false,
-      lossy: false,
-      mtimeMs: 0,
-      hash: "B",
-    };
-    const header = new TextEncoder().encode(JSON.stringify(meta));
-    const frame = new Uint8Array(4 + header.byteLength);
-    new DataView(frame.buffer).setUint32(0, header.byteLength, true);
-    frame.set(header, 4);
-    mocks.invoke
-      .mockResolvedValueOnce(frame)
-      .mockResolvedValueOnce({ records: [{ token: "x", info: { log: meta } }], warnings: [] });
-    const bridge = createHostBridge();
-    await expect(bridge.openFile("tree", "A.md")).rejects.toMatchObject({ code: "protocol" });
-    await expect(bridge.readRecovery("tree", "vault", "A.md")).rejects.toMatchObject({
-      code: "protocol",
-    });
-    mocks.invoke.mockResolvedValueOnce(frame);
-    await expect(bridge.openFile("content://provider/tree/1", "B.md")).rejects.toMatchObject({
-      code: "protocol",
-    });
-  });
-
-  it("requires the accepted provider identity even on overwrite and requires an explicit desktop mode", async () => {
-    mocks.invoke.mockClear();
-    const bridge = createHostBridge();
-    const request = {
-      vaultPath: "content://provider/tree/1",
-      relPath: "稿.md",
-      content: "稿",
-      expectedMtimeMs: null,
-      expectedHash: null,
-    };
-    await expect(bridge.saveFile(request)).rejects.toMatchObject({ code: "conflict" });
-    expect(mocks.invoke).not.toHaveBeenCalled();
-    const receipt = { mtimeMs: 0, hash: "sha256" };
-    mocks.invoke.mockResolvedValueOnce(receipt).mockResolvedValueOnce(receipt);
-    expect(await bridge.saveFile({ ...request, providerIdentity: "object-1" })).toEqual(receipt);
-    expect(mocks.invoke).toHaveBeenCalledWith("save_file", {
-      vaultPath: request.vaultPath,
-      relPath: request.relPath,
-      content: request.content,
-      expectedHash: null,
-      overwrite: true,
-      expectedIdentity: "object-1",
-    });
-    const desktop = { ...request, vaultPath: "/vault" };
-    await bridge.saveFile({ ...desktop, providerIdentity: "should-not-leak" });
-    expect(mocks.invoke).toHaveBeenLastCalledWith("save_file", {
-      vaultPath: "/vault",
-      relPath: "稿.md",
-      content: "稿",
-      mode: "overwrite",
-    });
-    await expect(bridge.saveFile({ ...desktop, expectedMtimeMs: 1 })).rejects.toMatchObject({
-      code: "protocol",
-    });
-  });
-
-  it.each([null, {}, { mtimeMs: 0 }, { hash: "only" }, { mtimeMs: 0, hash: "" }])(
-    "treats an incomplete save receipt as uncertain (%j)",
-    async (reply) => {
-      mocks.invoke.mockResolvedValueOnce(reply);
-      await expect(
-        createHostBridge().saveFile({
-          vaultPath: "content://provider/tree/1",
-          relPath: "稿.md",
-          content: "稿",
-          expectedMtimeMs: 0,
-          expectedHash: "previous",
-          providerIdentity: "object-1",
-        }),
-      ).rejects.toMatchObject({ code: "write-uncertain" });
-    },
-  );
 
   it("passes the opaque Android tree URI through and does not replace a cancellation", async () => {
     vi.stubGlobal("navigator", { userAgent: "Android 14" });

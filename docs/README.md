@@ -30,4 +30,4 @@
 
 ## 当前阶段
 
-Phase 1：Mod 运行时与界面骨架。进度、下一步和各目录的待写文档见 [development/README.md](development/README.md) 与各目录的 `README.md`。
+Phase 1：Mod 运行时与界面骨架，已扩展到基础书库、文档编辑与数据安全。进度、下一步和各目录的待写文档见 [development/README.md](development/README.md) 与各目录的 `README.md`。
