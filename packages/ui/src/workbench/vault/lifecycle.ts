@@ -4,11 +4,11 @@ import type { DocumentsService } from "@loreapp/kernel";
 
 import { createDocumentStore, fallbackVaultId } from "./document-store";
 import { restoreReview } from "./write-review";
-import { errorText } from "./format";
+import { errorText } from "../format";
 import type { WorkbenchSessions } from "./sessions";
-import type { VaultRefresh } from "./vault-refresh";
-import type { VaultState } from "./vault-state";
-import type { VaultWatcher } from "./vault-watcher";
+import type { VaultRefresh } from "./refresh";
+import type { VaultState } from "./state";
+import type { VaultWatcher } from "./watcher";
 
 interface LifecycleOptions {
   readonly bridge: HostBridge;

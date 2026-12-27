@@ -7,16 +7,16 @@ import { detectShellKind, type ShellKind } from "../platform";
 import type { WorkbenchRuntime } from "../runtime";
 import { createExitGate } from "./exit-gate";
 import { errorText } from "./format";
-import { createWorkbenchSessions } from "./sessions";
+import { createWorkbenchSessions } from "./vault/sessions";
 import { bookChapterCount, bookChapters, findBook } from "./tree";
-import { createVaultActions } from "./vault-actions";
-import { createVaultLifecycle } from "./vault-lifecycle";
-import { createVaultRefresh } from "./vault-refresh";
-import { createVaultState } from "./vault-state";
-import { createVaultWatcher } from "./vault-watcher";
-import { draftExportAllowed } from "./write-review";
+import { createVaultActions } from "./vault/mutations";
+import { createVaultLifecycle } from "./vault/lifecycle";
+import { createVaultRefresh } from "./vault/refresh";
+import { createVaultState } from "./vault/state";
+import { createVaultWatcher } from "./vault/watcher";
+import { draftExportAllowed } from "./vault/write-review";
 
-export type { PathChange } from "./vault-state";
+export type { PathChange } from "./vault/state";
 
 function chapterSubtitle(chapter: ChapterSummary): string {
   return chapter.fileName;

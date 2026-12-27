@@ -2,7 +2,7 @@ import type { PendingRename, VaultTree } from "@loreapp/host";
 import type { DocumentsService, DocumentsSession } from "@loreapp/kernel";
 import type { DocumentsSnapshot } from "@loreapp/mod-api";
 
-import { pathAffected, titleLookup } from "./tree";
+import { pathAffected, titleLookup } from "../tree";
 
 const VAULT_STORAGE_KEY = "lore.vaultPath";
 const SESSIONS_STORAGE_KEY = "lore.sessions";

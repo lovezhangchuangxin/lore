@@ -18,27 +18,17 @@ import UiButton from "./ui/UiButton.vue";
 import MobilePanelSheet from "./mobile/MobilePanelSheet.vue";
 import MobileRootMenuSheet from "./mobile/MobileRootMenuSheet.vue";
 import { getWorkbenchRuntime } from "../runtime";
-import {
-  actionsFor,
-  deleteConfirmOptions,
-  performEntryAction,
-  renamePromptOptions,
-  type ConfirmOptions,
-  type EntryAction,
-  type EntryTarget,
-  type PromptOptions,
-} from "../workbench/actions";
-import { sourceStem } from "../workbench/format";
-import { useEntryDialogs } from "../workbench/useEntryDialogs";
+import { actionsFor, type EntryAction, type EntryTarget } from "../workbench/actions";
+import { useEntryActions } from "../workbench/useEntryActions";
 import { useMobileNavigation } from "../workbench/useMobileNavigation";
 import { useWorkbench } from "../workbench/useWorkbench";
 
+const workbench = useWorkbench();
 const {
   errorMessage,
   vaultPath,
   loading,
   busy,
-  operationUncertain,
   recoveryKind,
   tree,
   importReport,
@@ -64,17 +54,7 @@ const {
   restoreRecovery,
   discardRecovery,
   dismissRecovery,
-  createBook,
-  createVolume,
-  createChapter,
-  createDirectory,
-  createDocument,
-  prepareEntry,
-  pickImportFile,
-  importBook,
-  importDocument,
-  saveAsTab,
-} = useWorkbench();
+} = workbench;
 
 const {
   screen,
@@ -121,13 +101,25 @@ const {
   prompt,
   confirm,
   dialogBusy,
-  askPrompt,
   cancelPrompt,
   submitPrompt,
-  askConfirm,
   cancelConfirm,
   submitConfirm,
-} = useEntryDialogs(operationUncertain);
+  newBook,
+  newDocument,
+  newDirectory,
+  promptSaveAs,
+  importBookAtRoot,
+  importDocumentInto,
+  performAction,
+} = useEntryActions(workbench, {
+  closeMenu: () => {
+    rootMenuOpen.value = false;
+  },
+  hideKeyboard,
+  openCreatedDocument,
+  openCreatedChapter,
+});
 
 watch(panelEntries, (entries) => {
   if (entries.length === 0) {
@@ -182,85 +174,6 @@ function togglePanelSheet(): void {
   typographyOpen.value = false;
 }
 
-function openPrompt(options: PromptOptions, apply: (value: string) => Promise<boolean>): void {
-  rootMenuOpen.value = false;
-  hideKeyboard();
-  askPrompt(options, apply);
-}
-
-function openConfirm(options: ConfirmOptions, apply: () => Promise<boolean>): void {
-  hideKeyboard();
-  askConfirm(options, apply);
-}
-
-async function createDocumentAndOpen(
-  parentRelPath: string | null,
-  title: string,
-): Promise<boolean> {
-  const ok = await createDocument(parentRelPath, title);
-  if (ok) openCreatedDocument();
-  return ok;
-}
-
-async function createChapterAndOpen(
-  bookRelPath: string,
-  title: string,
-  volume: string | null,
-): Promise<boolean> {
-  const ok = await createChapter(bookRelPath, title, volume);
-  if (ok) openCreatedChapter();
-  return ok;
-}
-
-function newBook(): void {
-  openPrompt({ title: "新建书", label: "书名", initial: "", confirmLabel: "新建" }, (name) =>
-    createBook(name),
-  );
-}
-
-function newRootDirectory(): void {
-  openPrompt({ title: "新建目录", label: "目录名", initial: "", confirmLabel: "新建" }, (name) =>
-    createDirectory(null, name),
-  );
-}
-
-function newRootDocument(): void {
-  openPrompt({ title: "新建文档", label: "文档名", initial: "", confirmLabel: "新建" }, (name) =>
-    createDocumentAndOpen(null, name),
-  );
-}
-
-function promptSaveAs(id: string, title = ""): void {
-  const tab = tabs.value.find((entry) => entry.id === id);
-  if (!tab) return;
-  openPrompt(
-    {
-      title: "另存为新文档",
-      label: "文档名",
-      initial: title || tab.title,
-      confirmLabel: "另存为",
-    },
-    (next) => saveAsTab(id, next),
-  );
-}
-
-async function importBookAtRoot(): Promise<void> {
-  rootMenuOpen.value = false;
-  const source = await pickImportFile("book");
-  if (source === null) return;
-  openPrompt(
-    { title: "导入 TXT 为书", label: "书名", initial: sourceStem(source), confirmLabel: "导入" },
-    (name) => importBook(source, name),
-  );
-}
-
-async function importDocumentInto(parentRelPath: string | null): Promise<void> {
-  rootMenuOpen.value = false;
-  const source = await pickImportFile("document");
-  if (source === null) return;
-  await importDocument(source, parentRelPath, null);
-}
-
 // Mount the document page in the same render as the report, before the sheet takes focus.
 watch(importReport, (report) => {
   if (report && !report.isBook) openCreatedDocument();
@@ -283,45 +196,12 @@ function openTarget(target: EntryTarget): void {
   actionTarget.value = target;
 }
 
-async function renameTarget(target: EntryTarget, filename = false): Promise<void> {
-  const kind = target.kind === "chapter" && !filename ? "retitle" : "rename";
-  const operation = await prepareEntry(target.relPath, kind);
-  if (operation) openPrompt(renamePromptOptions(target, filename), operation.apply);
-}
-
-async function deleteTarget(target: EntryTarget): Promise<void> {
-  const operation = await prepareEntry(target.relPath, "delete");
-  if (operation) openConfirm(deleteConfirmOptions(target), operation.apply);
-}
-
-function newChapterInBook(bookRelPath: string, volume: string | null): void {
-  openPrompt(
-    {
-      title: volume ? `在“${volume}”新建章节` : "新建章节",
-      label: "章节标题",
-      initial: "",
-      confirmLabel: "新建",
-    },
-    (title) => createChapterAndOpen(bookRelPath, title, volume),
-  );
-}
-
 function chooseAction(id: string): void {
   const target = actionTarget.value;
   if (!actionItems.value.some((item) => item.id === id)) return;
   actionTarget.value = null;
   if (!target) return;
-  performEntryAction(target, id, {
-    prompt: openPrompt,
-    createVolume,
-    createChapter: createChapterAndOpen,
-    createDirectory,
-    createDocument: createDocumentAndOpen,
-    importDocumentInto,
-    newChapterInBook,
-    renameTarget,
-    deleteTarget,
-  });
+  void performAction(target, id);
 }
 
 let disposeBackButton: (() => void) | null = null;
@@ -456,7 +336,7 @@ onBeforeUnmount(() => {
       @toggle-panel="togglePanelSheet"
       @new-book="newBook"
       @import-book="importBookAtRoot"
-      @new-document="newRootDocument"
+      @new-document="newDocument(null)"
       @import-document="importDocumentInto(null)"
       @open-book="openBook"
       @open-folder="openFolder"
@@ -537,8 +417,8 @@ onBeforeUnmount(() => {
       :allowed="allowed"
       v-if="rootMenuOpen"
       @new-book="newBook"
-      @new-document="newRootDocument"
-      @new-directory="newRootDirectory"
+      @new-document="newDocument(null)"
+      @new-directory="newDirectory(null)"
       @import-book="importBookAtRoot"
       @import-document="importDocumentInto(null)"
       @close="rootMenuOpen = false"

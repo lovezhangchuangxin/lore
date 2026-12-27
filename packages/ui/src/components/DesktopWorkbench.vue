@@ -19,24 +19,17 @@ import UiIcon from "./ui/UiIcon.vue";
 import PaneSeparator from "./ui/PaneSeparator.vue";
 import { isImeComposing } from "../ime";
 import { getWorkbenchRuntime } from "../runtime";
-import {
-  deleteConfirmOptions,
-  performEntryAction,
-  renamePromptOptions,
-} from "../workbench/actions";
-import { sourceStem } from "../workbench/format";
 import { PANE_METRICS } from "../workbench/layout";
 import { useChapterTypography } from "../workbench/useChapterTypography";
-import { useEntryDialogs } from "../workbench/useEntryDialogs";
+import { useEntryActions } from "../workbench/useEntryActions";
 import { usePaneLayout } from "../workbench/usePaneLayout";
 import { useWorkbench } from "../workbench/useWorkbench";
-import type { EntryTarget } from "../workbench/actions";
 
+const workbench = useWorkbench();
 const {
   errorMessage,
   vaultPath,
   loading,
-  operationUncertain,
   recoveryKind,
   busy,
   tree,
@@ -74,17 +67,7 @@ const {
   restoreRecovery,
   discardRecovery,
   dismissRecovery,
-  createBook,
-  createVolume,
-  createChapter,
-  createDirectory,
-  createDocument,
-  prepareEntry,
-  pickImportFile,
-  importBook,
-  importDocument,
-  saveAsTab,
-} = useWorkbench();
+} = workbench;
 
 const recoveryOpen = ref(false);
 const runtime = getWorkbenchRuntime();
@@ -190,97 +173,23 @@ const {
   prompt,
   confirm,
   dialogBusy,
-  askPrompt,
   cancelPrompt,
   submitPrompt,
-  askConfirm,
   cancelConfirm,
   submitConfirm,
-} = useEntryDialogs(operationUncertain);
-
-function newBook(): void {
-  askPrompt({ title: "新建书", label: "书名", initial: "", confirmLabel: "新建" }, (name) =>
-    createBook(name),
-  );
-}
-
-function newRootDirectory(): void {
-  askPrompt({ title: "新建目录", label: "目录名", initial: "", confirmLabel: "新建" }, (name) =>
-    createDirectory(null, name),
-  );
-}
-
-function newRootDocument(): void {
-  askPrompt({ title: "新建文档", label: "文档名", initial: "", confirmLabel: "新建" }, (name) =>
-    createDocument(null, name),
-  );
-}
-
-function promptSaveAs(id: string): void {
-  const tab = tabs.value.find((entry) => entry.id === id);
-  if (!tab) return;
-  askPrompt(
-    { title: "另存为新文档", label: "文档名", initial: tab.title, confirmLabel: "另存为" },
-    (title) => saveAsTab(id, title),
-  );
-}
-
-function newChapterInBook(bookRelPath: string, volume: string | null): void {
-  askPrompt(
-    {
-      title: volume ? `在“${volume}”新建章节` : "新建章节",
-      label: "章节标题",
-      initial: "",
-      confirmLabel: "新建",
-    },
-    (title) => createChapter(bookRelPath, title, volume),
-  );
-}
-
-async function renameTarget(target: EntryTarget, filename = false): Promise<void> {
-  const kind = target.kind === "chapter" && !filename ? "retitle" : "rename";
-  const operation = await prepareEntry(target.relPath, kind);
-  if (operation) askPrompt(renamePromptOptions(target, filename), operation.apply);
-}
-
-async function deleteTarget(target: EntryTarget): Promise<void> {
-  const operation = await prepareEntry(target.relPath, "delete");
-  if (operation) askConfirm(deleteConfirmOptions(target), operation.apply);
-}
-
-async function importBookAtRoot(): Promise<void> {
-  const source = await pickImportFile("book");
-  if (source === null) return;
-  askPrompt(
-    { title: "导入 TXT 为书", label: "书名", initial: sourceStem(source), confirmLabel: "导入" },
-    (name) => importBook(source, name),
-  );
-}
-
-async function importDocumentInto(parentRelPath: string | null): Promise<void> {
-  const source = await pickImportFile("document");
-  if (source === null) return;
-  await importDocument(source, parentRelPath, null);
-}
-
-function performAction(target: EntryTarget, id: string): void {
-  performEntryAction(target, id, {
-    prompt: askPrompt,
-    createVolume,
-    createChapter,
-    createDirectory,
-    createDocument,
-    importDocumentInto,
-    newChapterInBook,
-    renameTarget,
-    deleteTarget,
-  });
-}
+  newBook,
+  newDocument,
+  newDirectory,
+  promptSaveAs,
+  importBookAtRoot,
+  importDocumentInto,
+  performAction,
+} = useEntryActions(workbench);
 
 function onSidebarCreate(kind: "new-book" | "new-document" | "new-directory"): void {
   if (kind === "new-book") newBook();
-  else if (kind === "new-document") newRootDocument();
-  else newRootDirectory();
+  else if (kind === "new-document") newDocument(null);
+  else newDirectory(null);
 }
 
 function onSidebarImport(kind: "import-book" | "import-document"): void {

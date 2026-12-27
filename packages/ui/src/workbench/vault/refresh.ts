@@ -4,9 +4,9 @@ import type { EditorCore } from "@loreapp/editor-kernel";
 import type { HostBridge, VaultChangedEvent } from "@loreapp/host";
 import type { DocumentsService, ExternalChange } from "@loreapp/kernel";
 
-import { errorText } from "./format";
-import { pathAffected } from "./tree";
-import type { VaultState } from "./vault-state";
+import { errorText } from "../format";
+import { pathAffected } from "../tree";
+import type { VaultState } from "./state";
 
 interface RefreshOptions {
   readonly bridge: Pick<HostBridge, "scanVault">;

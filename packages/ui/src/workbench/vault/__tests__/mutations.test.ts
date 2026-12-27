@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HostError, type VaultStorage } from "@loreapp/host";
-import { createBridge, committed, rejected, sourceToken } from "./fixtures/workbench";
+import { gate } from "../../__tests__/fixtures/setup";
+import { createBridge, committed, rejected, sourceToken } from "../../__tests__/fixtures/workbench";
 import type { DocumentId, DocumentStatus } from "@loreapp/mod-api";
 
-import { createVaultActions, type VaultActionsDeps } from "../vault-actions";
-import { createVaultState } from "../vault-state";
+import { createVaultActions, type VaultActionsDeps } from "../mutations";
+import { createVaultState } from "../state";
+import { beginReview, readReview } from "../write-review";
 
 function tab(id: string, overrides: Partial<DocumentStatus> = {}): DocumentStatus {
   return {
@@ -118,6 +120,14 @@ function setup(initialTabs: DocumentStatus[]) {
   };
 }
 
+function setupPlan() {
+  const { deps } = setup([]);
+  const vault = deps.state.current.value!;
+  const { recovery } = vault.storage;
+  if (recovery.kind !== "records") throw new Error("expected a local vault");
+  return { actions: createVaultActions(deps), state: deps.state, vault, recovery };
+}
+
 describe("createVaultActions", () => {
   beforeEach(() => localStorage.clear());
   it("saves conflicted editor text as a fresh document without closing the old tab", async () => {
@@ -146,6 +156,102 @@ describe("createVaultActions", () => {
     expect(await actions.saveAsTab("已关闭.md", "副本")).toBe(false);
     expect(context.mutate).not.toHaveBeenCalled();
     expect(context.errorMessage.value).toContain("已关闭");
+  });
+
+  it("pins evidence across a rejected retry and consumes the confirmation on commit", async () => {
+    const id = "notes/a.md";
+    const { deps, mutate, documents } = setup([tab(id)]);
+    const token = vi.spyOn(deps.state.current.value!.storage, "sourceToken");
+    const actions = createVaultActions(deps);
+    const operation = await actions.prepareEntry(id, "retitle");
+    expect(operation).not.toBeNull();
+    // The dialog stays open during further edits. Recheck tabs without replacing its evidence.
+    documents.prepareSources.mockResolvedValue([
+      { relPath: id, version: { mtimeMs: 50, hash: "later" } },
+    ]);
+    mutate.mockResolvedValueOnce(rejected("标题无效"));
+    expect(await operation!.apply("无效")).toBe(false);
+    expect(await operation!.apply("修订")).toBe(true);
+    expect(await operation!.apply("再试")).toBe(false);
+    expect(token).toHaveBeenCalledOnce();
+    expect(documents.prepareSources).toHaveBeenCalledTimes(3);
+    expect(mutate).toHaveBeenCalledTimes(2);
+    for (const [change] of mutate.mock.calls) {
+      expect(change).toMatchObject({
+        kind: "retitle",
+        sourceToken,
+        expected: { mtimeMs: 42, hash: "accepted" },
+      });
+    }
+  });
+
+  it("ignores a plan read that finishes after an acknowledged rename", async () => {
+    const { actions, state, recovery } = setupPlan();
+    const plan = { from: "a.md", to: "b.md", token: "original", message: "核对改名" };
+    state.pendingRename.value = plan;
+    const read = gate();
+    vi.spyOn(recovery, "pendingRename").mockReturnValueOnce(read.promise.then(() => plan));
+    vi.spyOn(recovery, "reconcile").mockResolvedValue({
+      status: "committed",
+      value: { relPath: plan.to, warning: null },
+    });
+    const stale = actions.refreshPlan();
+    expect(await actions.reconcileRename(plan.token)).toBe(true);
+    read.release();
+    await expect(stale).resolves.toBeUndefined();
+    expect(state.pendingRename.value).toBeNull();
+    expect(state.pathChange.value).toEqual({ from: plan.from, to: plan.to });
+  });
+
+  it.each(["success", "failure"])(
+    "ignores a late %s from an older plan refresh",
+    async (outcome) => {
+      const { actions, state, recovery } = setupPlan();
+      const latest = { from: "a.md", to: "c.md", token: "latest", message: "核对改名" };
+      const older = gate();
+      vi.spyOn(recovery, "pendingRename")
+        .mockImplementationOnce(async () => {
+          await older.promise;
+          if (outcome === "failure") throw new Error("旧请求失败");
+          return null;
+        })
+        .mockResolvedValueOnce(latest);
+      const stale = actions.refreshPlan();
+      await actions.refreshPlan();
+      older.release();
+      await expect(stale).resolves.toBeUndefined();
+      expect(state.pendingRename.value).toEqual(latest);
+    },
+  );
+
+  it("reports errors from the current plan refresh without clearing the last known plan", async () => {
+    const { actions, state, recovery } = setupPlan();
+    const plan = { from: "a.md", to: "b.md", token: "original", message: "核对改名" };
+    state.pendingRename.value = plan;
+    vi.spyOn(recovery, "pendingRename").mockRejectedValueOnce(new Error("文件不可读"));
+    await expect(actions.refreshPlan()).rejects.toThrow(/读取改名计划失败.*文件不可读/);
+    expect(state.pendingRename.value).toEqual(plan);
+  });
+
+  it("never uses a superseded plan check to clear a pending write review", async () => {
+    const { actions, state, vault, recovery } = setupPlan();
+    const token = beginReview(vault, "rename");
+    state.reviewToken.value = token;
+    state.operationUncertain.value = true;
+    const started = gate();
+    const finish = gate();
+    vi.spyOn(recovery, "pendingRename").mockImplementationOnce(async () => {
+      started.release();
+      await finish.promise;
+      return null;
+    });
+    const acknowledgment = actions.acknowledgeUncertain();
+    await started.promise;
+    await actions.refreshPlan();
+    finish.release();
+    expect(await acknowledgment).toBe(false);
+    expect(state.operationUncertain.value).toBe(true);
+    expect(readReview(vault)).toBe(token);
   });
 
   it("submits the accepted editor baseline for title changes and reopens on conflict", async () => {

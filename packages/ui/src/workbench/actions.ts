@@ -141,66 +141,6 @@ export function deleteConfirmOptions(target: EntryTarget): ConfirmOptions {
   };
 }
 
-export interface EntryActionHandlers {
-  prompt(options: PromptOptions, apply: (value: string) => Promise<boolean>): void;
-  createVolume(bookRelPath: string, name: string): Promise<boolean>;
-  createChapter(bookRelPath: string, title: string, volume: string | null): Promise<boolean>;
-  createDirectory(parentRelPath: string | null, name: string): Promise<boolean>;
-  createDocument(parentRelPath: string | null, title: string): Promise<boolean>;
-  importDocumentInto(parentRelPath: string): Promise<void> | void;
-  newChapterInBook(bookRelPath: string, volume: string | null): void;
-  renameTarget(target: EntryTarget, filename?: boolean): void;
-  deleteTarget(target: EntryTarget): void;
-}
-
-/** Run an entry action selected from a context menu or action sheet. */
-export function performEntryAction(
-  target: EntryTarget,
-  id: string,
-  handlers: EntryActionHandlers,
-): void {
-  const parent = target.relPath;
-  switch (id) {
-    case "new-chapter":
-      if (target.bookRelPath) {
-        handlers.newChapterInBook(target.bookRelPath, target.newChapterInVolume ?? null);
-      }
-      return;
-    case "new-volume":
-      if (target.kind === "book") {
-        handlers.prompt(
-          { title: "新建卷", label: "卷名", initial: "", confirmLabel: "新建" },
-          (name) => handlers.createVolume(target.relPath, name),
-        );
-      }
-      return;
-    case "new-document":
-      handlers.prompt(
-        { title: "新建文档", label: "文档名", initial: "", confirmLabel: "新建" },
-        (name) => handlers.createDocument(parent, name),
-      );
-      return;
-    case "new-directory":
-      handlers.prompt(
-        { title: "新建目录", label: "目录名", initial: "", confirmLabel: "新建" },
-        (name) => handlers.createDirectory(parent, name),
-      );
-      return;
-    case "import-document":
-      void handlers.importDocumentInto(parent);
-      return;
-    case "rename":
-      handlers.renameTarget(target);
-      return;
-    case "rename-file":
-      if (target.kind === "chapter") handlers.renameTarget(target, true);
-      return;
-    case "delete":
-      handlers.deleteTarget(target);
-      return;
-  }
-}
-
 export function actionsFor(target: EntryTarget, allowed?: SafActions): EntryAction[] {
   const actions = entryActions(target);
   if (!allowed) return actions;

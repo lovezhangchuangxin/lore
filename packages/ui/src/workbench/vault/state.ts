@@ -9,7 +9,7 @@ import type {
   PendingRename,
 } from "@loreapp/host";
 
-import { bookChapterCount } from "./tree";
+import { bookChapterCount } from "../tree";
 
 /** Each attachment has its own identity, even on a same-path reopen. */
 export interface AttachedVault {

@@ -55,6 +55,12 @@ export function pathAffected(id: string, target: string): boolean {
   return id === target || id.startsWith(`${target}/`);
 }
 
+export function pathsOverlap(a: string, b: string): boolean {
+  const x = a.normalize().toLowerCase();
+  const y = b.normalize().toLowerCase();
+  return pathAffected(x, y) || pathAffected(y, x);
+}
+
 export function mapPath(id: string, from: string, to: string): string {
   if (id === from) {
     return to;

@@ -1,7 +1,7 @@
 import type { HostBridge } from "@loreapp/host";
 
-import type { ShellKind } from "../platform";
-import type { VaultRefresh } from "./vault-refresh";
+import type { ShellKind } from "../../platform";
+import type { VaultRefresh } from "./refresh";
 
 /** The host has a single desktop watcher, shared across all vaults. */
 export function createVaultWatcher(
