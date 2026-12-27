@@ -7,7 +7,7 @@ import {
   type DocumentVersion,
   type CheckpointRecoveryStore,
   type RecordRecoveryStore,
-} from "../../index";
+} from "../../../index";
 
 interface FakeFile {
   content: string;
@@ -200,8 +200,6 @@ export function createStore(
   };
   return store;
 }
-
-export const CHAPTER_A = "示例书/正文/第1章 初入.md";
 
 export function setup() {
   const kernel = new Kernel();
