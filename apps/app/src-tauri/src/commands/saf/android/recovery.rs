@@ -40,6 +40,7 @@ pub async fn pick_local_archive(app: AppHandle) -> Result<Option<center::Entry>,
             .unwrap()
             .pick(slot)
             .map(Some)
+            .map_err(Into::into)
     })
     .await
     .map_err(commands::join_error)?
@@ -57,6 +58,7 @@ pub async fn keep_local_archive(app: AppHandle, id: String) -> Result<bool, Comm
                 access::<bool>(&app, json!({"op":"importSpace","minimum":minimum}))?;
                 Ok(())
             })
+            .map_err(Into::into)
     })
     .await
     .map_err(commands::join_error)?
@@ -81,6 +83,7 @@ pub async fn list_local_recovery(
             offset.unwrap_or_default(),
             query.as_deref().unwrap_or_default(),
         )
+        .map_err(Into::into)
     })
     .await
     .map_err(commands::join_error)?
@@ -101,7 +104,7 @@ pub async fn inspect_local_recovery(
 ) -> Result<center::CopyInfo, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let (r, _slot) = selected(&app, &id)?;
-        center::inspect(&r, version)
+        center::inspect(&r, version).map_err(Into::into)
     })
     .await
     .map_err(commands::join_error)?
@@ -204,7 +207,7 @@ pub async fn remove_local_archive(
         });
         let received: Received = access(&app, args)?;
         received.check(&slot)?;
-        center::remove_archive(&root, &id, &slot.path)
+        center::remove_archive(&root, &id, &slot.path).map_err(Into::into)
     })
     .await
     .map_err(commands::join_error)?

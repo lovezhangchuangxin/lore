@@ -1,6 +1,6 @@
 //! One attempt per structural change. A failed callback leaves the intent for explicit review.
-use super::super::source::Initial;
 use super::*;
+use lore_vault::saf::source::Initial;
 use lore_vault::{
     MutationEffect, MutationReceipt, VaultMutation, require_closed, validate_entry_name,
     validate_rel,
@@ -40,7 +40,7 @@ fn reconcile(app: &AppHandle, mut plan: rename::Plan) -> Result<bool, CommandErr
     let state = app.state::<Saf>();
     let _paths = state.paths.write().unwrap();
     invalidate(&state, &plan);
-    plan.review(&data(app)?, &actual)
+    plan.review(&data(app)?, &actual).map_err(Into::into)
 }
 
 #[tauri::command]
@@ -95,7 +95,9 @@ pub async fn source_token(
             json!({"tree":vault_path,"op":"snapshot","rel":rel_path}),
         )?;
         initial.verify(&selection)?;
-        initial.token(&vault_path, &vault_id, rel_path, &accepted)
+        initial
+            .token(&vault_path, &vault_id, rel_path, &accepted)
+            .map_err(Into::into)
     })
     .await
     .map_err(commands::join_error)?
@@ -146,7 +148,7 @@ fn change(
     let root = data(app)?;
     verify_registration(app, uri, vault_id)?;
     if !matches!(rename::load(&root, uri), Ok(None)) {
-        return Err(rename::uncertain());
+        return Err(rename::uncertain().into());
     }
     let renaming = op == "rename";
     if !rel.is_empty() || renaming {
@@ -231,7 +233,7 @@ fn change(
         })?;
     }
     if !reconcile(app, plan).map_err(|e| CommandError::new("operation-uncertain", e.message))? {
-        return Err(rename::uncertain());
+        return Err(rename::uncertain().into());
     }
     Ok(MutationReceipt::new(
         target,

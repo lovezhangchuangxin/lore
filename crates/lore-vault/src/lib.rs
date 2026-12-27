@@ -8,6 +8,8 @@ mod mutation;
 mod ops;
 mod paths;
 mod recovery;
+#[cfg(any(saf_spike, test))]
+pub mod saf;
 mod scan;
 mod selection;
 mod self_writes;

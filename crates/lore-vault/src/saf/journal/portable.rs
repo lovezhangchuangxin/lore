@@ -1,6 +1,6 @@
 //! Transfer slots only hold disposable copies. They are never journals or imports.
 use super::{
-    CommandError, Record, center, directory, exists, io, now,
+    Record, SafError, center, directory, exists, io, now,
     record::{LIMIT, RAW_LIMIT, copy_file},
 };
 use lore_core::text::sha256_hex;
@@ -21,7 +21,7 @@ pub struct Slot {
     file: fs::File,
 }
 impl Slot {
-    pub fn cleanup(data: &Path) -> Result<(), CommandError> {
+    pub fn cleanup(data: &Path) -> Result<(), SafError> {
         let root = data.join("saf-transfer");
         directory(&root, true)?;
         for item in fs::read_dir(root).map_err(io)? {
@@ -34,7 +34,7 @@ impl Slot {
         }
         Ok(())
     }
-    pub fn new(data: &Path, limit: usize) -> Result<Self, CommandError> {
+    pub fn new(data: &Path, limit: usize) -> Result<Self, SafError> {
         let dir = data.join("saf-transfer");
         directory(&dir, true)?;
         let mut reserved = RESERVED.lock().unwrap();
@@ -80,7 +80,7 @@ impl Slot {
             true
         }
     }
-    pub fn fingerprint(&self) -> Result<(usize, String), CommandError> {
+    pub fn fingerprint(&self) -> Result<(usize, String), SafError> {
         copy_file(&self.path, std::io::sink(), self.limit)
     }
 }
@@ -97,7 +97,7 @@ impl Drop for Slot {
 #[derive(Default)]
 pub struct Preview(Option<(String, Arc<Slot>)>);
 impl Preview {
-    pub fn pick(&mut self, slot: Slot) -> Result<center::Entry, CommandError> {
+    pub fn pick(&mut self, slot: Slot) -> Result<center::Entry, SafError> {
         let record = Record::open(&slot.path)?;
         record.verify()?;
         let id = format!("preview/{}/{}", slot.token, record.digest);
@@ -105,8 +105,8 @@ impl Preview {
         self.0 = Some((id.clone(), Arc::new(slot)));
         Ok(center::entry(&record, id, size, "imported", "checksum"))
     }
-    pub fn get(&self, id: &str) -> Result<(Record, Arc<Slot>), CommandError> {
-        let stale = || CommandError::new("stale", "预览已变化，请重新选择完整备份。");
+    pub fn get(&self, id: &str) -> Result<(Record, Arc<Slot>), SafError> {
+        let stale = || SafError::new("stale", "预览已变化，请重新选择完整备份。");
         let (_, slot) = self
             .0
             .as_ref()
@@ -127,8 +127,8 @@ impl Preview {
         &self,
         data: &Path,
         id: &str,
-        space: impl FnOnce(usize) -> Result<(), CommandError>,
-    ) -> Result<bool, CommandError> {
+        space: impl FnOnce(usize) -> Result<(), SafError>,
+    ) -> Result<bool, SafError> {
         let (r, _slot) = self.get(id)?;
         r.verify()?;
         let dir = data.join("saf-imports");
@@ -149,13 +149,13 @@ impl Preview {
 }
 
 impl Slot {
-    pub fn writer(&self) -> Result<fs::File, CommandError> {
+    pub fn writer(&self) -> Result<fs::File, SafError> {
         if !self.matches() || self.file.metadata().map_err(io)?.len() != 0 {
             return Err(io("传输暂存已变化"));
         }
         self.file.try_clone().map_err(io)
     }
-    pub fn read(&self, length: usize, hash: &str) -> Result<Vec<u8>, CommandError> {
+    pub fn read(&self, length: usize, hash: &str) -> Result<Vec<u8>, SafError> {
         let mut raw = Vec::with_capacity(length.min(self.limit));
         let (size, digest) = copy_file(&self.path, &mut raw, self.limit)?;
         if size != length || digest != hash {

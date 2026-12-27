@@ -1,12 +1,12 @@
 //! Only a receipt for a particular record can authorize replacing or clearing it.
-use super::{CommandError, Journal, PreparedSave, Record, center};
+use super::{Journal, PreparedSave, Record, SafError, center};
+use crate::{FileKind, RecoveryInfo};
 use lore_core::SaveResult;
-use lore_vault::{FileKind, RecoveryInfo};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../../packages/host/src/generated/")]
+#[ts(export, export_to = "../../../packages/host/src/generated/")]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CheckpointRevision {
     pub draft: Option<String>,
@@ -14,9 +14,8 @@ pub struct CheckpointRevision {
 }
 
 #[derive(Debug, Serialize, TS)]
-#[ts(export, export_to = "../../../../packages/host/src/generated/")]
+#[ts(export, export_to = "../../../packages/host/src/generated/")]
 pub struct CheckpointRead {
-    // RecoveryInfo is exported from the independent lore-vault crate.
     #[ts(type = r#"import("./RecoveryInfo").RecoveryInfo | null"#)]
     pub info: Option<RecoveryInfo>,
     pub warning: Option<String>,
@@ -36,7 +35,7 @@ struct Authority {
 }
 
 #[derive(Clone)]
-pub(in crate::commands::saf) struct Opened {
+pub struct Opened {
     kind: FileKind,
     identity: String,
     version: SaveResult,
@@ -75,10 +74,10 @@ impl Opened {
         self.version.clone_from(version);
     }
 
-    pub fn current_kind(&self, identity: &str) -> Result<FileKind, CommandError> {
+    pub fn current_kind(&self, identity: &str) -> Result<FileKind, SafError> {
         (self.identity == identity)
             .then_some(self.kind)
-            .ok_or_else(|| CommandError::new("conflict", "文件身份已变化，请重新打开。"))
+            .ok_or_else(|| SafError::new("conflict", "文件身份已变化，请重新打开。"))
     }
 
     pub fn observe(
@@ -105,7 +104,7 @@ impl Opened {
         vault_id: &str,
         identity: &str,
         revision: &CheckpointRevision,
-    ) -> Result<&Authority, CommandError> {
+    ) -> Result<&Authority, SafError> {
         self.authorized
             .as_ref()
             .filter(|a| a.vault_id == vault_id && a.identity == identity && &a.revision == revision)
@@ -118,7 +117,7 @@ impl Opened {
         identity: &str,
         revision: &CheckpointRevision,
         baseline: &SaveResult,
-    ) -> Result<FileKind, CommandError> {
+    ) -> Result<FileKind, SafError> {
         let a = self.authority(vault_id, identity, revision)?;
         // A provider commit can advance the current baseline while this editor
         // is still draining writes for its previously receipted draft.
@@ -135,7 +134,7 @@ impl Opened {
         vault_id: &str,
         identity: &str,
         revision: &CheckpointRevision,
-    ) -> Result<(FileKind, &SaveResult), CommandError> {
+    ) -> Result<(FileKind, &SaveResult), SafError> {
         let a = self.authority(vault_id, identity, revision)?;
         if self.current_kind(identity)? != a.kind {
             return Err(conflict());
@@ -147,7 +146,7 @@ impl Opened {
         &self,
         request: &PreparedSave<'_>,
         overwrite: bool,
-    ) -> Result<(), CommandError> {
+    ) -> Result<(), SafError> {
         let source = request.journal;
         let issued = self.authorized.as_ref().filter(|a| {
             a.vault_id == source.registration.vault_id
@@ -167,15 +166,15 @@ impl Opened {
     }
 }
 
-pub(in crate::commands::saf) fn conflict() -> CommandError {
-    CommandError::new(
+pub fn conflict() -> SafError {
+    SafError::new(
         "conflict",
         "恢复记录已变化，已保留原件。请在本机恢复中心核对。",
     )
 }
 
 impl CheckpointRevision {
-    fn validate(&self) -> Result<(), CommandError> {
+    fn validate(&self) -> Result<(), SafError> {
         if [&self.draft, &self.pending]
             .into_iter()
             .flatten()
@@ -193,7 +192,7 @@ impl Journal {
             && record.matches(&self.registration.vault_id, &self.identity, &self.baseline)
     }
 
-    pub(in crate::commands::saf) fn read_checkpoint(&self) -> Result<CheckpointRead, CommandError> {
+    pub fn read_checkpoint(&self) -> Result<CheckpointRead, SafError> {
         let draft = self.load("draft.lore")?;
         let pending = self.load("pending.lore")?;
         let revision = CheckpointRevision {
@@ -225,12 +224,12 @@ impl Journal {
         })
     }
 
-    pub(in crate::commands::saf) fn write_checkpoint(
+    pub fn write_checkpoint(
         &self,
         revision: &CheckpointRevision,
         content: &str,
         preserve: bool,
-    ) -> Result<CheckpointRevision, CommandError> {
+    ) -> Result<CheckpointRevision, SafError> {
         revision.validate()?;
         let previous = self.load("draft.lore")?;
         if previous.as_ref().map(|r| &r.digest) != revision.draft.as_ref() {
@@ -260,10 +259,7 @@ impl Journal {
         })
     }
 
-    pub(in crate::commands::saf) fn clear_checkpoint(
-        &self,
-        revision: &CheckpointRevision,
-    ) -> Result<bool, CommandError> {
+    pub fn clear_checkpoint(&self, revision: &CheckpointRevision) -> Result<bool, SafError> {
         revision.validate()?;
         let draft = self.load("draft.lore")?;
         let pending = self.load("pending.lore")?;

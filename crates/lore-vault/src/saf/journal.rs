@@ -1,17 +1,17 @@
 //! Never touch a provider stream until both sides of the write are in private storage.
-pub(super) mod center;
-pub(super) mod checkpoint;
-pub(super) mod portable;
+pub mod center;
+pub mod checkpoint;
+pub mod portable;
 mod publication;
 use publication::publish_private;
-pub(super) mod rename;
+pub mod rename;
 
-use super::CommandError;
-use lore_core::{SaveResult, md_stem, text::sha256_hex};
-use lore_vault::{
+use super::SafError;
+use crate::{
     FileKind, RecoveryLog, SaveReceipt, VaultRegistration, registered_tree_uri, validate_rel,
 };
-pub(super) mod record;
+use lore_core::{SaveResult, md_stem, text::sha256_hex};
+pub mod record;
 use record::Record;
 use std::{
     fs,
@@ -19,16 +19,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(super) fn validate(rel: &str) -> Result<(), CommandError> {
+pub fn validate(rel: &str) -> Result<(), SafError> {
     let parts = validate_rel(rel)?;
     if md_stem(parts.last().expect("validated")).is_none() {
-        return Err(CommandError::new("invalid-path", "仅支持 Markdown 文档"));
+        return Err(SafError::new("invalid-path", "仅支持 Markdown 文档"));
     }
     Ok(())
 }
 
-fn io(err: impl std::fmt::Display) -> CommandError {
-    CommandError::new("io", format!("本机恢复记录操作失败：{err}"))
+fn io(err: impl std::fmt::Display) -> SafError {
+    SafError::new("io", format!("本机恢复记录操作失败：{err}"))
 }
 fn now() -> std::time::Duration {
     SystemTime::now()
@@ -52,14 +52,14 @@ fn nonce() -> String {
     )
 }
 
-fn sync_dir(dir: &Path) -> Result<(), CommandError> {
+fn sync_dir(dir: &Path) -> Result<(), SafError> {
     #[cfg(unix)]
     fs::File::open(dir)
         .and_then(|file| file.sync_all())
         .map_err(io)?;
     Ok(())
 }
-fn exists(path: &Path) -> Result<bool, CommandError> {
+fn exists(path: &Path) -> Result<bool, SafError> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -67,7 +67,7 @@ fn exists(path: &Path) -> Result<bool, CommandError> {
     }
 }
 // Never follow a replaced parent into another document or the config directory.
-fn directory(dir: &Path, create: bool) -> Result<(), CommandError> {
+fn directory(dir: &Path, create: bool) -> Result<(), SafError> {
     if !exists(dir)? {
         if !create {
             return Ok(());
@@ -84,7 +84,7 @@ fn directory(dir: &Path, create: bool) -> Result<(), CommandError> {
     Ok(())
 }
 
-pub(super) struct Journal {
+pub struct Journal {
     dir: PathBuf,
     tree: String,
     rel: String,
@@ -95,7 +95,11 @@ pub(super) struct Journal {
 }
 
 impl Journal {
-    pub(super) fn bind(
+    pub fn kind(&self) -> FileKind {
+        self.kind
+    }
+
+    pub fn bind(
         data: &Path,
         uri: &str,
         rel: &str,
@@ -103,7 +107,7 @@ impl Journal {
         vault_id: &str,
         identity: &str,
         baseline: &SaveResult,
-    ) -> Result<Self, CommandError> {
+    ) -> Result<Self, SafError> {
         validate(rel)?;
         let registration = registered_tree_uri(data, uri)?;
         if registration.vault_id != vault_id
@@ -112,7 +116,7 @@ impl Journal {
             || baseline.mtime_ms != 0
             || baseline.file_key.is_some()
         {
-            return Err(CommandError::new(
+            return Err(SafError::new(
                 "conflict",
                 "书库、文件身份或原文版本无效，请重新打开。",
             ));
@@ -133,7 +137,7 @@ impl Journal {
         })
     }
 
-    fn check_dir(&self, create: bool) -> Result<(), CommandError> {
+    fn check_dir(&self, create: bool) -> Result<(), SafError> {
         for dir in self
             .dir
             .ancestors()
@@ -153,7 +157,7 @@ impl Journal {
         }
         Ok(())
     }
-    fn load(&self, name: &str) -> Result<Option<Record>, CommandError> {
+    fn load(&self, name: &str) -> Result<Option<Record>, SafError> {
         self.check_dir(false)?;
         let path = self.dir.join(name);
         if !exists(&path)? {
@@ -167,14 +171,14 @@ impl Journal {
         )?;
         Ok(Some(r))
     }
-    fn remove(&self, record: &Record) -> Result<(), CommandError> {
+    fn remove(&self, record: &Record) -> Result<(), SafError> {
         record.verify()?;
         fs::remove_file(&record.path).map_err(io)?;
         sync_dir(&self.dir)
     }
     // Capture the original inode before waiting for other saves, scans or any
     // provider call. New edits are allowed to replace the active draft meanwhile.
-    pub(super) fn prepare_save(&self) -> Result<PreparedSave<'_>, CommandError> {
+    pub fn prepare_save(&self) -> Result<PreparedSave<'_>, SafError> {
         let mut prior = self.load("draft.lore")?.filter(|draft| self.matches(draft));
         if let Some(draft) = &mut prior {
             draft.freeze()?;
@@ -187,21 +191,21 @@ impl Journal {
     }
 }
 
-pub(super) struct PreparedSave<'a> {
+pub struct PreparedSave<'a> {
     journal: &'a Journal,
     prior: Option<Record>,
     pending: Option<String>,
 }
 
 impl PreparedSave<'_> {
-    pub(super) fn commit(
+    pub fn commit(
         self,
         content: &str,
         overwrite: bool,
         expected_hash: Option<&str>,
-        read: impl Fn() -> Result<Vec<u8>, CommandError>,
-        replace: impl FnOnce(&str, &str) -> Result<(), CommandError>,
-    ) -> Result<SaveReceipt, CommandError> {
+        read: impl Fn() -> Result<Vec<u8>, SafError>,
+        replace: impl FnOnce(&str, &str) -> Result<(), SafError>,
+    ) -> Result<SaveReceipt, SafError> {
         if content.len() > record::SEGMENT {
             return Err(io("超过 16 MiB，已停止保存"));
         }
@@ -213,7 +217,7 @@ impl PreparedSave<'_> {
         let before = read()?;
         let hash = sha256_hex(&before);
         if !overwrite && expected_hash != Some(&hash) || overwrite && expected_hash.is_some() {
-            return Err(CommandError::new("conflict", "保存前原文已变化"));
+            return Err(SafError::new("conflict", "保存前原文已变化"));
         }
         let normalized;
         let text = if content.contains('\r') {
@@ -242,7 +246,7 @@ impl PreparedSave<'_> {
         )?;
         drop(before);
         let uncertain = |message: &str| {
-            CommandError::new(
+            SafError::new(
                 "write-uncertain",
                 format!("文件可能只写入了一部分。已保留原文和草稿，请核对后再覆盖。{message}"),
             )
@@ -256,7 +260,7 @@ impl PreparedSave<'_> {
                 // and earlier pending archives remain intact.
                 return Err(match journal.remove(&pending) {
                     Ok(()) => error,
-                    Err(cleanup) => CommandError::new(
+                    Err(cleanup) => SafError::new(
                         "write-not-started",
                         format!(
                             "{} 本次未写入提供方；本机检查点暂未清理，请核对：{}",
@@ -291,9 +295,3 @@ impl PreparedSave<'_> {
 }
 #[cfg(test)]
 mod tests;
-#[cfg(saf_spike)]
-impl Journal {
-    pub(super) fn kind(&self) -> FileKind {
-        self.kind
-    }
-}

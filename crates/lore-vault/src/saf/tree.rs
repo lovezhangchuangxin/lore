@@ -1,15 +1,15 @@
 //! Provider listings contain display names, not filesystem paths or document IDs.
-use super::CommandError;
-use lore_core::{chapter_location, md_stem, natural_cmp, title_from_content};
-use lore_vault::{
+use super::SafError;
+use crate::{
     BookSummary, CONTENT_DIR, ChapterSummary, DirectorySummary, DocumentSummary, FileKind,
     ScanNotice, VaultTree, VolumeSummary, validate_rel,
 };
+use lore_core::{chapter_location, md_stem, natural_cmp, title_from_content};
 use serde::Deserialize;
 use std::path::Path;
 
 #[derive(Deserialize)]
-pub(super) struct Listing {
+pub struct Listing {
     name: String,
     #[serde(rename = "entryKey")]
     entry_key: String,
@@ -18,7 +18,7 @@ pub(super) struct Listing {
     first: Option<String>,
 }
 
-pub(super) fn kind(rel: &str, marked: bool) -> FileKind {
+pub fn kind(rel: &str, marked: bool) -> FileKind {
     if marked
         && rel
             .split_once('/')
@@ -36,14 +36,14 @@ fn directory(
     rel_path: String,
     mut entries: Vec<Listing>,
     notices: &mut Vec<ScanNotice>,
-) -> Result<DirectorySummary, CommandError> {
+) -> Result<DirectorySummary, SafError> {
     entries.sort_by(|a, b| natural_cmp(&a.name, &b.name));
     let mut directories = Vec::new();
     let mut documents = Vec::new();
     for entry in entries {
         let file = entry.name;
         if file.contains('/') || validate_rel(&file).is_err() {
-            return Err(CommandError::new("invalid-path", "无法安全定位目录项"));
+            return Err(SafError::new("invalid-path", "无法安全定位目录项"));
         }
         let path = if rel_path.is_empty() {
             file.clone()
@@ -103,7 +103,7 @@ fn deep(dir: DirectorySummary, book: &mut BookSummary, notices: &mut Vec<ScanNot
     }
 }
 
-pub(super) fn scan(list: Vec<Listing>) -> Result<VaultTree, CommandError> {
+pub fn scan(list: Vec<Listing>) -> Result<VaultTree, SafError> {
     let markers: std::collections::HashMap<_, _> = list
         .iter()
         .filter_map(|e| Some((e.name.clone(), e.marker.clone()?)))

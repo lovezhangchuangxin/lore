@@ -25,15 +25,11 @@ fn generate_embedded_mods() {
     .unwrap();
 }
 
+#[path = "../../../scripts/saf-spike.rs"]
+mod saf_spike;
+
 fn main() {
-    println!("cargo:rustc-check-cfg=cfg(saf_spike)");
-    println!("cargo:rerun-if-env-changed=LORE_SAF_SPIKE");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
-        && env::var("PROFILE").as_deref() == Ok("debug")
-        && env::var("LORE_SAF_SPIKE").as_deref() == Ok("1")
-    {
-        println!("cargo:rustc-cfg=saf_spike");
-    }
+    saf_spike::configure();
     generate_embedded_mods();
     tauri_build::build();
 }

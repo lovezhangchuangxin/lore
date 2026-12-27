@@ -1,6 +1,6 @@
 //! Local recovery is independent of provider permissions and the vault registry.
 use super::{
-    CommandError, Record, exists, io,
+    Record, SafError, exists, io,
     record::{self, LIMIT, RAW_LIMIT, copy_file},
     rename, sync_dir,
 };
@@ -96,8 +96,8 @@ fn journal_source(name: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-fn stale() -> CommandError {
-    CommandError::new("stale", "记录已变化，请刷新列表后重新选择。")
+fn stale() -> SafError {
+    SafError::new("stale", "记录已变化，请刷新列表后重新选择。")
 }
 struct Selection {
     path: PathBuf,
@@ -108,7 +108,7 @@ struct Selection {
 }
 impl Selection {
     // Same allowlist for enumeration and IPC. Never join a field read from a backup.
-    fn locate(data: &Path, relative: &str) -> Result<Self, CommandError> {
+    fn locate(data: &Path, relative: &str) -> Result<Self, SafError> {
         let parts: Vec<_> = relative.split('/').collect();
         let (path, source) = match parts.as_slice() {
             ["saf", tree, doc, name] if hash_key(tree) && hash_key(doc) => {
@@ -192,7 +192,7 @@ impl Selection {
             size,
         })
     }
-    fn select(data: &Path, id: &str) -> Result<Self, CommandError> {
+    fn select(data: &Path, id: &str) -> Result<Self, SafError> {
         let (relative, key) = id.rsplit_once('/').ok_or_else(stale)?;
         let item = Self::locate(data, relative).map_err(|_| stale())?;
         if item.key != key {
@@ -253,7 +253,7 @@ impl Inventory {
         relative: &str,
         depth: u8,
         query: &str,
-    ) -> Result<(), CommandError> {
+    ) -> Result<(), SafError> {
         let dir = data.join(relative);
         if !exists(&dir)? {
             return Ok(());
@@ -309,7 +309,7 @@ impl Inventory {
         Ok(())
     }
 }
-pub fn list(data: &Path, offset: usize, query: &str) -> Result<Inventory, CommandError> {
+pub fn list(data: &Path, offset: usize, query: &str) -> Result<Inventory, SafError> {
     let mut result = Inventory::default();
     let query = query.trim().to_lowercase();
     for (dir, depth) in [("saf", 2), ("saf-imports", 0), ("saf-rename", 0)] {
@@ -330,7 +330,7 @@ pub fn list(data: &Path, offset: usize, query: &str) -> Result<Inventory, Comman
     result.entries = result.entries.into_iter().skip(offset).take(30).collect();
     Ok(result)
 }
-pub fn selected(data: &Path, id: &str) -> Result<Record, CommandError> {
+pub fn selected(data: &Path, id: &str) -> Result<Record, SafError> {
     Selection::select(data, id)?
         .record
         .ok_or_else(|| io("无法解析记录，请另存原件"))
@@ -348,7 +348,7 @@ impl Write for Prefix {
         Ok(())
     }
 }
-pub fn inspect(r: &Record, version: Version) -> Result<CopyInfo, CommandError> {
+pub fn inspect(r: &Record, version: Version) -> Result<CopyInfo, SafError> {
     let mut prefix = Prefix::default();
     let byte_count = r.copy(version, &mut prefix)?;
     let truncated = byte_count > prefix.0.len();
@@ -370,7 +370,7 @@ pub fn inspect(r: &Record, version: Version) -> Result<CopyInfo, CommandError> {
         truncated,
     })
 }
-pub fn export_raw(data: &Path, id: &str, out: impl Write) -> Result<(), CommandError> {
+pub fn export_raw(data: &Path, id: &str, out: impl Write) -> Result<(), SafError> {
     let selection = Selection::select(data, id)?;
     let (_, hash) = copy_file(&selection.path, out, RAW_LIMIT)?;
     if selection.source == "plan" && hash != selection.key {
@@ -379,7 +379,7 @@ pub fn export_raw(data: &Path, id: &str, out: impl Write) -> Result<(), CommandE
     Selection::select(data, id)?;
     Ok(())
 }
-fn archive(data: &Path, id: &str) -> Result<Record, CommandError> {
+fn archive(data: &Path, id: &str) -> Result<Record, SafError> {
     let item = Selection::select(data, id)?;
     if !matches!(item.source, "archive" | "imported") {
         return Err(io("仅可管理完整归档和独立导入副本"));
@@ -388,7 +388,7 @@ fn archive(data: &Path, id: &str) -> Result<Record, CommandError> {
     r.verify()?;
     Ok(r)
 }
-pub fn backup(data: &Path, id: &str, slot: &super::portable::Slot) -> Result<(), CommandError> {
+pub fn backup(data: &Path, id: &str, slot: &super::portable::Slot) -> Result<(), SafError> {
     let r = archive(data, id)?;
     let out = slot.writer()?;
     let path = &slot.path;
@@ -399,7 +399,7 @@ pub fn backup(data: &Path, id: &str, slot: &super::portable::Slot) -> Result<(),
     }
     saved.verify()
 }
-pub fn remove_archive(data: &Path, id: &str, copy: &Path) -> Result<(), CommandError> {
+pub fn remove_archive(data: &Path, id: &str, copy: &Path) -> Result<(), SafError> {
     let external = Record::open(copy)?;
     external.verify()?;
     let r = archive(data, id)?;

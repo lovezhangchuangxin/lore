@@ -2,15 +2,15 @@
 //! open descendant. Provider IDs may change on rename, so only the preflight
 //! compares the pre-rename IDs. Recovery binds the new IDs independently.
 use super::{
-    CommandError,
+    SafError,
     journal::rename::{Snapshot, valid_objects},
 };
+use crate::{SourceKind, SourceSelection, SourceVersion};
 use lore_core::text::sha256_hex;
-use lore_vault::{SourceKind, SourceSelection, SourceVersion};
 use std::collections::HashSet;
 
 #[derive(serde::Deserialize)]
-pub(super) struct Initial {
+pub struct Initial {
     pub identity: String,
     first: Option<String>,
     pub snapshot: Snapshot,
@@ -18,9 +18,9 @@ pub(super) struct Initial {
 }
 
 impl Initial {
-    pub fn verify(&self, selected: &SourceSelection) -> Result<(), CommandError> {
+    pub fn verify(&self, selected: &SourceSelection) -> Result<(), SafError> {
         let error = || {
-            CommandError::new(
+            SafError::new(
                 "conflict",
                 "所选条目的身份、标题或文稿范围已变化，请刷新后核对。",
             )
@@ -43,7 +43,7 @@ impl Initial {
             if !suffix.is_empty()
                 && hash != "dir"
                 && lore_core::md_stem(suffix).is_some()
-                && lore_vault::validate_rel(suffix).is_ok()
+                && crate::validate_rel(suffix).is_ok()
             {
                 let key = self.identities.get(suffix).ok_or_else(error)?;
                 files.insert((format!("{}/{suffix}", selected.rel_path), key.clone()));
@@ -65,9 +65,9 @@ impl Initial {
         vault_id: &str,
         rel: &str,
         accepted: &[SourceVersion],
-    ) -> Result<String, CommandError> {
+    ) -> Result<String, SafError> {
         let conflict = || {
-            CommandError::new(
+            SafError::new(
                 "conflict",
                 "原位置的文件身份或内容与编辑器版本不符，请重新核对。",
             )
@@ -106,7 +106,7 @@ impl Initial {
             &self.snapshot,
             &self.identities,
         ))
-        .map_err(|e| CommandError::internal(e.to_string()))?;
+        .map_err(|e| SafError::new("internal", e.to_string()))?;
         Ok(sha256_hex(&bytes))
     }
 }

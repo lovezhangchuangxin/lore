@@ -3,10 +3,10 @@ mod intent;
 #[cfg(test)]
 mod tests;
 
-use super::{CommandError, Record, center, directory, exists, io, sync_dir, validate};
+use super::{Record, SafError, center, directory, exists, io, sync_dir, validate};
+use crate::{registered_tree_uri, validate_rel};
 pub use intent::{Pending, load, pending, plan_slot, raw_path, selected};
 use lore_core::text::sha256_hex;
-use lore_vault::{registered_tree_uri, validate_rel};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -57,7 +57,7 @@ pub struct Observed {
 impl Observed {
     // Empty paths identify the root. Only compare descendants at the same
     // position: a provider may issue new object IDs on a directory rename.
-    fn object_digest(&self) -> Result<String, CommandError> {
+    fn object_digest(&self) -> Result<String, SafError> {
         let entries = self.old.as_ref().or(self.new.as_ref());
         let same_paths = match entries {
             None => self.identities.is_empty(),
@@ -123,8 +123,8 @@ pub struct Plan {
     pub damaged: bool,
 }
 
-pub fn uncertain() -> CommandError {
-    CommandError::new(
+pub fn uncertain() -> SafError {
+    SafError::new(
         "operation-uncertain",
         "文件操作未核实。请在本机恢复中心核对位置，勿重复操作。",
     )
@@ -150,7 +150,7 @@ fn component(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-pub fn guard(data: &Path, tree: &str, rel: &str) -> Result<(), CommandError> {
+pub fn guard(data: &Path, tree: &str, rel: &str) -> Result<(), SafError> {
     if let Some(plan) = load(data, tree).map_err(|_| uncertain())?
         && plan.affects(rel)
     {
@@ -160,7 +160,7 @@ pub fn guard(data: &Path, tree: &str, rel: &str) -> Result<(), CommandError> {
 }
 
 impl Plan {
-    fn validate(&self, tree_key: &str) -> Result<(), CommandError> {
+    fn validate(&self, tree_key: &str) -> Result<(), SafError> {
         validate_rel(&self.to)?;
         let root = self.snapshot.get("").ok_or_else(uncertain)?;
         if root != "dir" {
@@ -187,7 +187,7 @@ impl Plan {
             || !center::hash_key(&self.parent_identity)
             || self.creating != (self.parent_identity == self.identity)
             || key(&self.tree) != tree_key
-            || !lore_vault::valid_tree_uri(&self.tree)
+            || !crate::valid_tree_uri(&self.tree)
             || self.siblings.iter().any(|name| !component(name))
             || self.siblings.contains(leaf(&self.to))
             || !valid_snapshot(&self.snapshot)
@@ -213,7 +213,7 @@ impl Plan {
         Ok(())
     }
 
-    fn destination(&self, path: &str) -> Result<String, CommandError> {
+    fn destination(&self, path: &str) -> Result<String, SafError> {
         if self.creating || !under(path, &self.from) {
             return Err(uncertain());
         }
@@ -245,14 +245,14 @@ impl Plan {
 
     // Private directories are hashed. For a single file the two exact keys suffice;
     // for a directory read only headers outside its prefixes, including closed drafts.
-    fn active(&self, data: &Path) -> Result<BTreeMap<(String, String), String>, CommandError> {
+    fn active(&self, data: &Path) -> Result<BTreeMap<(String, String), String>, SafError> {
         let tree = key(&self.tree);
         let root = data.join("saf").join(&tree);
         directory(&data.join("saf"), false)?;
         directory(&root, false)?;
         let mut records = BTreeMap::new();
         let mut remaining = intent::LIMIT;
-        let mut visit = |doc: String| -> Result<(), CommandError> {
+        let mut visit = |doc: String| -> Result<(), SafError> {
             if !center::hash_key(&doc) {
                 return Err(io("无法识别日志目录"));
             }
@@ -316,9 +316,9 @@ impl Plan {
         to: &str,
         directory: bool,
         check: Observed,
-    ) -> Result<Self, CommandError> {
+    ) -> Result<Self, SafError> {
         if registered_tree_uri(data, tree)?.vault_id != vault_id {
-            return Err(CommandError::new(
+            return Err(SafError::new(
                 "conflict",
                 "书库身份已变化，请重新选择书库。",
             ));
@@ -385,7 +385,7 @@ impl Plan {
         Ok(plan)
     }
 
-    fn check_unmoved(&self, data: &Path) -> Result<(), CommandError> {
+    fn check_unmoved(&self, data: &Path) -> Result<(), SafError> {
         let records = self.active(data)?;
         if self.transfers.len() != records.len()
             || self
@@ -398,7 +398,7 @@ impl Plan {
         Ok(())
     }
 
-    fn publish(&self, data: &Path) -> Result<(), CommandError> {
+    fn publish(&self, data: &Path) -> Result<(), SafError> {
         if self.target_objects.is_none() || self.transfers.len() != self.destinations.len() {
             return Err(uncertain());
         }
@@ -489,7 +489,7 @@ impl Plan {
         Ok(())
     }
 
-    fn reconcile(&mut self, data: &Path, actual: &Observed) -> Result<bool, CommandError> {
+    fn reconcile(&mut self, data: &Path, actual: &Observed) -> Result<bool, SafError> {
         self.check_receipt(data)?;
         let moved = match (&actual.old, &actual.new) {
             (None, None) if self.creating => false,
@@ -515,7 +515,7 @@ impl Plan {
         Ok(moved)
     }
 
-    pub fn review(&mut self, data: &Path, actual: &Observed) -> Result<bool, CommandError> {
+    pub fn review(&mut self, data: &Path, actual: &Observed) -> Result<bool, SafError> {
         let describe = |item: &Option<Snapshot>| match item {
             None => "未找到",
             Some(s) if s == &self.snapshot => "内容符合计划",
@@ -550,7 +550,7 @@ impl Plan {
                 .iter()
                 .any(|entry| entry != source && !actual.names.contains(entry))
         {
-            return Err(CommandError::new(
+            return Err(SafError::new(
                 "operation-uncertain",
                 format!("{status}对象、同级条目已变化或枚举不完整。已保留计划。"),
             ));
@@ -563,7 +563,7 @@ impl Plan {
             .cloned()
             .collect::<Vec<_>>();
         if !extra.is_empty() {
-            return Err(CommandError::new(
+            return Err(SafError::new(
                 "operation-uncertain",
                 format!(
                     "{status}同级新增了「{}」，可能是自动改名。请核对，已保留计划。",
@@ -577,7 +577,7 @@ impl Plan {
             } else {
                 &err.message
             };
-            CommandError::new("operation-uncertain", format!("{status}{reason}"))
+            SafError::new("operation-uncertain", format!("{status}{reason}"))
         })
     }
 }

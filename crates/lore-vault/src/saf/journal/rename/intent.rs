@@ -5,8 +5,8 @@ use super::super::{
     record::{RAW_LIMIT, copy_file},
 };
 use super::{
-    CommandError, Destination, Observed, Plan, Record, center, directory, exists, io, key,
-    sha256_hex, sync_dir, uncertain,
+    Destination, Observed, Plan, Record, SafError, center, directory, exists, io, key, sha256_hex,
+    sync_dir, uncertain,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -20,13 +20,13 @@ const VERSION: u32 = 2;
 const SUFFIXES: [&str; 4] = ["json", "mirror", "publishing", "confirmed"];
 pub(super) const LIMIT: usize = 2 * 1024 * 1024;
 
-fn read_copy(path: &Path) -> Result<Vec<u8>, CommandError> {
+fn read_copy(path: &Path) -> Result<Vec<u8>, SafError> {
     let mut raw = Vec::new();
     copy_file(path, &mut raw, LIMIT)?;
     Ok(raw)
 }
 
-fn publish_copy(path: &Path, raw: &[u8]) -> Result<(), CommandError> {
+fn publish_copy(path: &Path, raw: &[u8]) -> Result<(), SafError> {
     publish_private(
         path,
         false,
@@ -40,7 +40,7 @@ fn publish_copy(path: &Path, raw: &[u8]) -> Result<(), CommandError> {
     )
 }
 
-pub(super) fn too_large() -> CommandError {
+pub(super) fn too_large() -> SafError {
     io("操作计划超过 2 MiB，已停止处理")
 }
 
@@ -64,7 +64,7 @@ struct Publication<T> {
     destinations: Vec<Destination>,
 }
 
-fn encode(plan: &impl Serialize) -> Result<Vec<u8>, CommandError> {
+fn encode(plan: &impl Serialize) -> Result<Vec<u8>, SafError> {
     let bytes = serde_json::to_vec(&Envelope {
         format: FORMAT.into(),
         version: VERSION,
@@ -77,7 +77,7 @@ fn encode(plan: &impl Serialize) -> Result<Vec<u8>, CommandError> {
     }
     Ok(bytes)
 }
-fn decode<T: serde::de::DeserializeOwned + Serialize>(bytes: &[u8]) -> Result<T, CommandError> {
+fn decode<T: serde::de::DeserializeOwned + Serialize>(bytes: &[u8]) -> Result<T, SafError> {
     if bytes.len() > LIMIT {
         return Err(uncertain());
     }
@@ -90,7 +90,7 @@ fn decode<T: serde::de::DeserializeOwned + Serialize>(bytes: &[u8]) -> Result<T,
     Ok(plan)
 }
 
-fn read_intent(bytes: &[u8], tree_key: &str, publishing: bool) -> Result<Plan, CommandError> {
+fn read_intent(bytes: &[u8], tree_key: &str, publishing: bool) -> Result<Plan, SafError> {
     let plan = if publishing {
         let Publication {
             mut intent,
@@ -116,7 +116,7 @@ pub fn plan_slot(name: &str) -> Option<&str> {
     let (tree, suffix) = name.split_once('.')?;
     (center::hash_key(tree) && SUFFIXES.contains(&suffix)).then_some(tree)
 }
-pub fn raw_path(data: &Path, name: &str) -> Result<PathBuf, CommandError> {
+pub fn raw_path(data: &Path, name: &str) -> Result<PathBuf, SafError> {
     plan_slot(name).ok_or_else(uncertain)?;
     let dir = data.join("saf-rename");
     directory(&dir, false)?;
@@ -173,7 +173,7 @@ struct Confirmation {
     identity: String,
     sha256: String,
 }
-fn confirmation(digest: &str, identity: &str) -> Result<Vec<u8>, CommandError> {
+fn confirmation(digest: &str, identity: &str) -> Result<Vec<u8>, SafError> {
     if !center::hash_key(identity) {
         return Err(uncertain());
     }
@@ -184,7 +184,7 @@ fn confirmation(digest: &str, identity: &str) -> Result<Vec<u8>, CommandError> {
     .map_err(io)
 }
 
-fn inspect(data: &Path, tree: &str) -> Result<Option<Inspection>, CommandError> {
+fn inspect(data: &Path, tree: &str) -> Result<Option<Inspection>, SafError> {
     let dir = data.join("saf-rename");
     directory(&dir, false)?;
     let mut receipt = Receipt::default();
@@ -274,7 +274,7 @@ fn inspect(data: &Path, tree: &str) -> Result<Option<Inspection>, CommandError> 
     }))
 }
 
-pub fn load(data: &Path, tree: &str) -> Result<Option<Plan>, CommandError> {
+pub fn load(data: &Path, tree: &str) -> Result<Option<Plan>, SafError> {
     let Some(slot) = inspect(data, &key(tree))? else {
         return Ok(None);
     };
@@ -284,10 +284,10 @@ pub fn load(data: &Path, tree: &str) -> Result<Option<Plan>, CommandError> {
         .ok_or_else(uncertain)
 }
 
-fn stale() -> CommandError {
-    CommandError::new("stale", "操作计划已变化，请刷新记录后重新核对。")
+fn stale() -> SafError {
+    SafError::new("stale", "操作计划已变化，请刷新记录后重新核对。")
 }
-pub fn selected(data: &Path, id: &str) -> Result<Plan, CommandError> {
+pub fn selected(data: &Path, id: &str) -> Result<Plan, SafError> {
     let (tree, _) = id
         .split_once('/')
         .filter(|(tree, digest)| center::hash_key(tree) && center::hash_key(digest))
@@ -296,7 +296,7 @@ pub fn selected(data: &Path, id: &str) -> Result<Plan, CommandError> {
         .filter(|s| s.receipt.id(tree) == id)
         .ok_or_else(stale)?;
     slot.plan.ok_or_else(|| {
-        CommandError::new(
+        SafError::new(
             "operation-uncertain",
             "操作计划损坏、版本不支持或证据不一致。请先另存原件和稿件。书库仍暂停编辑。",
         )
@@ -304,7 +304,7 @@ pub fn selected(data: &Path, id: &str) -> Result<Plan, CommandError> {
 }
 
 impl Plan {
-    pub(super) fn persist(&mut self, data: &Path) -> Result<(), CommandError> {
+    pub(super) fn persist(&mut self, data: &Path) -> Result<(), SafError> {
         let dir = data.join("saf-rename");
         directory(&dir, true)?;
         let raw = encode(self)?;
@@ -326,8 +326,8 @@ impl Plan {
         }
         let digest = sha256_hex(&raw);
         let tree = key(&self.tree);
-        let incomplete = |e: CommandError| {
-            CommandError::new(
+        let incomplete = |e: SafError| {
+            SafError::new(
                 "operation-uncertain",
                 format!(
                     "计划未能完整落盘，未请求新建或改名。请在恢复中心核对。{}",
@@ -341,7 +341,7 @@ impl Plan {
         self.receipt = Receipt([Some(digest.clone()), Some(digest), None, None]);
         self.check_receipt(data).map_err(incomplete)
     }
-    pub fn confirm(&mut self, data: &Path, identity: String) -> Result<(), CommandError> {
+    pub fn confirm(&mut self, data: &Path, identity: String) -> Result<(), SafError> {
         self.check_receipt(data)?;
         let raw = confirmation(self.receipt.0[0].as_deref().ok_or_else(stale)?, &identity)?;
         let path = raw_path(data, &format!("{}.confirmed", key(&self.tree)))?;
@@ -350,8 +350,8 @@ impl Plan {
         self.confirmed = Some(identity);
         self.check_receipt(data)
     }
-    pub(super) fn check_receipt(&self, data: &Path) -> Result<(), CommandError> {
-        if lore_vault::registered_tree_uri(data, &self.tree)?.vault_id != self.vault_id {
+    pub(super) fn check_receipt(&self, data: &Path) -> Result<(), SafError> {
+        if crate::registered_tree_uri(data, &self.tree)?.vault_id != self.vault_id {
             return Err(uncertain());
         }
         let slot = inspect(data, &key(&self.tree))?.ok_or_else(stale)?;
@@ -364,7 +364,7 @@ impl Plan {
         &mut self,
         data: &Path,
         actual: &Observed,
-    ) -> Result<(), CommandError> {
+    ) -> Result<(), SafError> {
         self.check_receipt(data)?;
         let identity = &actual.identity;
         if self.creating
@@ -405,7 +405,7 @@ impl Plan {
         self.destinations = destinations;
         self.check_receipt(data)
     }
-    pub(super) fn finish(&self, data: &Path) -> Result<(), CommandError> {
+    pub(super) fn finish(&self, data: &Path) -> Result<(), SafError> {
         self.check_receipt(data)?;
         let tree = key(&self.tree);
         let dir = data.join("saf-rename");
@@ -453,7 +453,7 @@ pub struct Pending {
     publishing: bool,
     pub(super) raw_ids: Vec<String>,
 }
-pub fn pending(data: &Path) -> Result<Vec<Pending>, CommandError> {
+pub fn pending(data: &Path) -> Result<Vec<Pending>, SafError> {
     let dir = data.join("saf-rename");
     directory(&dir, false)?;
     if !exists(&dir)? {

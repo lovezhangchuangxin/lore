@@ -3,7 +3,7 @@ pub mod data;
 #[cfg(not(saf_spike))]
 pub mod library;
 pub mod mods;
-#[cfg(any(saf_spike, test))]
+#[cfg(saf_spike)]
 pub mod saf;
 #[cfg(not(saf_spike))]
 pub mod vault;

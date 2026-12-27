@@ -1,6 +1,6 @@
 //! Stream to a private sibling, then verify both its ownership and its bytes.
 //! A replaced or externally edited sibling must survive failed cleanup.
-use super::{CommandError, center, io, nonce, record, sync_dir};
+use super::{SafError, center, io, nonce, record, sync_dir};
 use lore_core::text::same_file_snapshot;
 use sha2::{Digest, Sha256};
 use std::{
@@ -28,9 +28,9 @@ impl Write for Stage {
 }
 
 impl Stage {
-    fn verify(&self, path: &Path) -> Result<(), CommandError> {
+    fn verify(&self, path: &Path) -> Result<(), SafError> {
         let meta = self.file.metadata().map_err(io)?;
-        let same = || -> Result<(), CommandError> {
+        let same = || -> Result<(), SafError> {
             let actual = fs::symlink_metadata(path).map_err(io)?;
             if actual.len() != self.size as u64
                 || !same_file_snapshot(&meta, &actual).map_err(io)?
@@ -51,9 +51,9 @@ impl Stage {
 pub(super) fn publish_private<T>(
     path: &Path,
     replace: bool,
-    write: impl FnOnce(&mut dyn Write) -> Result<(), CommandError>,
-    verify: impl FnOnce(&Path) -> Result<T, CommandError>,
-) -> Result<T, CommandError> {
+    write: impl FnOnce(&mut dyn Write) -> Result<(), SafError>,
+    verify: impl FnOnce(&Path) -> Result<T, SafError>,
+) -> Result<T, SafError> {
     let dir = path.parent().ok_or_else(|| io("无效的记录位置"))?;
     if !center::regular_dir(dir) {
         return Err(io("恢复目录不可用"));
@@ -94,7 +94,7 @@ pub(super) fn publish_private<T>(
         sync_dir(dir)
             .and_then(|()| stage.verify(path))
             .map_err(|e| {
-                CommandError::new(
+                SafError::new(
                     "unconfirmed",
                     format!("本机恢复记录发布后无法核对。{}", e.message),
                 )

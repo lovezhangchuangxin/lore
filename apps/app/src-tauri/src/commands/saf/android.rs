@@ -7,7 +7,7 @@ use tauri::{
     plugin::{Builder, PluginHandle, TauriPlugin, mobile::PluginInvokeError},
 };
 
-use super::{journal, tree};
+use lore_vault::saf::{journal, tree};
 mod operations;
 mod recovery;
 use journal::checkpoint::{CheckpointRead, CheckpointRevision, Opened};
@@ -374,7 +374,7 @@ pub async fn save_file(
             &content,
             overwrite,
             (!overwrite).then_some(baseline.hash.as_str()),
-            load,
+            || load().map_err(Into::into),
             |hash, text| {
                 let not_started = |message: String| {
                     CommandError::new("write-not-started", format!("尚未开始写入：{message}"))
@@ -427,7 +427,7 @@ pub async fn read_recovery(
         let _paths = state.paths.write().unwrap();
         let file = opened(&app, &vault_path, &rel_path)?;
         if file.current_version() != &baseline {
-            return Err(journal::checkpoint::conflict());
+            return Err(journal::checkpoint::conflict().into());
         }
         let current = Journal::bind(
             &data(&app)?,

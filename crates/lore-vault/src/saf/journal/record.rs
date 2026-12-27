@@ -1,7 +1,7 @@
 //! Fixed prefix (magic including version, LE header length, SHA-256 of the header),
 //! canonical JSON metadata, then the exact bytes in draft / before / prior order.
 use super::{
-    CommandError, RecoveryLog,
+    RecoveryLog, SafError,
     center::{Version, hash_key},
     io, publish_private, validate,
 };
@@ -69,10 +69,10 @@ struct Binding {
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
-pub(in crate::commands::saf) struct Record {
-    pub tree: String,
-    pub rel_path: String,
-    pub kind: String,
+pub struct Record {
+    pub(super) tree: String,
+    pub(super) rel_path: String,
+    pub(super) kind: String,
     draft: Draft,
     before: Option<Part>,
     prior: Option<Draft>,
@@ -81,9 +81,9 @@ pub(in crate::commands::saf) struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     binding: Option<Binding>,
     #[serde(skip)]
-    pub digest: String,
+    pub(super) digest: String,
     #[serde(skip)]
-    pub path: PathBuf,
+    pub(super) path: PathBuf,
     #[serde(skip)]
     start: u64,
     #[serde(skip)]
@@ -97,8 +97,8 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     }
     result
 }
-fn invalid() -> CommandError {
-    CommandError::new(
+fn invalid() -> SafError {
+    SafError::new(
         "invalid-archive",
         "恢复记录格式不受支持或字节损坏。请保留原件，选择 Lore 完整备份（.lore）。",
     )
@@ -110,7 +110,7 @@ fn label(s: &str, max: usize) -> bool {
     }
     !s.trim().is_empty() && s.len() <= max && !s.chars().any(forbidden)
 }
-pub(super) fn regular(path: &Path, limit: usize) -> Result<File, CommandError> {
+pub(super) fn regular(path: &Path, limit: usize) -> Result<File, SafError> {
     let meta = fs::symlink_metadata(path).map_err(io)?;
     if !meta.is_file() || meta.len() > limit as u64 {
         return Err(io("恢复记录异常或超限，已保留原件"));
@@ -123,7 +123,7 @@ pub(super) fn copy_stream(
     mut output: impl Write,
     len: usize,
     utf8: bool,
-) -> Result<String, CommandError> {
+) -> Result<String, SafError> {
     let mut buf = vec![0u8; 65536];
     let mut pending = 0;
     let mut left = len;
@@ -156,7 +156,7 @@ pub(super) fn copy_file(
     path: &Path,
     out: impl Write,
     limit: usize,
-) -> Result<(usize, String), CommandError> {
+) -> Result<(usize, String), SafError> {
     let input = regular(path, limit)?;
     let len = input.metadata().map_err(io)?.len() as usize;
     if len > limit {
@@ -165,7 +165,7 @@ pub(super) fn copy_file(
     Ok((len, copy_stream(input, out, len, false)?))
 }
 impl Record {
-    pub fn open(path: &Path) -> Result<Self, CommandError> {
+    pub(super) fn open(path: &Path) -> Result<Self, SafError> {
         let mut input = regular(path, LIMIT)?;
         let mut prefix = [0u8; PREFIX];
         input.read_exact(&mut prefix).map_err(|_| invalid())?;
@@ -201,13 +201,13 @@ impl Record {
             LEGACY
         }
     }
-    fn header(&self) -> Result<Vec<u8>, CommandError> {
-        if !lore_vault::valid_tree_uri(&self.tree)
+    fn header(&self) -> Result<Vec<u8>, SafError> {
+        if !crate::valid_tree_uri(&self.tree)
             || !label(&self.rel_path, 4096)
             || validate(&self.rel_path).is_err()
             || !matches!(self.kind.as_str(), "document" | "chapter")
             || (self.kind == "chapter"
-                && super::super::tree::kind(&self.rel_path, true) != lore_vault::FileKind::Chapter)
+                && super::super::tree::kind(&self.rel_path, true) != crate::FileKind::Chapter)
             || !self.draft.origin.valid()
             || self.binding.as_ref().is_some_and(|b| {
                 !label(&b.vault_id, 256)
@@ -235,7 +235,7 @@ impl Record {
         }
         Ok(data)
     }
-    pub fn check_location(&self, tree: &str, doc: &str, name: &str) -> Result<(), CommandError> {
+    pub(super) fn check_location(&self, tree: &str, doc: &str, name: &str) -> Result<(), SafError> {
         if sha256_hex(self.tree.as_bytes()) != tree
             || sha256_hex(self.rel_path.as_bytes()) != doc
             || match name {
@@ -253,16 +253,16 @@ impl Record {
             .chain(self.before.as_ref().map(|p| (Version::Before, p)))
             .chain(self.prior.as_ref().map(|p| (Version::Prior, &p.part)))
     }
-    pub fn versions(&self) -> Vec<Version> {
+    pub(super) fn versions(&self) -> Vec<Version> {
         self.parts().map(|(v, _)| v).collect()
     }
-    pub fn saved(&self) -> i64 {
+    pub(super) fn saved(&self) -> i64 {
         self.draft.origin.saved_at_ms
     }
-    pub fn device(&self) -> &str {
+    pub(super) fn device(&self) -> &str {
         &self.draft.origin.device_name
     }
-    pub fn is_prior(&self, other: &Self) -> bool {
+    pub(super) fn is_prior(&self, other: &Self) -> bool {
         self.binding
             .as_ref()
             .and_then(|b| b.prior_generation.as_ref())
@@ -273,7 +273,7 @@ impl Record {
                     && draft.origin.device_id == other.draft.origin.device_id
             })
     }
-    pub fn matches(&self, vault_id: &str, identity: &str, hash: &str) -> bool {
+    pub(super) fn matches(&self, vault_id: &str, identity: &str, hash: &str) -> bool {
         self.binding.as_ref().is_some_and(|b| {
             b.vault_id == vault_id
                 && b.identity == identity
@@ -284,10 +284,10 @@ impl Record {
                         .is_some_and(|before| before.hash == hash || self.content_hash() == hash))
         })
     }
-    pub fn content_hash(&self) -> &str {
+    pub(super) fn content_hash(&self) -> &str {
         &self.draft.part.hash
     }
-    pub fn log(&self) -> Result<RecoveryLog, CommandError> {
+    pub(super) fn log(&self) -> Result<RecoveryLog, SafError> {
         Ok(RecoveryLog {
             version: 1,
             kind: self.kind.clone(),
@@ -300,11 +300,11 @@ impl Record {
     }
     // Keep the old inode alive while the provider is reading. A new draft may be
     // atomically published at this same path before we finish the checkpoint.
-    pub fn freeze(&mut self) -> Result<(), CommandError> {
+    pub(super) fn freeze(&mut self) -> Result<(), SafError> {
         self.frozen = Some(std::sync::Arc::new(regular(&self.path, LIMIT)?));
         Ok(())
     }
-    pub fn copy(&self, version: Version, out: impl Write) -> Result<usize, CommandError> {
+    pub fn copy(&self, version: Version, out: impl Write) -> Result<usize, SafError> {
         let mut offset = self.start;
         for (v, p) in self.parts() {
             if v == version {
@@ -328,12 +328,12 @@ impl Record {
         }
         Err(io("所选版本不存在"))
     }
-    pub fn bytes(&self, version: Version) -> Result<Vec<u8>, CommandError> {
+    pub(super) fn bytes(&self, version: Version) -> Result<Vec<u8>, SafError> {
         let mut bytes = Vec::new();
         self.copy(version, &mut bytes)?;
         Ok(bytes)
     }
-    pub fn verify(&self) -> Result<(), CommandError> {
+    pub(super) fn verify(&self) -> Result<(), SafError> {
         if Self::open(&self.path)?.digest != self.digest {
             return Err(invalid());
         }
@@ -344,7 +344,7 @@ impl Record {
     }
     // Archive the original header and every segment, including the original
     // path and object binding. An interrupted retry may reuse only this copy.
-    pub(super) fn archive(&self) -> Result<(), CommandError> {
+    pub(super) fn archive(&self) -> Result<(), SafError> {
         let path = self
             .path
             .with_file_name(format!("interrupted-{}.lore", self.digest));
@@ -366,14 +366,14 @@ impl Record {
     }
     // Rebind only after a verified provider rename. Archival and portability
     // use migrate() directly and never invent a new owner.
-    pub(super) fn rebind(mut self, identity: &str) -> Result<Self, CommandError> {
+    pub(super) fn rebind(mut self, identity: &str) -> Result<Self, SafError> {
         self.binding.as_mut().ok_or_else(invalid)?.identity = identity.into();
         Ok(self)
     }
-    pub fn migrated_digest(&self, to: &str) -> Result<String, CommandError> {
+    pub(super) fn migrated_digest(&self, to: &str) -> Result<String, SafError> {
         Ok(sha256_hex(&self.relocated(to).header()?))
     }
-    pub fn migrate(&self, to: &str, destination: &Path) -> Result<(), CommandError> {
+    pub(super) fn migrate(&self, to: &str, destination: &Path) -> Result<(), SafError> {
         self.relocated(to)
             .publish(destination, None, |out| {
                 for (v, _) in self.parts() {
@@ -387,8 +387,8 @@ impl Record {
         &self,
         path: &Path,
         previous: Option<&str>,
-        write: impl FnOnce(&mut dyn Write) -> Result<(), CommandError>,
-    ) -> Result<Self, CommandError> {
+        write: impl FnOnce(&mut dyn Write) -> Result<(), SafError>,
+    ) -> Result<Self, SafError> {
         let header = self.header()?;
         let digest = Sha256::digest(&header);
         let mut verified = publish_private(
@@ -426,14 +426,14 @@ impl Record {
         verified.path = path.to_owned();
         Ok(verified)
     }
-    pub fn create(
+    pub(super) fn create(
         journal: &super::Journal,
         name: &str,
         content: &str,
         before: Option<&[u8]>,
         prior: Option<&Self>,
         previous: Option<&str>,
-    ) -> Result<Self, CommandError> {
+    ) -> Result<Self, SafError> {
         if content.len() > SEGMENT || before.is_some_and(|b| b.len() > SEGMENT) {
             return Err(io("单版内容超过 16 MiB，已停止写入"));
         }
@@ -479,7 +479,7 @@ impl Record {
 }
 #[cfg(test)]
 impl Record {
-    pub fn set_clock_for_test(path: &Path, ms: i64) {
+    pub(super) fn set_clock_for_test(path: &Path, ms: i64) {
         let r = Self::open(path).unwrap();
         let mut updated = r.clone();
         updated.draft.origin.saved_at_ms = ms;
