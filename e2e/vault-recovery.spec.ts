@@ -14,6 +14,7 @@ import {
   failNextCommand,
   mockEmit,
   mockState,
+  publishedText,
   seedRecovery,
   setNextVault,
   storedRecoveryLogs,
@@ -46,14 +47,6 @@ async function submitNewDocument(page: Page, title: string, mobile = false) {
   await dialog.getByLabel("文档名").fill(title);
   await dialog.getByRole("button", { name: "新建", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-}
-
-// Assert the entire published file, including bytes outside CodeMirror's viewport.
-async function publishedText(page: Page, relPath: string) {
-  return page.evaluate(
-    (path) => JSON.parse(localStorage.getItem("__loreMockDisk") ?? "{}").files?.[path]?.content,
-    relPath,
-  );
 }
 
 async function reviewHint(page: Page) {

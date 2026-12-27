@@ -9,6 +9,14 @@ export const DOCUMENT_END_KEY = process.platform === "darwin" ? "Meta+End" : "Co
 
 type TestRuntime = Pick<WorkbenchRuntime, "errors" | "kernel">;
 
+// Assert the entire published file, including bytes outside CodeMirror's viewport.
+export async function publishedText(page: Page, relPath: string) {
+  return page.evaluate(
+    (path) => JSON.parse(localStorage.getItem("__loreMockDisk") ?? "{}").files?.[path]?.content,
+    relPath,
+  );
+}
+
 export function mockState(page: Page): Promise<MockState> {
   return page.evaluate(() => (window as unknown as { __loreMock: MockState }).__loreMock);
 }

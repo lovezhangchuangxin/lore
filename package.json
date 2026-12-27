@@ -43,6 +43,7 @@
     "oxlint": "catalog:",
     "simple-git-hooks": "catalog:",
     "typescript": "catalog:",
+    "vite": "catalog:",
     "vitest": "catalog:"
   },
   "simple-git-hooks": {
