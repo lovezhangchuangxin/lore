@@ -47,6 +47,7 @@ node apps/app/scripts/android-saf.mjs inspect  # 核对已授权测试树，先�
 pnpm build                          # 前端构建 + 官方 Mod 构建
 pnpm build:mods                     # 仅构建 mods/*
 pnpm check                          # 全量检查（format/lint/deps/typecheck/test/Rust）
+pnpm lint:deps                      # 检查 TS / Vue 依赖解析和架构边界
 pnpm test                           # 前端单测
 pnpm test:rust                      # Rust 测试（同时导出 ts-rs 类型）
 pnpm test:e2e                       # Playwright（模拟 Tauri IPC，需要 Chrome）

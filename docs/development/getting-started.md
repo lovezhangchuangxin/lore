@@ -80,9 +80,10 @@ node apps/app/scripts/android-saf.mjs inspect  # 核对已授权测试树，先�
 pnpm check          # format:check → lint → lint:deps → check:rust-deps → format:rust:check → test:rust → typecheck → test → lint:rust
 pnpm format         # oxfmt 写入
 pnpm lint           # oxlint，有 warning 即失败（--deny-warnings）
-pnpm lint:deps      # dependency-cruiser（host 独占 Tauri；editor-kernel / ui-slots / mod-api / kernel / 官方 Mod 的依赖边界）
+pnpm lint:deps      # dependency-cruiser 检查 TS / Vue 依赖解析和架构边界
 pnpm typecheck      # vue-tsc / tsc（TypeScript 6.0.3，见 ADR-0009）
-pnpm test           # Vitest（packages/*、mods/*、apps/* 下的 src/**/*.test.ts）
+pnpm test           # Vitest，包含架构规则回归和包级集成测试
+pnpm test apps/app/scripts/__tests__/dependency-cruiser.test.ts  # 单跑架构规则回归
 pnpm test:e2e       # Playwright：用本机 Chrome + 模拟 Tauri IPC 跑界面流程（需已装 Google Chrome）
 # 默认连接 http://localhost:1420；dev 服务已在别处运行或端口被占用时可指定：
 LORE_E2E_BASE_URL=http://localhost:1421 pnpm test:e2e
@@ -90,6 +91,10 @@ pnpm test:rust      # cargo test --workspace（同时导出 ts-rs 类型）
 pnpm format:rust    # cargo fmt --all
 pnpm lint:rust      # cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+`pnpm lint:deps` 按[仓库依赖规则](../architecture/monorepo.md#依赖规则)检查源码，包含类型导入和 Vue 组件脚本。无法解析的导入、缺少 TypeScript 或 Vue 3 编译器都会让检查失败。用 `pnpm exec depcruise --info` 核对解析能力。每个 worktree 单独执行 `pnpm install --frozen-lockfile`，避免共用或复制含有跨目录链接的 `node_modules`。升级 Vue 时同步更新 catalog 里的 `@vue/compiler-sfc`。
+
+修改依赖规则时，在[架构规则回归测试](../../apps/app/scripts/__tests__/dependency-cruiser.test.ts)中同步维护合法和违规导入。测试在临时项目中运行实际配置，断言目标已解析且命中相应规则，由 `pnpm check` 的 Vitest 步骤执行。
 
 oxlint 的 warning 按失败处理：`pnpm lint` 和 pre-commit 里的 oxlint 都带 `--deny-warnings`。warning 的退出码本来是 0，不挡 `pnpm check` 也不挡提交，会一直攒着。规则不适用时就在该处 `oxlint-disable` 并写明原因，不要把整条规则关掉。
 
