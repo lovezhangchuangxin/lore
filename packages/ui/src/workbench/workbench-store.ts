@@ -8,7 +8,7 @@ import type { WorkbenchRuntime } from "../runtime";
 import { createExitGate } from "./exit-gate";
 import { errorText } from "./format";
 import { createWorkbenchSessions } from "./vault/sessions";
-import { bookChapters, findBook, treeAncestors } from "./tree";
+import { bookChapters, findBook, titleLookup, treeAncestors } from "./tree";
 import { createVaultActions } from "./vault/mutations";
 import { createVaultLifecycle } from "./vault/lifecycle";
 import { createVaultRefresh } from "./vault/refresh";
@@ -80,6 +80,9 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
   const activeTab = computed<DocumentStatus | null>(
     () => tabs.value.find((tab) => tab.id === activeId.value) ?? null,
   );
+  // Only a link activation pushes a mobile history entry. Explicit tab
+  // switches and background session restores keep their usual behavior.
+  let openingLink: { from: string; to: string } | null = null;
   const contentRevision = computed(() => snapshot.value.revision);
   const pendingTab = computed<DocumentStatus | null>(
     () => tabs.value.find((tab) => tab.pending !== null) ?? null,
@@ -213,6 +216,28 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
       return openEntry(chapter.relPath, chapter.title);
     },
     openEntry,
+    readImage: state.images.read,
+    imageRevision: state.images.revision,
+    isFollowingLink(from: string, to: string): boolean {
+      return openingLink?.from === from && openingLink.to === to;
+    },
+    async openLinkedDocument(path: string) {
+      const from = activeId.value;
+      if (!from || from === path || state.busy.value || state.loading.value) return;
+      const title = titleLookup(tree.value).get(path);
+      if (title === undefined) {
+        errorMessage.value = "书库中找不到链接的文档：" + path;
+        return;
+      }
+      state.revealAncestors(path);
+      const request = { from, to: path };
+      openingLink = request;
+      try {
+        await openEntry(path, title);
+      } finally {
+        if (openingLink === request) openingLink = null;
+      }
+    },
     findBook(bookRelPath: string | null) {
       return findBook(tree.value, bookRelPath);
     },

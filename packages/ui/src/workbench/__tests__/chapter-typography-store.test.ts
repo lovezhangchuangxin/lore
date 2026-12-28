@@ -8,6 +8,24 @@ describe("chapter typography store", () => {
     localStorage.clear();
   });
 
+  it("preserves unknown preferences on initial load and after concurrent changes", () => {
+    const original = '{"readingTheme":"unknown"}';
+    localStorage.setItem(TYPOGRAPHY_STORAGE_KEY, original);
+    const store = createTypographyStore({ applyTypography: vi.fn() });
+    expect(store.issue.value).toBe("invalid");
+    store.update({ fontSize: 24 });
+    expect(store.typography.value.fontSize).toBe(24);
+    store.replace(CHAPTER_TYPOGRAPHY_DEFAULTS);
+    expect(localStorage.getItem(TYPOGRAPHY_STORAGE_KEY)).toBe(original);
+    localStorage.removeItem(TYPOGRAPHY_STORAGE_KEY);
+    store.update({ fontSize: 22 });
+    expect(store.issue.value).toBeNull();
+    localStorage.setItem(TYPOGRAPHY_STORAGE_KEY, "truncated");
+    store.update({ lineHeight: 2 });
+    expect(store.issue.value).toBe("invalid");
+    expect(localStorage.getItem(TYPOGRAPHY_STORAGE_KEY)).toBe("truncated");
+  });
+
   it("applies the stored preference, persists changes and ignores no-op updates", () => {
     localStorage.setItem(
       TYPOGRAPHY_STORAGE_KEY,

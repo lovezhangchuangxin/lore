@@ -14,15 +14,42 @@ export interface SavedScroll {
   readonly width: number;
   /** Typography revision the pixel offset was captured under. */
   readonly layoutVersion: number;
+  /** An off-screen caret must not become the input target after reading. */
+  readonly editingPosition?: number;
 }
 
-export function caretVisible(view: EditorView): boolean {
+/** The native viewport ends at the keyboard, but a floating pinyin strip
+ * can still cover its last line. Report only that strip to CodeMirror so
+ * normal typing scrolls naturally and a short landscape view stays usable. */
+export function keyboardCover(view: EditorView) {
+  if (view.dom.ownerDocument.documentElement.dataset.imeVisible !== "true") return null;
+  const rect = view.scrollDOM.getBoundingClientRect();
+  const height = Math.min(44, Math.max(28, view.defaultLineHeight), rect.height / 5);
+  return { elt: view.scrollDOM, bottom: rect.bottom - height };
+}
+
+export function caretVisible(view: EditorView, bottomLimit?: number): boolean {
   const scroller = view.scrollDOM.getBoundingClientRect();
   if (scroller.height <= 0) {
     return true;
   }
   const coords = view.coordsAtPos(view.state.selection.main.head);
-  return coords !== null && coords.top >= scroller.top && coords.bottom <= scroller.bottom;
+  return (
+    coords !== null &&
+    coords.top >= scroller.top &&
+    coords.bottom <= (bottomLimit ?? scroller.bottom)
+  );
+}
+
+/** Returning to editing after scrolling in another mode should not send the
+ * next keystroke to a hidden selection. Resolve a real source position at the
+ * start of a visible line, including the continuation of a long paragraph. */
+export function visibleEditingPosition(view: EditorView): number | undefined {
+  if (caretVisible(view)) return undefined;
+  const box = view.scrollDOM.getBoundingClientRect();
+  const x = Math.max(box.left, view.contentDOM.getBoundingClientRect().left) + 1;
+  const y = box.top + Math.min(box.height / 3, view.defaultLineHeight * 2);
+  return view.posAtCoords({ x, y }, false);
 }
 
 /** Where the caret goes when a long chapter opens at the top for the first time. */
@@ -42,16 +69,21 @@ function firstBodyPosition(doc: EditorState["doc"]): number {
 
 /** Keep a freshly opened long document at the top with a visible caret. */
 export function revealInitialCaret(target: EditorView): void {
-  if (caretVisible(target)) {
+  if (caretVisible(target, keyboardCover(target)?.bottom)) {
     return;
   }
   target.dispatch({ selection: { anchor: firstBodyPosition(target.state.doc) } });
   target.scrollDOM.scrollTop = 0;
 }
 
-export function saveScroll(target: EditorView, layoutVersion: number): SavedScroll {
+export function saveScroll(
+  target: EditorView,
+  layoutVersion: number,
+  reading = false,
+): SavedScroll {
   return {
     snapshot: target.scrollSnapshot(),
+    editingPosition: reading ? visibleEditingPosition(target) : undefined,
     top: target.scrollDOM.scrollTop,
     height: target.scrollDOM.clientHeight,
     width: target.scrollDOM.clientWidth,

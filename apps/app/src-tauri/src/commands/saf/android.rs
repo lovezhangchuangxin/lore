@@ -211,6 +211,30 @@ fn read(
     Ok((raw, tree::kind(rel, file.book), file.identity))
 }
 #[tauri::command]
+pub async fn read_document_image(
+    app: AppHandle,
+    vault_path: String,
+    rel_path: String,
+) -> Result<Response, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        lore_vault::validate_image_path(&rel_path)?;
+        let state = app.state::<Saf>();
+        let _guard = state.saves.lock().unwrap();
+        let root = data(&app)?;
+        rename::guard(&root, &vault_path, &rel_path)?;
+        let limit = lore_vault::MAX_IMAGE_BYTES;
+        let slot = Slot::new(&root, limit)?;
+        let file: ReadResult = access(
+            &app,
+            json!({"tree":vault_path,"op":"read","rel":rel_path,"limit":limit,"token":slot.token}),
+        )?;
+        Ok(Response::new(slot.read(file.length, &file.hash)?))
+    })
+    .await
+    .map_err(commands::join_error)?
+}
+
+#[tauri::command]
 pub async fn open_file(
     request_id: String,
     app: AppHandle,

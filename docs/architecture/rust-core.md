@@ -61,6 +61,7 @@
 
 ## 6. Tauri 命令与事件
 
+- `read_document_image` 只读书库内的 PNG、JPEG、GIF 与 WebP 附件。`lore-vault` 校验相对路径和扩展名，拒绝越界与本地符号链接。本地与 SAF 都限制每张至多 8 MiB，返回字节供 WebView 解码。
 - 写命令通过 `Request` / `Reply<T>` 与 `WriteOutcome<T>` 收口。`save_file` 精确区分 `checked` 基线与 `overwrite` 覆盖，并校验文件身份；`open_file`、`save_file`、`read_recovery`、`write_recovery`、`clear_recovery`、`mutate_vault`、`reconcile_rename` 都有请求标识与目标路径核对，缺字段、迟到或不匹配的响应不当作成功或拒绝。
 - 本地结构变更统一走 `mutate_vault`（对应 `VaultMutation`）：`createBook`、`createVolume`、`createChapter`、`createDirectory`、`createDocument`、`importBook`、`importDocument`、`rename`、`retitle`、`delete`、`saveDraftAs`、`discardDraft`、`saveDocumentAs`，其中文档另存还核对请求正文摘要。`source_token` 先用工作台提交的 `SourceSelection`（当前显示树中的条目、文件身份、标题与覆盖文稿范围）和已接受版本书库侧核对，再签发提交锁内复核的来源凭据；公开命令不再保留独立的改名、改标题、删除或新建入口。
 - 恢复相关命令：`register_vault`、`read_recovery`、`write_recovery`、`clear_recovery`、`pending_rename`、`reconcile_rename`、`abandon_rename`、`list_rename_abandons`、`list_drafts`、`inspect_draft`，以及 SAF 验证包的恢复中心命令。清理 / 核对回执绑定具体记录、书库身份与目标；`lore://vault-changed` 只携带书库、变更路径和类型，事件监听由宿主校验载荷后再交给界面。

@@ -1,0 +1,438 @@
+.lore-editor-area,
+.lore-mobile-editor-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--lore-surface);
+}
+
+.lore-editor-mount {
+  container-type: inline-size;
+  height: 100%;
+}
+
+.lore-chapter-navigation {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--lore-muted);
+  white-space: nowrap;
+}
+
+/* Selection actions shared by the desktop and phone toolbars */
+.lore-format-tools {
+  display: flex;
+  gap: 2px;
+  padding-right: 7px;
+  border-right: 1px solid var(--lore-border);
+}
+.lore-format-tools button {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lore-radius-sm);
+  background: transparent;
+  font:
+    15px Georgia,
+    serif;
+}
+/* Keep focus (and any active IME) in the editor even when a disabled
+   control is tapped. Let the group prevent the default focus change. */
+.lore-history-tools button:disabled,
+.lore-format-tools button:disabled {
+  pointer-events: none;
+}
+.lore-format-tools button:disabled {
+  opacity: 0.4;
+}
+.lore-format-tools button:hover:not(:disabled) {
+  color: var(--lore-primary);
+  background: var(--lore-accent-soft);
+}
+.lore-format-hint {
+  position: absolute;
+  z-index: 30;
+  right: 12px;
+  top: calc(100% + 6px);
+  max-width: calc(100% - 24px);
+  border: 1px solid var(--lore-border);
+  border-radius: var(--lore-radius-md);
+  background: var(--lore-surface-lowest);
+  box-shadow: var(--lore-card-shadow);
+  padding: 8px 12px;
+  pointer-events: none;
+}
+
+.lore-mobile-topbar-aa,
+.lore-pathbar-aa {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.lore-mobile-topbar-aa {
+  font-size: 17px;
+}
+
+/* Desktop document bar */
+
+.lore-pathbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  height: var(--lore-pathbar-height);
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--lore-border);
+  background: var(--lore-surface-lowest);
+  color: var(--lore-on-surface-variant);
+  font-size: 12px;
+}
+
+.lore-pathbar-icon {
+  flex: none;
+  color: var(--lore-muted);
+}
+
+.lore-pathbar-path {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lore-pathbar-sep {
+  margin: 0 4px;
+  opacity: 0.55;
+}
+
+.lore-editor-modes {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--lore-surface-container);
+}
+
+.lore-editor-modes button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--lore-muted);
+  background: transparent;
+  white-space: nowrap;
+}
+
+.lore-editor-modes button:hover {
+  background: var(--lore-hover);
+}
+.lore-editor-modes button[aria-pressed="true"] {
+  color: var(--lore-primary);
+  background: var(--lore-surface-lowest);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+  font-weight: 600;
+}
+
+.lore-pathbar-typography-trigger.ui-icon-button {
+  width: 30px;
+  height: 30px;
+}
+
+/* ---------- Status bar ---------- */
+
+.lore-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+  height: var(--lore-statusbar-height);
+  padding: 0 14px;
+  border-top: 1px solid var(--lore-border);
+  background: var(--lore-surface-lowest);
+  color: var(--lore-on-surface-variant);
+  font-size: 12px;
+}
+
+.lore-status-left,
+.lore-status-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lore-status-left {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.lore-status-right {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+.lore-status-right > * {
+  flex: none;
+}
+
+.lore-status-right > .lore-status-save-error,
+.lore-status-right > .lore-status-recovery-error {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.lore-status-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lore-status-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.lore-status-save.is-loading .ui-icon {
+  animation: lore-spin 0.9s linear infinite;
+}
+
+.lore-status-save-error,
+.lore-status-recovery-error {
+  max-width: 320px;
+  overflow: hidden;
+  color: var(--lore-error);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1279px) {
+  .lore-status-save-error {
+    display: none;
+  }
+}
+
+.lore-status-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 10px;
+  color: var(--lore-error);
+}
+
+.lore-status-actions .lore-link-button {
+  color: inherit;
+  font-size: 12px;
+}
+
+.lore-status-right .lore-status-badge {
+  font-size: 11px;
+}
+
+@keyframes lore-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lore-status-save.is-loading .ui-icon {
+    animation: none !important;
+  }
+}
+
+/* ---------- Mobile editor ---------- */
+
+.lore-mobile-topbar:has(.lore-format-tools) {
+  position: relative;
+}
+.lore-mobile-topbar .lore-format-tools,
+.lore-history-tools {
+  display: flex;
+  flex: none;
+  gap: 0;
+  padding: 0;
+  border: 0;
+}
+.lore-mobile-topbar .lore-format-tools {
+  background: var(--lore-accent-soft);
+  border-radius: var(--lore-radius-lg);
+}
+.lore-mobile-topbar .lore-format-tools button {
+  width: 44px;
+  height: 44px;
+  font-size: 18px;
+  color: var(--lore-primary);
+}
+.lore-mobile-topbar .lore-format-tools button:active:not(:disabled) {
+  background: var(--lore-pressed);
+}
+.lore-mobile-topbar .lore-format-hint {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* A selection replaces the title on phones. Keep all eight targets in one
+   row so changing a selection never resizes the editor or the keyboard. */
+@media (max-width: 455px) {
+  .lore-mobile-topbar:has(.lore-format-tools) .lore-mobile-topbar-title {
+    padding: 0;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 380px) {
+  .lore-mobile-topbar:has(.lore-history-tools) button {
+    width: 40px;
+  }
+}
+@media (max-width: 347px) {
+  .lore-mobile-topbar:has(.lore-format-tools) {
+    gap: 0;
+    padding-inline: var(--lore-safe-left) var(--lore-safe-right);
+  }
+}
+
+.lore-mobile .cm-editor[data-lore-kind="chapter"] {
+  /* Keep at least 16 characters per line on narrow phones while still honouring
+     a smaller user-chosen horizontal padding. */
+  --lore-mobile-inline-padding: min(
+    var(--lore-editor-padding-inline, 52px),
+    max(20px, 6vw),
+    max(16px, calc((100vw - 16 * var(--lore-editor-font-size, 18px)) / 2))
+  );
+}
+
+.lore-mobile
+  .cm-editor[data-lore-kind="chapter"]:not([data-lore-presentation="source"])
+  .cm-content {
+  max-width: calc(var(--lore-editor-content-width, 800px) + 2 * var(--lore-mobile-inline-padding));
+  padding-left: var(--lore-mobile-inline-padding);
+  padding-right: var(--lore-mobile-inline-padding);
+}
+
+.lore-mobile-source[aria-pressed="true"] {
+  color: var(--lore-primary);
+}
+.lore-mobile-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+  min-height: 52px;
+  /* Keep a minimum gap above the gesture pill even if insets are unavailable. */
+  padding: 4px calc(8px + var(--lore-safe-right)) calc(4px + max(8px, var(--lore-safe-bottom)))
+    calc(8px + var(--lore-safe-left));
+  border-top: 1px solid var(--lore-border);
+  background: var(--lore-surface-lowest);
+}
+
+html[data-ime-visible="true"] .lore-mobile-editor-bar {
+  /* The soft keyboard already covers the bottom; keep the writing area tall. */
+  display: none;
+}
+
+.lore-mobile-bar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--lore-radius-md);
+  background: transparent;
+  color: var(--lore-primary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lore-mobile-bar-button:active {
+  background: var(--lore-hover);
+}
+
+.lore-mobile-editor-bar:has(.lore-chapter-navigation) {
+  gap: 2px;
+}
+.lore-mobile-editor-bar .lore-chapter-navigation {
+  gap: 2px;
+}
+.lore-mobile-editor-bar .lore-chapter-navigation .ui-icon-button {
+  width: 44px;
+  height: 44px;
+}
+.lore-mobile-editor-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  min-width: 0;
+  color: var(--lore-muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.lore-mobile-editor-meta > * {
+  flex: none;
+}
+
+.lore-mobile-editor-meta .lore-status-badge {
+  max-width: 150px;
+}
+
+.lore-mobile-save-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--lore-error) 20%, transparent);
+  background: var(--lore-danger-soft);
+  color: var(--lore-on-error-container);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lore-mobile-save-error-text {
+  min-width: 0;
+}
+
+.lore-mobile-save-error-actions {
+  display: flex;
+  flex: none;
+}
+
+.lore-mobile-save-error .lore-mobile-bar-button {
+  min-height: 40px;
+  color: var(--lore-error);
+  font-size: 12px;
+}
+
+@media (max-width: 360px) {
+  .lore-mobile-editor-meta .lore-status-badge,
+  .lore-mobile-editor-meta .lore-mod-word-count-status {
+    display: none;
+  }
+}

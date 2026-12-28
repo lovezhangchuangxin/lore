@@ -8,7 +8,6 @@ import {
   installTauriMock,
   interceptNextReply,
   type MockBookSummary,
-  type MockState,
   type MockVaultTree,
 } from "./fixtures/tauri-mock";
 import {
@@ -105,10 +104,7 @@ test("桌面文件移除后菜单跟随原行，目标消失后焦点移到相�
   await chooseMockVault(page, "设定");
   // The mock tracks external deletions separately from its static scan result.
   await page.evaluate(() => {
-    const { __TAURI_INTERNALS__: host, __loreMock: disk } = window as unknown as {
-      __TAURI_INTERNALS__: { invoke(cmd: string, args: Record<string, unknown>): Promise<unknown> };
-      __loreMock: MockState;
-    };
+    const { __TAURI_INTERNALS__: host, __loreMock: disk } = window;
     const invoke = host.invoke.bind(host);
     host.invoke = async (cmd, args) => {
       const reply = await invoke(cmd, args);

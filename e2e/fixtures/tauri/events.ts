@@ -137,14 +137,8 @@ export function installEvents(disk: MockDisk, { archive }: MockRecovery) {
     callbacks.delete(listener.handler);
   };
 
-  const windowMocks = window as unknown as {
-    __loreMockEmit: MockEmitter;
-    __TAURI_EVENT_PLUGIN_INTERNALS__: {
-      unregisterListener(event: string, eventId: number): void;
-    };
-  };
-  windowMocks.__loreMockEmit = emitter;
-  windowMocks.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+  window.__loreMockEmit = emitter;
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
     unregisterListener(_event: string, eventId: number) {
       removeEventListener(eventId);
     },

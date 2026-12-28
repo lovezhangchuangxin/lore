@@ -16,7 +16,7 @@ interface RefreshOptions {
   >;
   readonly editorCore: Pick<
     EditorCore,
-    "isComposing" | "whenCompositionSettled" | "flushPendingChanges"
+    "isComposing" | "whenCompositionSettled" | "flushPendingChanges" | "invalidateDecorations"
   >;
   readonly state: VaultState;
 }
@@ -65,6 +65,7 @@ export function createVaultRefresh({ bridge, documents, editorCore, state }: Ref
       // A failed directory scan does not invalidate a file notification.
       await refreshTree(vault.path, current);
       if (!current()) return;
+      if (state.images.invalidate(batch)) editorCore.invalidateDecorations();
       // A manual open can outlive the background restore. A batch applied
       // before that read publishes its tab would miss the file entirely.
       if (batch?.length === 0) return;
@@ -112,7 +113,21 @@ export function createVaultRefresh({ bridge, documents, editorCore, state }: Ref
 
   // The shell that first mounted the workbench can be replaced by a Mod.
   const scope = effectScope(true);
-  scope.run(() => watch([state.loading, state.busy], drainDeferred, { flush: "sync" }));
+  scope.run(() => {
+    watch([state.loading, state.busy], drainDeferred, { flush: "sync" });
+    // Own moves don't arrive through the filesystem watcher. Both the old
+    // location and a previously missing destination may be in open notes.
+    watch(
+      state.pathChange,
+      (change) => {
+        if (!change) return;
+        const changes: ExternalChange[] = [{ relPath: change.from, kind: "deleted" }];
+        if (change.to) changes.push({ relPath: change.to, kind: "modified" });
+        if (state.images.invalidate(changes)) editorCore.invalidateDecorations();
+      },
+      { flush: "sync" },
+    );
+  });
 
   return {
     // Only the new attachment is deferred. The old vault remains live while

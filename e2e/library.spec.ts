@@ -32,7 +32,8 @@ async function confirmDocumentImport(page: Page): Promise<void> {
   await page.keyboard.press("Enter");
   await expect(report).toBeHidden();
   await expect(editor).toBeFocused();
-  await expect(editor.locator(".cm-line")).toHaveText(["**导入正文**", ""]);
+  await expect(editor.locator(".cm-line")).toHaveText(["导入正文", ""]);
+  await expect(editor.locator(".cm-md-strong")).toHaveText("导入正文");
   expect((await mockState(page)).saved).toHaveLength(0);
 }
 

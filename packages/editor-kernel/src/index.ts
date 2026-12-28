@@ -1,3 +1,5 @@
+export type { Emphasis } from "./formatting";
+export type { EditorPresentation } from "./presentation";
 export { createEditorCore } from "./core";
 export type { EditorCore, EditorCoreOptions } from "./core";
 export { chapterExtensions, chapterSyntaxProvider } from "./chapter";

@@ -1,5 +1,6 @@
 mod config;
 mod error;
+mod image;
 mod import;
 mod journal;
 mod migration;
@@ -22,6 +23,7 @@ pub use config::{
     valid_tree_uri,
 };
 pub use error::VaultError;
+pub use image::{MAX_IMAGE_BYTES, read_document_image, validate_image_path};
 pub use journal::{
     PendingRename, RenameAbandonCatalog, RenameAbandonOffer, RenameAbandonReceipt,
     RenameAbandonRecord, RenameResolution, abandon_rename, list_rename_abandons, pending_rename,

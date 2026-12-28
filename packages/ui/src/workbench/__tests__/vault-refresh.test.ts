@@ -17,6 +17,21 @@ describe("workbench external changes", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
 
+  it("refreshes both paths of an image when the book is renamed locally", async () => {
+    const { store, host, runtime } = setup();
+    await store.chooseVault();
+    const paths = ["示例书/图.png", "新书/图.png", "资料/图.png"];
+    const before = paths.map(store.imageRevision);
+    host.storage.mutate = async () => committed("新书", { kind: "renamed" });
+    const prepared = await store.prepareEntry("示例书", "rename");
+    expect(await prepared!.apply("新书")).toBe(true);
+    const after = paths.map(store.imageRevision);
+    expect(after[0]).not.toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
+    expect(after[2]).toBe(before[2]);
+    expect(runtime.editorCore.invalidateDecorations).toHaveBeenCalledOnce();
+  });
+
   it.each(["create", "rename"])(
     "keeps external changes when a stale %s result arrives last",
     async (operation) => {

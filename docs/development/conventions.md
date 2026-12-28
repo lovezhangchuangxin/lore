@@ -43,6 +43,7 @@ crates/lore-core/src/
 crates/lore-vault/src/
   import/               导入：headings/（标题的行级解析与扫描）、book/（成书、分卷与拆分情况）、document.rs（导入为普通文档）、write.rs（暂存、发布与校验）、report.rs（源文件信息）、tests/
   scan.rs               书库扫描与嵌套 / 异常条目提示
+  image.rs              书库内文档插图的路径、格式与读取大小限制
   mutation.rs           VaultMutation 统一提交入口、回执、锁与来源范围
   ops.rs                新建 / 改名 / 删除与提交前检查；source.rs 来源快照与令牌
   selection.rs          界面树条目 → SourceSelection 的校验
@@ -58,21 +59,30 @@ packages/kernel/src/
   loader/               Mod 加载（URL import、注册脚本执行 / 串行队列、导出规范化）与 Blob 执行器
   documents/            文档状态与持久化协调：store.ts（宿主文件访问的类型）、open-document.ts（单个打开的文档）、recovery-log.ts（恢复日志）、service.ts（标签会话与退出前保存）
     __tests__/          文档行为测试与 fixtures
-  __tests__/            内核其余单元测试与 fixtures
+  __tests__/            Mod 生命周期、注册脚本、编辑器服务等测试，fixtures/ 提供共用内核
 packages/editor-kernel/src/
-  core.ts               单一视图、每文档编辑状态、组字同步与标签切换
-  composition-events.ts DOM 与 EditContext 的组字事件监听与释放
-  viewport.ts           初始光标、滚动快照与视口恢复判断
-  chapter.ts / decorations.ts  章节语法与装饰聚合
-  __tests__/            单元测试
+  core.ts               单个视图、每文档的状态与标签切换
+  configuration.ts      按文档类型装配扩展，校验 Mod 配置
+  composition/          DOM 与 EditContext 事件、组字会话、撤销历史
+  layout.ts / viewport.ts  排版变量、光标跟随、滚动定位与恢复判断
+  presentation.ts       编辑、源码、只读阅读与进度
+  chapter.ts / syntax.ts  章节排版与逐行语法
+  document/             普通 Markdown 的语法树遍历、显示范围与主题
+    links.ts / references.ts  链接解析与引用索引
+    table.ts / widgets.ts     表格编辑与行内控件
+  formatting.ts         选区强调与语法保护
+  decorations.ts        内置与 Mod 装饰聚合、组字保护
+  __tests__/            行为测试与编辑器 fixtures
 packages/ui/src/
   components/           外壳、对话框与 EditorMount 等组件
     desktop/            桌面顶栏、侧栏、标签、路径栏、工具轨与状态栏
     mobile/             移动端页面视图、列表行、编辑栏与底部 sheet
     ui/                 自建基础组件（UiIcon / UiButton / UiIconButton / UiMenu / UiSheet / PaneSeparator）
-  styles/               主题 token 与 base / ui / desktop / mobile 样式
+  styles/               主题与公用组件、桌面外壳、移动外壳与书库、编辑器工具栏、排版面板
   workbench/            工作台装配、桌面布局、移动导航、共享条目操作与弹窗
+    useEditorPresentation.ts  两端共用的模式切换与切换文件后的模式选择
     vault/              书库接入、刷新、会话、存储适配、来源确认、写入与未决操作核对
+      images.ts         插图的并发读取、缓存与按路径刷新
   __tests__/            运行时单元测试
 packages/host/src/
   bridge.ts             Tauri 宿主桥、打开帧解码与命令边界
@@ -81,4 +91,6 @@ packages/host/src/
   generated/            ts-rs 生成类型（不手改）
 mods/<name>/src/        官方 Mod 源码
   __tests__/            单元测试
+e2e/                    按行为拆分的端到端场景，通用操作放 helpers.ts
+  fixtures/             tauri/ 模拟宿主、window.d.ts 测试窗口类型、编辑器样稿与书库恢复操作
 ```

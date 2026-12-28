@@ -4,6 +4,8 @@ import { Decoration, EditorView } from "@codemirror/view";
 import type { EditorDecorationContext } from "@loreapp/mod-api";
 
 import { parseChapterLine, type HeadingKind, type InlineKind } from "./syntax";
+import { editorReadOnly } from "./presentation";
+import { foldInlineMarker } from "./decorations";
 
 function headingLineDecoration(kind: HeadingKind): Decoration {
   const className =
@@ -18,7 +20,7 @@ function markDecoration(kind: InlineKind): Decoration {
 
 function selectionTouches(view: EditorView["state"], from: number, to: number): boolean {
   for (const range of view.selection.ranges) {
-    if (range.from <= to && range.to >= from) {
+    if (range.empty ? range.from <= to && range.to >= from : range.from < to && range.to > from) {
       return true;
     }
   }
@@ -34,6 +36,7 @@ export function chapterSyntaxProvider({ view }: EditorDecorationContext): Range<
   const ranges: Range<Decoration>[] = [];
   const { doc } = view.state;
   const seenLines = new Set<number>();
+  const reading = editorReadOnly(view.state);
 
   for (const visible of view.visibleRanges) {
     let lineNumber = doc.lineAt(visible.from).number;
@@ -53,14 +56,16 @@ export function chapterSyntaxProvider({ view }: EditorDecorationContext): Range<
           const trailing = doc.length > 0 && line.from === doc.length;
           const className = trailing ? "cm-chapter-trailing" : "cm-chapter-empty";
           ranges.push(Decoration.line({ class: className }).range(line.from));
+        } else {
+          ranges.push(Decoration.line({ class: "cm-chapter-body" }).range(line.from));
         }
         for (const marker of parsed.markers) {
-          if (selectionTouches(view.state, marker.from, marker.to)) {
+          if (!reading && selectionTouches(view.state, marker.from, marker.to)) {
             ranges.push(
               Decoration.mark({ class: "cm-syntax-marker" }).range(marker.from, marker.to),
             );
           } else {
-            ranges.push(Decoration.replace({}).range(marker.from, marker.to));
+            foldInlineMarker(ranges, marker.from, marker.to);
           }
         }
         for (const mark of parsed.marks) {
@@ -74,36 +79,24 @@ export function chapterSyntaxProvider({ view }: EditorDecorationContext): Range<
   return ranges;
 }
 
-const BODY_LINE =
-  ".cm-line:not(.cm-chapter-title):not(.cm-chapter-h2):not(.cm-chapter-h3):not(.cm-chapter-empty):not(.cm-chapter-trailing)";
+const BODY_LINE = ".cm-line.cm-chapter-body";
 const BODY_GRID = `${BODY_LINE}::before`;
 
 /** Writing-view theme. Typography is driven by CSS variables so it can be re-laid-out without touching CodeMirror. */
 export const chapterExtensions: Extension = EditorView.theme({
-  "&": {
-    height: "100%",
-    fontSize: "var(--lore-editor-font-size, 18px)",
-    color: "var(--lore-fg, #191c1e)",
-    backgroundColor: "transparent",
-  },
-  "&.cm-focused": { outline: "none" },
+  "&": { fontSize: "var(--lore-editor-font-size, 18px)" },
   ".cm-scroller": {
     fontFamily: 'var(--lore-editor-font, "LXGW WenKai", "Kaiti SC", "STKaiti", "Songti SC", serif)',
     lineHeight: "var(--lore-editor-line-height, 1.55)",
     letterSpacing: "var(--lore-editor-letter-spacing, 0.2px)",
-    overflow: "auto",
-    overscrollBehavior: "contain",
   },
   ".cm-content": {
     // The configured width is the net text measure; horizontal padding sits outside it.
     maxWidth:
       "calc(var(--lore-editor-content-width, 800px) + 2 * var(--lore-editor-padding-inline, 52px))",
-    margin: "0 auto",
     padding: "var(--lore-editor-padding, 42px 52px 160px)",
-    caretColor: "var(--lore-caret, rgba(25, 28, 30, 0.82))",
   },
   ".cm-line": {
-    padding: "0",
     position: "relative",
     isolation: "isolate",
   },
@@ -122,16 +115,20 @@ export const chapterExtensions: Extension = EditorView.theme({
   [BODY_GRID]: {
     content: '""',
     position: "absolute",
-    top: "0",
+    // A rounded-up box must not show the previous repeat at its top.
+    top: "0.5lh",
     right: "0",
-    // Exclude the paragraph gap: each rule belongs to one wrapped text line.
-    bottom: "var(--lore-editor-paragraph-spacing, 1.1em)",
+    // The extra pixel keeps the entire anti-aliased edge inside the paint box.
+    bottom: "calc(var(--lore-editor-paragraph-spacing, 1.1em) - 1px)",
     left: "0",
     zIndex: "-1",
     pointerEvents: "none",
     opacity: "var(--lore-editor-grid-opacity, 0.55)",
+    // WebKit can skip a hard 1px stop at fractional line heights. A solid
+    // half-pixel core and two half-pixel ramps cover one CSS pixel in total.
+    // Anchor the repeat to the last baseline, excluding paragraph spacing.
     backgroundImage:
-      "repeating-linear-gradient(to bottom, transparent 0 calc(var(--lore-editor-line-height-px, 27.9px) - 1px), var(--lore-editor-grid-color, rgba(25, 28, 30, 0.2)) calc(var(--lore-editor-line-height-px, 27.9px) - 1px) var(--lore-editor-line-height-px, 27.9px))",
+      "repeating-linear-gradient(to top, transparent 0 0.75px, var(--lore-editor-grid-color, rgba(25, 28, 30, 0.2)) 1.25px 1.75px, transparent 2.25px 1lh)",
     WebkitMaskImage:
       "var(--lore-editor-grid-mask, repeating-linear-gradient(to right, #000 0 4px, transparent 4px 8px))",
     maskImage:
@@ -156,19 +153,7 @@ export const chapterExtensions: Extension = EditorView.theme({
     lineHeight: "1.35",
     paddingBottom: "0.5em",
   },
-  ".cm-syntax-marker": {
-    color: "var(--lore-muted, #9ca3af)",
-    fontWeight: "400",
-    fontStyle: "normal",
-  },
   ".cm-strong": { fontWeight: "700" },
   ".cm-em": { fontStyle: "italic" },
   ".cm-strong-em": { fontWeight: "700", fontStyle: "italic" },
-  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":
-    {
-      backgroundColor: "var(--lore-selection, rgba(124, 58, 237, 0.18))",
-    },
-  ".cm-cursor, .cm-dropCursor": {
-    borderLeftColor: "var(--lore-caret, rgba(25, 28, 30, 0.82))",
-  },
 });

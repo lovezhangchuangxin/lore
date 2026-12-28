@@ -113,7 +113,13 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
     },
   });
   declarePublicSlots(kernel);
+  let workbench: WorkbenchRuntime["workbench"] | undefined;
   const editorCore = createEditorCore({
+    resources: {
+      readImage: (path, needed) => workbench?.readImage(path, needed) ?? Promise.resolve(null),
+      imageRevision: (path) => workbench?.imageRevision(path) ?? 0,
+      openDocument: (path) => workbench?.openLinkedDocument(path),
+    },
     // Keystrokes stay inside CodeMirror; only the resulting text reaches the kernel.
     onDocumentChange: (id, text) => kernel.documents.updateContent(id, text),
   });
@@ -136,7 +142,6 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
   });
 
   const typography = createTypographyStore(editorCore);
-  let workbench: WorkbenchRuntime["workbench"] | undefined;
   let disposed = false;
   let disposePromise: Promise<void> | null = null;
   return {

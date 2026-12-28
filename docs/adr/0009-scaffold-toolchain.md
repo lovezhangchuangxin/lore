@@ -2,16 +2,16 @@
 
 ## 背景
 
-`architecture/monorepo.md` 的搭建顺序第 1–3 步要落地根配置、`apps/app` 和最小流程，其中多项工具链留了“或 / 待定”：库构建、lint、schema、Rust → TS 类型生成、Markdown 解析器。项目规则是依赖优先取最新稳定版，只有在实际不兼容时才降级，并把版本固定进仓库。
+搭建根配置、`apps/app` 和最小编辑流程时，需要选定库构建、lint、schema、Rust → TS 类型生成工具与 Markdown 解析器。项目规则是依赖优先取最新稳定版，只有在实际不兼容时才降级，并把版本固定进仓库。
 
-搭建脚手架时（2026-12-22）对候选做了兼容性验证，结果如下。
+以下记录搭建时的兼容性验证和选型理由。当前依赖和工具版本以[仓库配置](../architecture/monorepo.md#工具链)为准。
 
 ## 决定
 
 ### 1. 版本策略与唯一降级：TypeScript 6.0.3
 
-- 依赖默认取 npm / crates.io 最新稳定版，并在 `pnpm-workspace.yaml` 的 `catalog` 中集中固定。
-- **TypeScript 取 6.0.3，不取最新的 7.1.2**：
+- 前端依赖集中在 `pnpm-workspace.yaml` 的 `catalog`，Rust 依赖集中在工作区 `Cargo.toml`。
+- **TypeScript 选用 6.0.3**。选型时验证了以下兼容性限制。
   - `vue-tsc@3.4.4` + `typescript@7.1.2` 实测 `vue-tsc --noEmit` 崩溃：`ERR_PACKAGE_PATH_NOT_EXPORTED`（`typescript` 7 不再导出 `./lib/tsc`）；`vue-tsc@3.4.4` + `typescript@6.0.3` 实测通过。
   - `typescript-eslint@8.77.0` 的 peer 范围是 `typescript >=4.8.4 <6.1.0`，同样不支持 TS 7。
   - Vue Language Tools v4（基于 TS 7 content mapper）仍是 `4.0.0-alpha`，不采用。
@@ -25,20 +25,19 @@
 | 框架              | Vue + `@vitejs/plugin-vue` + `vue-tsc`                            | 3.5.48 / 6.1.2 / 3.4.4          | 与 TS 6.0.3 组合实测通过                                                                                                                                         |
 | 应用构建          | Vite                                                              | 8.4.5                           | Rolldown 内核；构建 target 对齐 WebView 基线（Chrome 119 / Safari 17.4）                                                                                         |
 | 库 / Mod 构建     | **tsdown**                                                        | 0.23.11                         | 基于 Rolldown，和 Vite 8 同内核；支持 `keepNames`、sourcemap、external，符合 ADR-0008 的 Mod 构建预设。不选 tsup（esbuild 内核不同、`keepNames` 需另验）         |
-| 测试              | Vitest + happy-dom + `@vue/test-utils` + Playwright               | 5.1.2 / 21.0.4 / 2.6.0 / 1.66.1 | 单测与组件测试用 Vitest；浏览器级端到端用 Playwright；`@vue/test-utils` 已定版，组件测试接入时启用                                                               |
+| 测试              | Vitest + happy-dom + `@vue/test-utils` + Playwright               | 5.1.2 / 21.0.4 / 2.6.0 / 1.66.1 | Vitest 运行单元测试和 Vue 组件测试，Playwright 运行浏览器端到端测试                                                                                              |
 | 检查 / 格式化     | **oxlint + oxfmt**                                                | 1.99.0 / 0.84.0                 | 项目决定。注意：oxlint 对 `.vue` 只能解析 `<script>`，模板级规则尚不完整，后续跟上游进展补强                                                                     |
 | 依赖边界          | dependency-cruiser + `scripts/check-rust-deps.mjs`                | 18.9.1                          | 强制 `monorepo.md` 的依赖规则：只有 `host` 引用 Tauri、`editor-kernel` 不依赖 Vue / host；Rust 侧用 `cargo metadata` 禁止 `crates/*` 依赖 Tauri                  |
 | Schema            | **Zod**                                                           | 4.6.7                           | 内置 `z.toJSONSchema()`、支持 Standard Schema V1，生成 Mod 清单 / 整合包 / slot 的 JSON Schema 最省事。Valibot 1.6.0 体积更小，但 JSON Schema 需要额外包，暂不选 |
-| Markdown / 编辑器 | `@lezer/markdown`、`@codemirror/lang-markdown`、CodeMirror 6 各包 | 1.8.3 / 6.5.3 / 6.x             | GFM 扩展内置。`@codemirror/view` 通过 `pnpm-workspace.yaml` 的 `overrides` 固定为 6.44.4，避免多个 CM6 实例（`@codemirror/commands` 默认会解析到另一份）         |
+| Markdown / 编辑器 | `@lezer/markdown`、`@codemirror/lang-markdown`、CodeMirror 6 各包 | 1.8.3 / 6.5.3 / 6.x             | GFM 扩展内置。`@codemirror/view` 通过 `pnpm-workspace.yaml` 的 `overrides` 固定为 6.44.5，避免多个 CM6 实例（`@codemirror/commands` 默认会解析到另一份）         |
 
 ### 3. Tauri 与 Rust
 
-- Tauri 取 2.x 稳定线的 `tauri@2.13.1`、`tauri-build@2.8.1`、`@tauri-apps/cli@2.13.1`、`@tauri-apps/api@2.13.0`；Tauri 3 仍是 alpha，不采用。
-- 本阶段插件：`tauri-plugin-dialog@2.9.0`、`tauri-plugin-log@2.10.2`、`tauri-plugin-single-instance@2.5.5`（仅桌面目标）。插件 JS 包同样只允许在 `@loreapp/host` 引用。
+- 使用 Tauri 2。对话框、文件系统和日志插件由应用装配，桌面额外启用单实例插件。Tauri 的 JS 接口只能通过 `@loreapp/host` 调用。
 - Rust 使用稳定版 1.98.1（`rust-toolchain.toml` 用 `stable` 频道并固定组件 / Android targets，`Cargo.toml` 的 `rust-version = 1.98.1` 提供下限），edition 2024。
 - **Rust → TS 用 ts-rs 12.0.1**：稳定版，生成纯类型到 `packages/host/src/generated/`，`HostBridge` 手写 invoke 包装。不选 tauri-specta：1.0.2 是 2023 年的旧版本，当前维护线 `2.0.0-rc.30` / `specta 2.0.0-rc.29` 仍是 RC，会引入第二个 RC 依赖（Cordis 已是必要的 RC）。
 - 文本处理：`encoding_rs@0.8.44` + `chardetng@1.0.0`；原子写用标准库临时文件 + 重命名；哈希 `sha2@0.11.3`。
-- 后续按需接入：`rusqlite@0.44.0`（bundled + FTS5）、`notify@9.0.1`、`tokio@1.55.0`。
+- `lore-vault` 已接入 `notify` 做桌面文件监听。SQLite 索引与全文搜索仍在规划中。
 
 ### 4. 目录与命令
 
@@ -54,7 +53,7 @@
 
 ## 后果
 
-- 好处：已接入的工具链都有当日实测版本（仅写入 catalog、尚未接入的 tsdown、Zod、`@lezer/*`、`@vue/test-utils` 在接入时再实测）；`pnpm check` 一条命令覆盖主要门禁；类型从 Rust 单向生成到 host，减少手写偏差。
+- `pnpm check` 覆盖主要门禁。接口类型从 Rust 单向生成到 host，减少手写偏差。
 - 代价：TypeScript 暂时落后一个大版本，需要等 Vue 工具链支持 TS 7 后补一次升级；oxlint 对 Vue 模板的规则覆盖不足，模板问题主要靠 `vue-tsc` 与测试兜底；tsdown 仍是 0.x，需要精确锁版本。
 
 ## 备选方案与否决理由
@@ -72,7 +71,7 @@
 
 - Vue Language Tools v4 / `vue-tsc` 稳定支持 TypeScript 7 后：单独提 PR 升级 TypeScript，并跑输入法、性能与全量 `pnpm check`。
 - oxlint 的 Vue 模板规则支持成熟，或现有 oxlint + `vue-tsc` 漏检导致问题时：重评 lint 规则集或引入补充检查。
-- `@codemirror/*` 包之间不再出现重复实例时：移除 `overrides`。
+- 确认依赖树不会再引入重复的 CodeMirror View 实例后，再考虑移除 `overrides`。升级需核对[旧 Android WebView 提交时序](../development/spikes/2026-12-28-editor-experience.md#复查边界)。
 - Cordis 发布稳定版或 ts-rs / tsdown 出现不兼容升级时：按现有 ADR-0008 与本文规则单独提 PR。
 
 ## 参考

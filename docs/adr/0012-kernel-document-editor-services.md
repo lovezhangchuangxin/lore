@@ -2,9 +2,8 @@
 
 ## 背景
 
-- 标签、脏状态、自动保存、编码转换确认和冲突处理都写在界面层：`@loreapp/ui` 的 `useWorkbench` 是一个 650 行的 Vue composable。Mod 读不到文档，字数 Mod 的数字是外壳当 slot 属性传进去的；后续的新建、恢复日志、快照、文档视图都要改这段逻辑。
-- `ChapterEditor.vue` 直接创建 `EditorView`，并带 `:key="tab.id"`，每次切标签都销毁重建，撤销历史和滚动位置丢失（违反 EP-25）；Mod 没有扩展编辑器的入口。
-- 保存冲突后“重试”仍带着旧的 mtime，必然再次冲突，唯一出口是放弃本地修改。
+最初的工作台把标签、保存和冲突处理放在一个 Vue 组件逻辑里。切标签会销毁编辑器状态，Mod 依赖界面传入字数，保存冲突也只有放弃修改这一条出路。需要让界面和 Mod 共用一份文档状态，并保留各文档的编辑历史。
+
 - 依赖规则（[monorepo.md](../architecture/monorepo.md)）：`kernel` 不引用 host / ui / Vue，`editor-kernel` 不依赖 Vue / host / Cordis，官方 Mod 只用 `mod-api` 和共享模块。CodeMirror 的 `@codemirror/state|view` 已在共享模块表里（ADR-0011）。
 
 ## 决定
@@ -38,23 +37,24 @@
 ### 4. 单视图 + 每文档 `EditorState`
 
 - `EditorCore` 只持有一个 `EditorView`；每个打开的文档保留自己的 `EditorState`，撤销历史是 state 字段，所以随文档保留。
-- 切走时保存 `scrollSnapshot()` 和精确像素偏移，切回后先用快照定位；只有视口尺寸未变化且排版版本号未变化时在下一帧恢复精确偏移，旋转、键盘尺寸变化或排版实际应用后以快照按行定位；排版版本号在 CSS 变量写入视图时递增，组字期间被延后的修改不会提前标记。视图有焦点或正在组字时切标签销毁重建视图，否则用 `view.setState()`：CodeMirror 6.44.4 的 `setState` 对进行中的组字没有保护，且 Android / 百度输入法会把未提交的拼音留在 WebView 的 `InputConnection` 里而不发 DOM 组字事件，重建视图才能拿到干净的输入连接（首轮 IME-10 与真机回归验证通过）。
-- 首次显示或重新挂载的文档没有滚动快照：新视图从顶部开始，长章节若光标在视口外，把光标移到首个正文行，保证首次打开时光标可见、可直接输入。
-- 组字用 `compositionstart` / `compositionend` 跟踪；组字中的 preedit 不向内核上报。失焦、切标签、关闭章节、进入阅读模式或卸载时丢弃未提交的 preedit 并恢复组字前状态，重建成干净视图后不保存任何半截拼音。`compositionend` 后在下一帧才到内核的已提交文本，会在退出 flush 前由 `flushPendingChanges()` 等待同步；组字中的 preedit 仍不上报也不保存。
+- 切走或卸载时保存 `scrollSnapshot()` 和像素偏移，切回或重挂时按行恢复。只有视口和排版版本未变时才校正小幅像素偏差。排版版本在 CSS 变量实际应用时递增。
+- 首次显示没有滚动快照，从顶部开始。若文末光标不可见，定位到首段正文。已有快照的标签只在视图无焦点、无组字且可编辑性一致时用 `view.setState()`，其余情况重建视图。这样既不会沿用旧滚动偏移，也能断开 Android 上仍缓存拼音的输入连接。
+- `composition/` 同时处理 DOM 与 `EditContext` 事件。组字期间保留已提交状态，只向内核发布确认后的文字。失焦、切标签、进入只读或卸载时丢弃未提交的拼音。取消替换要恢复原选区与撤销历史。
+- 兼容只发 `input` 的 WebKit 和延迟提交的 Android WebView。能确认的内容立即同步，延迟的变更复核后去重。退出前先用 `flushPendingChanges()` 等待同步，详见[编辑器回归](../development/spikes/2026-12-28-editor-experience.md)。
 
 ### 5. 装饰聚合
 
-- 章节语法插件泛化为一个聚合 ViewPlugin：按 `order` 依次调用所有装饰来源（只对可见行），合并成一份 `DecorationSet`。章节语法是第一个内置来源。
-- 组字期间只把已有装饰映射过变更、不重建，`compositionend` 后强制重建；这条逻辑保持不变，是 CodeMirror 源码校验的方式（装饰偏移过期会让组字文本与文档对不上）。
+- 单一 ViewPlugin 按 `order` 汇合可见范围内的装饰。内置来源按 `kind` 选择章节或普通文档，源码模式关闭排版装饰。
+- 组字期间仅将已有装饰映射到新位置，确认或取消后再重建，避免装饰偏移与预编辑文本错位。
 - 某个来源抛错或返回不合法的值时跳过它并按归属 Mod 上报（同一文档上的同一失败只报一次），不影响其他来源和宿主流程；不合法的值包括不是宿主 CodeMirror 的 `Decoration` 和超出文档范围的范围。CodeMirror 会停用抛错的插件，聚合插件因此对每个来源单独隔离。依赖外部状态的装饰由 Mod 调用 `invalidateDecorations()` 触发重建。
 
 ### 6. 公开 slot 只传身份
 
 `statusbar.items` 和 `app.panels` 的属性只保留 `shell` 和 `tabId`；字数、保存状态等文档数据由 Mod 通过 `ctx.documents` 读取。在冻结契约前去掉外壳直传数据的做法，避免两套数据通路。
 
-### 7. 保存冲突的两个出口
+### 7. 保存冲突与另存
 
-本地保存的 IPC 必须明确提交完整基线或选择覆盖，并校验文件身份；受检基线包括 mtime 和原始字节哈希。普通保存发现文件变化就保留编辑并报告冲突。用户可选择“覆盖磁盘”或“加载磁盘版本”。覆盖可以重建父目录仍在的文件。改章节标题使用相同的受检提交，无法借缺失参数跳过检查。完整回执规则见 [ADR-0017](0017-vault-mutation-evidence-and-draft-safety.md)，数据安全背景见 [ADR-0013](0013-data-safety-recovery-watch-conflict.md)。
+本地保存必须提交完整基线（mtime 和原始字节哈希）或显式选择覆盖，两者都校验文件身份。冲突时保留本地编辑，可覆盖磁盘或加载磁盘版本。父目录仍在时可以覆盖重建文件。使用本地恢复记录的书库还可另存为新文档，原冲突与草稿保留。改章节标题使用受检提交。完整规则见 [ADR-0017](0017-vault-mutation-evidence-and-draft-safety.md) 和 [ADR-0013](0013-data-safety-recovery-watch-conflict.md)。
 
 ## 理由
 
@@ -67,7 +67,7 @@
 ## 后果
 
 - 好处：切标签保留撤销记录和滚动位置；冲突不再只有放弃；Mod 可以读取文档、扩展编辑器；会话恢复有了唯一的落点。
-- 代价：`useWorkbench` 与编辑器挂载组件需要重写；`EditorApi` 一旦有第三方 Mod 使用就难以改动；`setState` 会重建所有 ViewPlugin，插件不能在实例上保存需要跨标签保留的状态。
+- 代价包括维护 `EditorApi` 的公开契约，以及处理 `setState` 重建 ViewPlugin 的开销。跨标签保留的状态不能只放在插件实例上。
 
 ## 备选方案与否决理由
 
@@ -83,7 +83,7 @@
 
 - CodeMirror 提供带组字保护的视图切换，或 `setState` 的插件重建成为可度量的性能问题。
 - 出现多个编辑器同时可见的布局（分屏、对照预览），单视图模型不再够用。
-- 普通文档视图接入时发现 `kind` 过滤不足以隔离两套配置。
+- 章节与普通文档新增配置，`kind` 过滤无法隔离两套扩展。
 - 自动化网关（ADR-0005）要求 `documents` 提供事务级接口。
 
 ## 参考

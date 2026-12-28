@@ -52,13 +52,7 @@ export async function interceptNextReply(
 ) {
   await page.evaluate(
     ({ name, hold, drop }) => {
-      const host = (
-        window as unknown as {
-          __TAURI_INTERNALS__: {
-            invoke(cmd: string, args: Record<string, unknown>): Promise<unknown>;
-          };
-        }
-      ).__TAURI_INTERNALS__;
+      const host = window.__TAURI_INTERNALS__;
       const invoke = host.invoke.bind(host);
       const released = hold
         ? new Promise<void>((resolve) =>

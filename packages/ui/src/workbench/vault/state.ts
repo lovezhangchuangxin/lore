@@ -8,6 +8,7 @@ import type {
   PendingRename,
 } from "@loreapp/host";
 
+import { createVaultImages } from "./images";
 import { bookChapterCount, manuscriptPath, mapPath, pathAffected, treeAncestors } from "../tree";
 
 /** Each attachment has its own identity, even on a same-path reopen. */
@@ -25,6 +26,7 @@ export interface PathChange {
 /** Shared shell state. Only the lifecycle attaches a vault or clears its UI. */
 export function createVaultState() {
   const current = shallowRef<AttachedVault | null>(null);
+  const images = createVaultImages(() => current.value);
   const tree = shallowRef<VaultTree | null>(null);
   const expanded = ref(new Map<string, boolean>());
   const errorMessage = ref<string | null>(null);
@@ -43,6 +45,7 @@ export function createVaultState() {
     needsReview.value = null;
     reviewToken.value = null;
     current.value = null;
+    images.invalidate();
     tree.value = null;
     expanded.value.clear();
     errorMessage.value = null;
@@ -104,6 +107,7 @@ export function createVaultState() {
 
   return {
     current,
+    images,
     vaultPath: computed(() => current.value?.path ?? null),
     tree,
     loading: ref(false),

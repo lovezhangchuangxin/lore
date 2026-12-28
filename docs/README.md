@@ -30,4 +30,4 @@
 
 ## 当前阶段
 
-Phase 1：Mod 运行时与界面骨架，已扩展到基础书库、文档编辑与数据安全。进度、下一步和各目录的待写文档见 [development/README.md](development/README.md) 与各目录的 `README.md`。
+项目处于 pre-alpha 阶段。试用请先看[书库与文件操作](product/features/library.md)、[写作与阅读](product/features/editor.md)和[普通文档](product/features/documents.md)。功能进度、待办和验证记录见[开发索引](development/README.md)。

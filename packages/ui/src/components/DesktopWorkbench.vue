@@ -23,9 +23,11 @@ import { PANE_METRICS } from "../workbench/layout";
 import { useChapterTypography } from "../workbench/useChapterTypography";
 import { useEntryActions } from "../workbench/useEntryActions";
 import { usePaneLayout } from "../workbench/usePaneLayout";
+import { useEditorPresentation } from "../workbench/useEditorPresentation";
 import { useWorkbench } from "../workbench/useWorkbench";
 
 const workbench = useWorkbench();
+const { mode } = useEditorPresentation(workbench);
 const {
   errorMessage,
   vaultPath,
@@ -288,14 +290,19 @@ onBeforeUnmount(() => {
             @activate="activateTab"
             @close="closeTab"
           />
-          <DocumentContextBar v-if="activeTab" :path="activeTab.id" :kind="activeTab.kind" />
+          <DocumentContextBar
+            v-if="activeTab"
+            v-model:mode="mode"
+            :path="activeTab.id"
+            :kind="activeTab.kind"
+          />
           <div
             id="lore-editor-panel"
             class="lore-editor-area"
             role="tabpanel"
             :aria-label="activeTab?.title ?? '编辑区'"
           >
-            <EditorMount v-if="activeTab" :active-id="activeTab.id" />
+            <EditorMount v-if="activeTab" :mode="mode" :active-id="activeTab.id" />
             <div v-else class="lore-placeholder">
               <span class="lore-placeholder-tile" aria-hidden="true">
                 <UiIcon name="book-open" :size="28" />

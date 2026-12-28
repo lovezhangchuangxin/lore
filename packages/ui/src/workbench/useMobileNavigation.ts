@@ -3,7 +3,7 @@ import { computed, ref, shallowRef, watch } from "vue";
 import type { BookSummary, ChapterSummary, DocumentSummary, DirectorySummary } from "@loreapp/host";
 
 import { getWorkbenchRuntime, type WorkbenchRuntime } from "../runtime";
-import { parseReadBlocks } from "./read-blocks";
+import { useEditorPresentation } from "./useEditorPresentation";
 import { bookChapters, findBookForPath, findDirectory, mapPath, pathAffected } from "./tree";
 import type { PathChange } from "./useWorkbench";
 
@@ -12,32 +12,21 @@ export type MobileScreen =
   | { readonly name: "book"; readonly bookRelPath: string }
   | { readonly name: "folder"; readonly folderRelPath: string }
   | { readonly name: "chapter" }
-  | { readonly name: "document"; readonly docRelPath: string };
+  | { readonly name: "document"; readonly docRelPath: string; readonly returnToReading?: boolean };
 
 /**
  * Mobile stack navigation. Desktop keeps its three-pane workspace, while the
  * phone shell moves through library → book/folder/chapter/document pages.
  */
 export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
-  const {
-    busy,
-    tree,
-    pathChange,
-    activeId,
-    activeTab,
-    tabs,
-    contentRevision,
-    docFor,
-    lastCreatedPath,
-  } = workbench;
+  const { busy, tree, pathChange, activeId, activeTab, tabs, lastCreatedPath } = workbench;
   const runtime = getWorkbenchRuntime();
 
   const routeStack = ref<MobileScreen[]>([{ name: "library" }]);
   const appliedPathChange = shallowRef<PathChange | null>(null);
   const bookRelPath = ref<string | null>(null);
   const bookSection = ref<"manuscript" | "materials">("manuscript");
-  const readMode = ref(false);
-  const readRevision = ref(0);
+  const { mode, readMode } = useEditorPresentation(workbench);
   const tocOpen = ref(false);
   const tocSection = ref<"toc" | "open">("toc");
   const openTabsOpen = ref(false);
@@ -57,13 +46,6 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
   const flatChapters = computed<ChapterSummary[]>(() => {
     const book = selectedBook.value;
     return book ? bookChapters(book) : [];
-  });
-  const readBlocks = computed(() => {
-    if (!readMode.value) return [];
-    void contentRevision.value;
-    void readRevision.value;
-    const id = activeTab.value?.id;
-    return parseReadBlocks(id ? docFor(id) : "");
   });
 
   function hideKeyboard(): void {
@@ -89,9 +71,28 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
     routeStack.value = stack.length === 0 ? [route] : [...stack.slice(0, -1), route];
   }
 
+  const fromDocument = computed(() => routeStack.value.at(-2)?.name === "document");
+
   function goBack(): void {
-    routeStack.value =
-      routeStack.value.length > 1 ? routeStack.value.slice(0, -1) : [{ name: "library" }];
+    const stack = routeStack.value.slice(0, -1);
+    // A linked source may have been closed or removed since navigation.
+    while (stack.length) {
+      const previous = stack.at(-1);
+      if (previous?.name !== "document") break;
+      if (
+        previous.docRelPath !== activeId.value &&
+        tabs.value.some((tab) => tab.id === previous.docRelPath)
+      ) {
+        // Editing a link target does not change how the source was opened.
+        hideKeyboard();
+        mode.value = previous.returnToReading ? "reading" : "formatted";
+        runtime.editorCore.setPresentation(mode.value);
+        workbench.activateTab(previous.docRelPath);
+        break;
+      }
+      stack.pop();
+    }
+    routeStack.value = stack.length ? stack : [{ name: "library" }];
   }
 
   function syncBookFromChapter(id: string): void {
@@ -119,7 +120,7 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
         if (!pathAffected(route.docRelPath, change.from)) return route;
         return change.to === null
           ? null
-          : { name: "document", docRelPath: mapPath(route.docRelPath, change.from, change.to) };
+          : { ...route, docRelPath: mapPath(route.docRelPath, change.from, change.to) };
       }
       if (
         route.name === "chapter" &&
@@ -145,7 +146,6 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
     bookRelPath.value = null;
     appliedPathChange.value = null;
     bookSection.value = "manuscript";
-    readMode.value = false;
     tocOpen.value = openTabsOpen.value = typographyOpen.value = false;
   });
 
@@ -166,6 +166,18 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
         if (current.name === "chapter" || current.name === "document") {
           routeStack.value = [{ name: "library" }];
         }
+        return;
+      }
+      if (
+        current.name === "document" &&
+        current.docRelPath !== id &&
+        workbench.isFollowingLink(current.docRelPath, id)
+      ) {
+        replaceScreen({ ...current, returnToReading: readMode.value });
+        if (kind === "chapter") {
+          syncBookFromChapter(id);
+          navigate({ name: "chapter" });
+        } else navigate({ name: "document", docRelPath: id });
         return;
       }
       if (current.name === "document" && kind !== "document") {
@@ -242,6 +254,11 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
   function backToBook(): void {
     hideKeyboard();
     typographyOpen.value = false;
+    if (fromDocument.value) {
+      tocOpen.value = false;
+      goBack();
+      return;
+    }
     bookSection.value = "manuscript";
     if (routeStack.value.length > 1) {
       const previous = routeStack.value[routeStack.value.length - 2];
@@ -261,11 +278,13 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
 
   function toggleReadMode(): void {
     typographyOpen.value = false;
-    readMode.value = !readMode.value;
-    if (readMode.value) {
-      hideKeyboard();
-      readRevision.value += 1;
-    }
+    if (!readMode.value) hideKeyboard();
+    mode.value = readMode.value ? "formatted" : "reading";
+  }
+
+  function toggleSourceMode(): void {
+    typographyOpen.value = false;
+    mode.value = mode.value === "source" ? "formatted" : "source";
   }
 
   function toggleToc(): void {
@@ -319,12 +338,13 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
 
   return {
     screen,
+    fromDocument,
     appliedPathChange,
     bookSection,
     selectedBook,
     selectedFolder,
     flatChapters,
-    readBlocks,
+    mode,
     readMode,
     tocOpen,
     tocSection,
@@ -342,6 +362,7 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
     backToLibrary,
     backToBook,
     toggleReadMode,
+    toggleSourceMode,
     toggleToc,
     toggleOpenTabs,
     toggleTypography,

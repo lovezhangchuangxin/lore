@@ -34,6 +34,7 @@ export interface SaveFileInput {
 export interface VaultStorage {
   readonly recovery: DraftRecords | Checkpoints;
   open(relPath: string): Promise<OpenedDocument>;
+  readImage(relPath: string): Promise<string>;
   /** Send the row the user actually saw, not a fresh read of the current path. */
   sourceToken(selection: SourceSelection, accepted: readonly SourceVersion[]): Promise<string>;
   save(input: SaveFileInput): Promise<SaveReceipt>;
@@ -111,6 +112,26 @@ export function bindStorage(
       if (!isCanonicalDigest(token))
         throw new HostError("protocol", "未能核实来源，请重新选择文件。");
       return token;
+    },
+    async readImage(relPath) {
+      requirePath(relPath);
+      const match = /\.(png|jpe?g|gif|webp)$/i.exec(relPath);
+      if (!match || relPath.includes(":"))
+        throw new HostError("unsupported-format", "不支持的图片格式。");
+      const format = match[1]!.toLowerCase().replace(/^jpg$/, "jpeg");
+      const reply = await call<ArrayBuffer | Uint8Array | number[]>("read_document_image", {
+        vaultPath,
+        relPath,
+      });
+      const bytes = reply instanceof ArrayBuffer ? reply : new Uint8Array(reply).buffer;
+      if (bytes.byteLength === 0 || bytes.byteLength > 8 * 1024 * 1024)
+        throw new HostError("unsupported-format", "图片为空或超过 8 MiB。");
+      return new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.addEventListener("load", () => resolve(String(reader.result)));
+        reader.addEventListener("error", () => reject(reader.error));
+        reader.readAsDataURL(new Blob([bytes], { type: "image/" + format }));
+      });
     },
     async open(relPath) {
       requirePath(relPath);

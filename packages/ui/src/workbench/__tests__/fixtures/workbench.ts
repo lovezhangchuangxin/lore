@@ -64,6 +64,7 @@ export function createRuntime() {
       });
     },
     flushPendingChanges,
+    invalidateDecorations: vi.fn(),
     blurContent: vi.fn(),
   };
   const runtime = { kernel, editorCore } as unknown as Pick<
@@ -167,6 +168,9 @@ export function createBridge(options: BridgeOptions = {}) {
     bindVault(vaultPath: string, vaultId: string): VaultStorage {
       const { affectedPaths, recovery } = createHostBridge().bindVault(vaultPath, vaultId);
       return {
+        readImage: async () => {
+          throw new Error("no image");
+        },
         async open(relPath) {
           const opened = await storage.open(relPath);
           if (recovery.kind === "checkpoint") opened.meta.providerIdentity = "d".repeat(64);

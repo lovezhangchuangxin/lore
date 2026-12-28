@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { useSlotSnapshot } from "@loreapp/ui-renderer-vue";
 
@@ -67,11 +67,12 @@ const navigation = useMobileNavigation(workbench);
 const { shell, librarySection } = useMobileLibraryLists(workbench, navigation);
 const {
   screen,
+  fromDocument,
   bookSection,
   selectedBook,
   selectedFolder,
   flatChapters,
-  readBlocks,
+  mode,
   readMode,
   tocOpen,
   tocSection,
@@ -89,6 +90,7 @@ const {
   backToLibrary,
   backToBook,
   toggleReadMode,
+  toggleSourceMode,
   toggleToc,
   toggleOpenTabs,
   toggleTypography,
@@ -106,7 +108,6 @@ const recoveryOpen = ref(false);
 const recoverySheet = ref<{ back(): void } | null>(null);
 const actionTarget = ref<EntryTarget | null>(null);
 const actionGroup = ref<EntryActionGroup>("all");
-const chapterViewRef = ref<InstanceType<typeof MobileChapterView> | null>(null);
 
 const {
   prompt,
@@ -196,13 +197,6 @@ watch(importReport, (report) => {
 
 function continueSelectedBook(): void {
   if (selectedBook.value) void continueBook(selectedBook.value);
-}
-
-function handleToggleRead(): void {
-  toggleReadMode();
-  if (!readMode.value) {
-    void nextTick(() => chapterViewRef.value?.focusEditor());
-  }
 }
 
 function openTarget(target: EntryTarget, group: EntryActionGroup = "all"): void {
@@ -388,12 +382,11 @@ onBeforeUnmount(() => {
 
     <MobileChapterView
       v-else-if="screen.name === 'chapter' && activeTab && activeTab.kind === 'chapter'"
-      ref="chapterViewRef"
       :tab="activeTab"
       :chapters="flatChapters"
+      :from-document="fromDocument"
       :tabs="tabs"
-      :blocks="readBlocks"
-      :read-mode="readMode"
+      :mode="mode"
       :has-panels="panelEntries.length > 0"
       :toc-open="tocOpen"
       :toc-section="tocSection"
@@ -401,7 +394,8 @@ onBeforeUnmount(() => {
       :can-save-as="recoveryKind === 'records'"
       @back="backToBook"
       @toggle-panel="togglePanelSheet"
-      @toggle-read="handleToggleRead"
+      @toggle-read="toggleReadMode"
+      @toggle-source="toggleSourceMode"
       @toggle-toc="toggleToc"
       @toggle-typography="toggleTypography"
       @close-typography="typographyOpen = false"
@@ -420,6 +414,9 @@ onBeforeUnmount(() => {
       v-else-if="screen.name === 'document' && activeTab && activeTab.kind === 'document'"
       :tab="activeTab"
       :tabs="tabs"
+      :mode="mode"
+      @toggle-read="toggleReadMode"
+      @toggle-source="toggleSourceMode"
       :open-tabs-open="openTabsOpen"
       :can-save-as="recoveryKind === 'records'"
       @back="goBack"

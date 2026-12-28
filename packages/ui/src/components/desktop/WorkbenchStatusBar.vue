@@ -5,6 +5,7 @@ import type { DocumentStatus } from "@loreapp/mod-api";
 
 import { getWorkbenchRuntime } from "../../runtime";
 import { newlineLabel, saveStateLabel } from "../../workbench/format";
+import ChapterNavigation from "../ChapterNavigation.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import type { IconName } from "../../icons";
 
@@ -45,6 +46,13 @@ const stateIcon = computed<IconName>(() => {
     <div class="lore-status-left">
       <template v-if="activeTab">
         <span class="lore-kind-badge">{{ activeTab.kind === "chapter" ? "章节" : "文档" }}</span>
+        <ChapterNavigation
+          v-if="
+            activeTab.kind === 'chapter' &&
+            !activeTab.recoveryError &&
+            activeTab.saveState !== 'error'
+          "
+        />
         <span v-if="activeTab.needsNormalization" class="lore-status-badge">
           <template v-if="activeTab.lossy">有损解码 · </template>
           {{ activeTab.encoding }} / {{ newlineLabel(activeTab.newline) }} · 首次保存将转为 UTF-8 /

@@ -110,7 +110,7 @@ export function createDisk({
     deviceId: "mock-device",
     deviceName: "测试电脑",
   };
-  (window as unknown as { __loreMock: MockState }).__loreMock = state;
+  window.__loreMock = state;
   // Simulated writes outlive the WebView. A reload after saving must not
   // silently reset the file version and make a retained draft match again.
   const diskKey = "__loreMockDisk";

@@ -27,7 +27,7 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"  
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 ```
 
-- `NDK_HOME` 是 Tauri 的命令行期望的变量名（不是 `ANDROID_NDK_HOME`）。
+- Tauri 读取 `NDK_HOME`。并存多个版本时指定单个目录，用 `test -f "$NDK_HOME/source.properties"` 核对。
 - Rust Android targets 已由 `rust-toolchain.toml` 声明；如果缺失，执行 `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`。
 - 真机开启开发者选项和 USB 调试，`adb devices` 能看到设备。
 - Android 生成工程已随仓库提交（`apps/app/src-tauri/gen/android/`），无需先 init；只有该目录缺失时才运行 `pnpm --filter @loreapp/app tauri android init --ci`。
@@ -100,23 +100,31 @@ oxlint 的 warning 按失败处理：`pnpm lint` 和 pre-commit 里的 oxlint �
 
 debug 构建（`pnpm dev`、`pnpm test:rust`）把第三方依赖以 opt-level 2 编译，见工作区 `Cargo.toml` 的 `[profile.dev.package."*"]`；本仓库的 crate 仍不优化。所以更新依赖或更换目标后的第一次构建要重编全部依赖，会慢几分钟。
 
-## 5. 当前脚手架包含什么
+## 5. 从哪里开始改
 
-- `apps/app`：Tauri 2 + Vue 3 + Vite 壳；命令包括 `scan_vault`、`open_file`（二进制帧，含 `kind`）、`save_file`（显式 `checked` / `overwrite` 与文件身份核对）、`mutate_vault`（`VaultMutation`：新建书 / 卷 / 章 / 目录 / 文档、导入、改名、改标题、删除、另存草稿、删除草稿）、`source_token`、`read_recovery` / `write_recovery` / `clear_recovery`、`pending_rename` / `reconcile_rename`、`list_drafts` / `inspect_draft`，以及 `list_mods` / `read_mod_file`（只读目录与入口校验，桌面打包和 Android 共用 `build.rs` 内嵌表）；CSP `script-src 'self' blob:`；`scripts/lore-mods-plugin.ts` 提供开发期 Mod 端点与 `lore:mod-updated` 热重载事件。
-- `crates/lore-core` / `crates/lore-vault`：章节路径与编码规则、原子写与防覆盖新建、书库扫描（`.lore/book.json`、`正文/` 卷章、普通目录 / 文档树与扫描提示）、统一提交入口与来源确认、持久化改名计划、文件操作、TXT 拆章导入与单文件普通文档导入、独立恢复记录与草稿目录。
-- `packages/host`：`HostBridge`，唯一引用 `@tauri-apps/*`；按书库绑定 `VaultStorage` 适配器（本地记录 / SAF 检查点）、`Request` / `Reply` 回执校验；生成类型在 `src/generated/`。
-- `packages/editor-kernel`：`EditorCore`（单个 `EditorView` + 每文档一个 `EditorState`，实现 `EditorBackend`；章节语法装饰、组字冻结），导出 `CODEMIRROR_SHARED_MODULES`。
-- `packages/ui`：PC 三栏 / 移动端页面栈外壳、侧栏书库树、普通目录 / 文档页面、状态栏、名称 / 删除 / 导入结果弹窗；`useWorkbench` 连接 Runtime 持有的工作台，`WorkbenchStore` 装配书库、刷新与会话模块，把内核快照绑定到 Vue（见[前端架构](../architecture/frontend.md#51-工作台的状态所有权)）；`runtime.ts` 创建 `EditorCore` 并 `attach` 给 `ctx.editor`，接收共享模块表后异步加载 Mod。
-- `packages/kernel`：Cordis 封装、错误上报、共享模块表、脚本加载（Blob 执行、同步 factory、导出规范化）、热重载、原版模式，以及根服务 `ctx.slots` / `ctx.commands` / `ctx.documents` / `ctx.editor`。
-- `packages/mod-api`：清单 / 整合包 / 面板 schema、公开 slot 声明、`defineMod`、`defineEvents`、命令契约、`documents` / `editor` 接口、`SlotsApi`。
-- `packages/ui-slots` / `packages/ui-renderer-vue`：框架无关 slot 核心与 Vue 渲染 / 错误边界。
-- `packages/mod-build`：tsdown 构建预设（注册脚本 + CJS 工厂、精确共享模块 external、子路径构建期报错、`keepNames`、sourcemap、`onlyImport`）。
-- `mods/word-count`：官方 Mod `@loreapp/mod-word-count`，经 `ctx.documents` 读当前章字数，通过 `statusbar.items` 与 `app.panels` 注册字数状态项和面板。
-- `mods/dialogue`：官方 Mod `@loreapp/mod-dialogue`（对话分色），经 `ctx.editor` 注册装饰来源和主题扩展，带一条切换命令。
-- `scripts/gen-fixtures.mjs`：生成开发 / 性能测试书库。
+先查[包依赖](../architecture/monorepo.md)和[源码目录](conventions.md#当前布局)。改编辑器时，按操作路径找入口。
 
-普通文档当前先提供基础原文编辑（不渲染完整 Markdown 表格 / 列表等富文本块），与章节共用自动保存、冲突、编码确认与会话恢复。尚未实现：完整 Markdown 文档 WYSIWYG、Markdown 目录 / 导入为书、导出、全局目标选择器、虚拟列表、SQLite 索引与搜索、快照 / 高亮、冲突合并、默认启用的 SAF 移动端书库访问。
+- 视图与交互从 `packages/ui/src/components/EditorMount.vue` 和 `workbench/useEditorPresentation.ts` 开始。标签与保存由 `packages/kernel/src/documents/` 协调。
+- 章节和普通文档在 `packages/editor-kernel/src/configuration.ts` 分流。`core.ts` 管视图与状态，`composition/` 管组字，`document/` 管普通 Markdown。
+- 文件与插图通过 `packages/host` 访问。Tauri 命令从 `apps/app/src-tauri/src/lib.rs` 追到 `commands/`，业务规则见 [Rust 核心](../architecture/rust-core.md)。例如 `read_document_image` 的读取限制在 `crates/lore-vault/src/image.rs`。
+- 扩展界面和编辑器可分别参考 `mods/word-count`、`mods/dialogue`。构建与重载见 [Mod 开发](../mods/README.md)。
 
-- Android 的 `pick_mobile_vault` 默认打开应用私有书库。SAF 调试包只接受 `LoreSAF-` 开头的专用目录。设置 `LORE_TEST_INSTALL_ID=<小写字母数字>` 会在默认或 SAF 包名后追加 `.test<ID>`，用于保留数据更新隔离验证安装；安装前务必用 `aapt dump badging` 核对包名，禁止覆盖正式包。两种构建共用 APK 输出路径，按[第四阶段验证记录](spikes/2026-12-26-android-saf-refactor.md)用系统选择器新建唯一的 `LoreSAF-D4-` 空测试树，配置 `ANDROID_SERIAL` 和 `SAF_PATH` 后运行脚本。仅限当前空树执行一次 `seed`。`inspect` 依赖初始目录结构，改名后请按新路径核对。写探针和撤权只接受本机 externalstorage provider 的 D4 测试树。撤权后可从欢迎页的“本机恢复中心”查看记录，另存时用第二个专用测试目录。完整备份回读、新建中断与未决操作核对见[第三阶段验证记录](spikes/2026-12-26-android-saf-recovery.md)；本轮回执与来源确认验证见[2026-12-27 记录](spikes/2026-12-27-data-safety-verification.md)。禁止复用历史测试树或在个人书库上做故障注入。边界见[移动端架构](../architecture/mobile.md)。
+在仓库根目录跑编辑器回归，用例范围见[写作与阅读](../product/features/editor.md)和[普通文档](../product/features/documents.md)。
 
-首轮输入法验证记录在 `docs/development/spikes/2026-12-23-ime.md`；性能预算验证推迟到性能优化完成后进行（[ADR-0010](../adr/0010-tauri2-fixed-and-perf-deferred.md)）。待写文档和计划中的能力不要当成已实现的行为。
+```bash
+pnpm exec vitest run packages/editor-kernel
+pnpm exec playwright test e2e/markdown.spec.ts e2e/reading.spec.ts e2e/editor-ime.spec.ts \
+  e2e/mobile-editor.spec.ts e2e/typography.spec.ts e2e/chapter-layout.spec.ts
+```
+
+Playwright 用模拟宿主，合成输入事件无法验证系统候选窗和键盘。涉及输入法时还要按[测试矩阵](../design/ime-matrix.md)回归，参见[首轮真机记录](spikes/2026-12-23-ime.md)与[编辑器回归](spikes/2026-12-28-editor-experience.md)。
+
+## 6. 隔离 Android 测试数据
+
+默认包的 `pick_mobile_vault` 打开应用私有书库。SAF 验证包只接受 `LoreSAF-` 开头的专用目录。两种构建共用 APK 输出路径。
+
+1. 设置 `LORE_TEST_INSTALL_ID=<小写字母数字>`，在默认或 SAF 包名后追加 `.test<ID>`。安装前用 `aapt dump badging` 核对包名，只更新对应的独立测试包，禁止覆盖正式包。
+2. 按[第四阶段验证记录](spikes/2026-12-26-android-saf-refactor.md)用系统选择器新建唯一的 `LoreSAF-D4-` 空目录，配置 `ANDROID_SERIAL` 和 `SAF_PATH`。只在该空目录执行一次 `seed`。`inspect` 依赖初始结构，改名后按新路径核对。
+3. 写探针和撤权只接受本机 externalstorage provider 的 D4 测试树。撤权后从欢迎页的“本机恢复中心”查看记录，另存到第二个专用测试目录。禁止复用历史测试树或在个人书库上做故障注入。
+
+完整备份回读、新建中断与未决操作核对见[第三阶段记录](spikes/2026-12-26-android-saf-recovery.md)。回执与来源确认见[数据保护验证](spikes/2026-12-27-data-safety-verification.md)。能力边界见[移动端架构](../architecture/mobile.md)。

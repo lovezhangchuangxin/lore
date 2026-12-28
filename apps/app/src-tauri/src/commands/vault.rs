@@ -42,6 +42,19 @@ pub async fn open_file(
 }
 
 #[tauri::command]
+pub async fn read_document_image(
+    vault_path: String,
+    rel_path: String,
+) -> Result<Response, CommandError> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        lore_vault::read_document_image(Path::new(&vault_path), &rel_path)
+    })
+    .await
+    .map_err(join_error)??;
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
 pub async fn save_file(
     request: lore_core::ipc::Request,
     app: tauri::AppHandle,

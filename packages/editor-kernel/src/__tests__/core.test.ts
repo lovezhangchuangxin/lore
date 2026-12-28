@@ -1,45 +1,11 @@
 import { undo, undoDepth } from "@codemirror/commands";
 import { Compartment, StateField } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { EditorDecorationProvider } from "@loreapp/mod-api";
 
-import { createEditorCore, type EditorCore } from "../core";
-
-const A = "示例书/正文/第1章.md";
-const B = "示例书/正文/第2章.md";
-
-const mounts: HTMLElement[] = [];
-
-function setup() {
-  const parent = document.createElement("div");
-  document.body.appendChild(parent);
-  mounts.push(parent);
-  const changes: Array<[string, string]> = [];
-  const core = createEditorCore({
-    onDocumentChange: (id, text) => changes.push([id, text]),
-  });
-  return { parent, core, changes };
-}
-
-function viewOf(parent: HTMLElement): EditorView {
-  const dom = parent.querySelector(".cm-editor");
-  if (!(dom instanceof HTMLElement)) {
-    throw new Error("editor view is not mounted");
-  }
-  const view = EditorView.findFromDOM(dom);
-  if (view === null) {
-    throw new Error("CodeMirror view not found for .cm-editor");
-  }
-  return view;
-}
-
-function type(core: EditorCore, insert: string): void {
-  core.dispatch({
-    changes: { from: core.getText(core.getSelection()?.documentId ?? "").length, insert },
-  });
-}
+import { A, B, append, setup, viewOf } from "./fixtures/editor";
 
 /** A provider stub returning whatever the test needs. */
 function provider(run: unknown): EditorDecorationProvider {
@@ -47,13 +13,6 @@ function provider(run: unknown): EditorDecorationProvider {
 }
 
 describe("createEditorCore", () => {
-  afterEach(() => {
-    for (const parent of mounts) {
-      parent.remove();
-    }
-    mounts.length = 0;
-  });
-
   it("keeps each document's undo history across tab switches", () => {
     const { parent, core, changes } = setup();
     core.openDocument(A, "甲");
@@ -61,9 +20,9 @@ describe("createEditorCore", () => {
     core.openDocument(B, "乙");
     expect(core.getText(A)).toBe("甲");
 
-    type(core, "一");
+    append(core, "一");
     core.showDocument(B);
-    type(core, "二");
+    append(core, "二");
     expect(core.getText(A)).toBe("甲一");
     expect(core.getText(B)).toBe("乙二");
     expect(changes).toEqual([
@@ -83,11 +42,41 @@ describe("createEditorCore", () => {
     expect(core.getText(A)).toBe("甲");
   });
 
+  it("keeps independent touch history in source but blocks it when reading or composing", () => {
+    const { parent, core } = setup();
+    core.openDocument(A, "甲");
+    core.openDocument(B, "乙", "document");
+    core.showDocument(A);
+    core.mount(parent);
+    append(core, "一");
+    expect(core.canChangeHistory("undo")).toBe(true);
+    core.showDocument(B);
+    expect(core.canChangeHistory("undo")).toBe(false);
+    append(core, "二");
+    core.setPresentation("reading");
+    expect(core.changeHistory("undo")).toBe(false);
+    core.setPresentation("source");
+    expect(core.changeHistory("undo")).toBe(true);
+    expect(core.getText(B)).toBe("乙");
+    const view = viewOf(parent);
+    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    expect(core.changeHistory("redo")).toBe(false);
+    core.blurContent();
+    expect(core.changeHistory("redo")).toBe(true);
+    expect(core.getText(B)).toBe("乙二");
+    core.showDocument(A);
+    expect(core.changeHistory("undo")).toBe(true);
+    expect(core.getText(A)).toBe("甲");
+    expect(core.getText(B)).toBe("乙二");
+    core.unmount();
+    expect(core.changeHistory("redo")).toBe(false);
+  });
+
   it("replaces content from disk without adding an undo step or reporting a change", () => {
     const { parent, core, changes } = setup();
     core.openDocument(A, "甲");
     core.mount(parent);
-    type(core, "一");
+    append(core, "一");
     expect(undoDepth(viewOf(parent).state)).toBe(1);
 
     core.setContent(A, "磁盘上的新内容");
@@ -98,7 +87,7 @@ describe("createEditorCore", () => {
     expect(core.getText(A)).toBe("磁盘上的新内容");
 
     // The replacement itself is not an undo step: undoing a later edit lands on it.
-    type(core, "！");
+    append(core, "！");
     expect(undo(viewOf(parent))).toBe(true);
     expect(core.getText(A)).toBe("磁盘上的新内容");
     // `setContent` is not an edit (the kernel already has this text); typing and undo are.
@@ -107,266 +96,6 @@ describe("createEditorCore", () => {
       [A, "磁盘上的新内容！"],
       [A, "磁盘上的新内容"],
     ]);
-  });
-
-  it("recreates the view when switching tabs during an IME composition", () => {
-    const { parent, core } = setup();
-    core.openDocument(A, "甲");
-    core.mount(parent);
-    core.openDocument(B, "乙");
-    const composing = viewOf(parent);
-    Object.defineProperty(composing, "composing", { value: true, configurable: true });
-
-    core.showDocument(B);
-
-    expect(composing.dom.isConnected).toBe(false);
-    const recreated = viewOf(parent);
-    expect(recreated).not.toBe(composing);
-    expect(recreated.state.doc.toString()).toBe("乙");
-    expect(core.getText(A)).toBe("甲");
-  });
-
-  it("discards uncommitted preedit when the window loses key", () => {
-    const { parent, core, changes } = setup();
-    core.openDocument(A, "甲");
-    core.mount(parent);
-    const view = viewOf(parent);
-    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-    view.dispatch({
-      changes: { from: 1, insert: "zhong" },
-      selection: { anchor: 6 },
-      userEvent: "input.type.compose",
-    });
-    expect(core.getText(A)).toBe("甲");
-    expect(changes).toEqual([]);
-
-    core.blurContent();
-
-    expect(view.dom.isConnected).toBe(false);
-    const recreated = viewOf(parent);
-    expect(recreated.state.doc.toString()).toBe("甲");
-    expect(core.getText(A)).toBe("甲");
-    // Pinyin from the abandoned composition never reached the kernel.
-    expect(changes).toEqual([]);
-  });
-
-  it("discards preedit when switching tabs mid-composition", () => {
-    const { parent, core, changes } = setup();
-    core.openDocument(A, "甲");
-    core.mount(parent);
-    core.openDocument(B, "乙");
-    const view = viewOf(parent);
-    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-    view.dispatch({
-      changes: { from: 1, insert: "zhong" },
-      selection: { anchor: 6 },
-      userEvent: "input.type.compose",
-    });
-    expect(core.getText(A)).toBe("甲");
-
-    core.showDocument(B);
-
-    expect(core.getText(A)).toBe("甲");
-    expect(core.getText(B)).toBe("乙");
-    expect(viewOf(parent).state.doc.toString()).toBe("乙");
-    expect(changes).toEqual([]);
-
-    // Returning to A must not resurrect the abandoned pinyin.
-    core.showDocument(A);
-    expect(core.getText(A)).toBe("甲");
-    expect(viewOf(parent).state.doc.toString()).toBe("甲");
-  });
-
-  it("flushes committed composition text before exit without saving preedit", async () => {
-    const { parent, core, changes } = setup();
-    core.openDocument(A, "甲");
-    core.mount(parent);
-    const view = viewOf(parent);
-    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-    view.dispatch({
-      changes: { from: 1, insert: "乙" },
-      selection: { anchor: 2 },
-      userEvent: "input.type.compose",
-    });
-
-    // Still composing: flushing for exit must not save the preedit.
-    await core.flushPendingChanges();
-    expect(changes).toEqual([]);
-
-    // Once committed, the delayed reconciliation is awaited before saving.
-    view.contentDOM.dispatchEvent(new Event("compositionend", { bubbles: true }));
-    await core.flushPendingChanges();
-    expect(changes).toEqual([[A, "甲乙"]]);
-    expect(core.getText(A)).toBe("甲乙");
-  });
-
-  it("publishes the last EditContext commit without waiting for another keystroke", async () => {
-    const { parent, core, changes } = setup();
-    const context = new EventTarget();
-    // Happy DOM has no Android EditContext. Simulate its independent event
-    // target and CodeMirror's composing flag around the final text update.
-    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "editContext");
-    Object.defineProperty(HTMLElement.prototype, "editContext", {
-      configurable: true,
-      value: context,
-    });
-    try {
-      core.openDocument(A, "甲");
-      core.mount(parent);
-      const view = viewOf(parent);
-      let composing = true;
-      Object.defineProperty(view, "composing", { get: () => composing });
-      const decorate = vi.fn(() => []);
-      core.setDecorationProviders([decorate]);
-      context.dispatchEvent(new Event("compositionstart"));
-      type(core, "yi");
-      core.applyTypography({ "--test-size": "20px" });
-      expect(changes).toEqual([]);
-      expect(view.dom.style.getPropertyValue("--test-size")).toBe("");
-      const settled = core.whenCompositionSettled();
-      view.dispatch({ changes: { from: 1, to: 3, insert: "乙" } });
-      expect(changes).toEqual([]);
-      decorate.mockClear();
-      composing = false;
-      context.dispatchEvent(new Event("compositionend"));
-      expect(changes).toEqual([[A, "甲乙"]]);
-      await settled;
-      expect(core.isComposing()).toBe(false);
-      await vi.waitFor(() => expect(decorate).toHaveBeenCalled());
-      expect(view.dom.style.getPropertyValue("--test-size")).toBe("20px");
-      await core.flushPendingChanges();
-      expect(changes).toHaveLength(1);
-      core.unmount();
-      context.dispatchEvent(new Event("compositionstart"));
-      expect(core.isComposing()).toBe(false);
-    } finally {
-      core.unmount();
-      if (original) Object.defineProperty(HTMLElement.prototype, "editContext", original);
-      else Reflect.deleteProperty(HTMLElement.prototype, "editContext");
-    }
-  });
-
-  it("tracks the EditContext attached to a reused view and releases obsolete listeners", async () => {
-    const { parent, core, changes } = setup();
-    const readOnly = { extension: EditorView.editable.of(false) };
-    core.setExtensions([readOnly]);
-    core.openDocument(A, "甲");
-    core.mount(parent);
-    const view = viewOf(parent);
-    // Model CodeMirror attaching the context only when the view becomes editable.
-    const first = new EventTarget();
-    let context = first;
-    Object.defineProperty(view.contentDOM, "editContext", {
-      get: () => (view.state.facet(EditorView.editable) ? context : null),
-    });
-    try {
-      core.setExtensions([]);
-      first.dispatchEvent(new Event("compositionstart"));
-      expect(core.isComposing()).toBe(true);
-      first.dispatchEvent(new Event("compositionend"));
-      await core.whenCompositionSettled();
-
-      core.setExtensions([readOnly]);
-      first.dispatchEvent(new Event("compositionstart"));
-      expect(core.isComposing()).toBe(false);
-      context = new EventTarget();
-      const listen = vi.spyOn(context, "addEventListener");
-      core.setExtensions([]);
-      core.setExtensions([]);
-      expect(viewOf(parent)).toBe(view);
-      let composing = true;
-      Object.defineProperty(view, "composing", { get: () => composing });
-      context.dispatchEvent(new Event("compositionstart"));
-      type(core, "乙");
-      expect(changes).toEqual([]);
-      composing = false;
-      context.dispatchEvent(new Event("compositionend"));
-      expect(changes).toEqual([[A, "甲乙"]]);
-      await core.whenCompositionSettled();
-      expect(listen).toHaveBeenCalledTimes(2);
-    } finally {
-      core.unmount();
-    }
-  });
-
-  it("discards only unconfirmed input when a Mod makes the editor read-only", async () => {
-    const { parent, core, changes } = setup();
-    core.openDocument(A, "甲");
-    core.mount(parent);
-    type(core, "乙");
-    const view = viewOf(parent);
-    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-    type(core, "zhong");
-    const settled = core.whenCompositionSettled();
-
-    core.setExtensions([{ extension: EditorView.editable.of(false) }]);
-    const readOnly = viewOf(parent);
-    expect(readOnly.state.facet(EditorView.editable)).toBe(false);
-    expect(readOnly.state.doc.toString()).toBe("甲乙");
-    expect(core.isComposing()).toBe(false);
-    await settled;
-    await core.flushPendingChanges();
-    expect(changes).toEqual([[A, "甲乙"]]);
-
-    core.setExtensions([]);
-    expect(undo(viewOf(parent))).toBe(true);
-    expect(core.getText(A)).toBe("甲");
-    core.unmount();
-  });
-
-  it("reports an active composition and settles waiters after its text reaches the kernel", async () => {
-    const { parent, core, changes } = setup();
-    core.openDocument(A, "甲");
-    core.mount(parent);
-    expect(core.isComposing()).toBe(false);
-    await expect(core.whenCompositionSettled()).resolves.toBeUndefined();
-
-    const view = viewOf(parent);
-    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-    view.dispatch({
-      changes: { from: 1, insert: "zhong" },
-      selection: { anchor: 6 },
-      userEvent: "input.type.compose",
-    });
-    expect(core.isComposing()).toBe(true);
-    let settled = false;
-    const waiting = core.whenCompositionSettled().then(() => {
-      settled = true;
-    });
-    await Promise.resolve();
-    expect(settled).toBe(false);
-
-    view.contentDOM.dispatchEvent(new Event("compositionend", { bubbles: true }));
-    await waiting;
-    expect(settled).toBe(true);
-    expect(core.isComposing()).toBe(false);
-    expect(changes).toEqual([[A, "甲zhong"]]);
-  });
-
-  it("settles composition waiters when switching tabs discards the preedit", async () => {
-    const { parent, core, changes } = setup();
-    core.openDocument(A, "甲");
-    core.mount(parent);
-    core.openDocument(B, "乙");
-    const view = viewOf(parent);
-    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-    view.dispatch({
-      changes: { from: 1, insert: "zhong" },
-      selection: { anchor: 6 },
-      userEvent: "input.type.compose",
-    });
-    expect(core.isComposing()).toBe(true);
-    let settled = false;
-    const waiting = core.whenCompositionSettled().then(() => {
-      settled = true;
-    });
-    core.showDocument(B);
-    await waiting;
-    expect(settled).toBe(true);
-    expect(core.isComposing()).toBe(false);
-    expect(core.getText(A)).toBe("甲");
-    expect(core.getText(B)).toBe("乙");
-    expect(changes).toEqual([]);
   });
 
   it("shows a document for the first time in a fresh view, then switches in place", () => {
@@ -499,7 +228,7 @@ describe("createEditorCore", () => {
     expect(viewOf(parent).state.doc.toString()).toBe("新书库的这一章");
 
     // Typing builds on the text the kernel opened, never on the stale one.
-    type(core, "！");
+    append(core, "！");
     expect(changes).toEqual([[A, "新书库的这一章！"]]);
   });
 
@@ -531,7 +260,7 @@ describe("createEditorCore", () => {
     expect(parent.querySelector(".cm-fake")).toBeNull();
 
     // The plugin survived the bad sources: a later rebuild still decorates.
-    type(core, "！");
+    append(core, "！");
     expect(parent.querySelector(".cm-test-mark")?.textContent).toBe("重要");
   });
 

@@ -1,13 +1,13 @@
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { history, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import {
   Annotation,
-  Compartment,
   EditorState,
+  Prec,
   Transaction,
   type Extension,
   type TransactionSpec,
 } from "@codemirror/state";
-import { Decoration, EditorView, drawSelection, keymap, type ViewUpdate } from "@codemirror/view";
+import { Decoration, EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import type {
   EditorBackend,
   EditorDecorationProvider,
@@ -17,21 +17,27 @@ import type {
   EditorViewKind,
 } from "@loreapp/mod-api";
 
-import { chapterExtensions, chapterSyntaxProvider } from "./chapter";
-import { createCompositionEvents } from "./composition-events";
+import { emphasisTransaction, type Emphasis } from "./formatting";
+import { createEditorConfiguration, checkExtension } from "./configuration";
+import { finishTableComposition } from "./document/table";
+import type { DocumentResources } from "./document/links";
+import { createCompositionSession } from "./composition/session";
+import { hasPreedit } from "./composition/history";
+import { createEditorLayout } from "./layout";
 import { createDecorationAggregator, requestDecorationRebuild } from "./decorations";
 import type { DecorationSource } from "./decorations";
 import {
-  caretVisible,
-  revealInitialCaret,
-  saveScroll,
-  sameViewport,
-  type SavedScroll,
-} from "./viewport";
+  editorPresentation,
+  editorReadOnly,
+  editorTheme,
+  type EditorPresentation,
+} from "./presentation";
+import { visibleEditingPosition, type SavedScroll } from "./viewport";
 
 const externalContent = Annotation.define<boolean>();
 
 export interface EditorCoreOptions {
+  readonly resources?: DocumentResources;
   /** A transaction changed a document's text (not for `setContent`). */
   onDocumentChange(id: string, text: string): void;
 }
@@ -48,34 +54,25 @@ export interface EditorCore extends EditorBackend {
   /** Current text of an open document, or `""`. */
   getText(id: string): string;
   hasFocus(): boolean;
-  /**
-   * Drop an in-progress IME composition and release input focus, e.g. when the
-   * window loses key. The uncommitted preedit is discarded, never saved.
-   */
+  isReadOnly(): boolean;
+  /** Release focus and discard the unconfirmed preedit. */
   blurContent(): void;
-  /**
-   * Wait for pending post-composition reconciliation and report the active
-   * document's current text to the kernel before saving on exit.
-   */
+  /** Publish confirmed text before exit without waiting for the next candidate. */
   flushPendingChanges(): Promise<void>;
-  /**
-   * True while an IME composition or its pending text reconciliation is in
-   * flight; an automatic reload must wait instead of replacing the preedit.
-   */
+  /** Automatic reload must wait through preedit and final DOM reconciliation. */
   isComposing(): boolean;
-  /**
-   * Resolves once an in-progress composition has committed and its confirmed
-   * text reached the kernel. Resolves immediately when nothing is composing.
-   */
+  /** Resolve after commit or cancellation, including late DOM changes. */
   whenCompositionSettled(): Promise<void>;
-  /** Scroll the active selection into view, e.g. after the editor area was resized. */
   revealSelection(): void;
-  /**
-   * Apply chapter typography CSS variables and re-measure the view without
-   * touching document text, undo history or selection. Deferred while an IME
-   * composition is active, then applied once its text has settled.
-   */
+  /** Reflow chapter text once the input method has settled. */
   applyTypography(vars: Readonly<Record<string, string>>): void;
+  /** Switch the mounted editor between formatted editing, Markdown and reading. */
+  setPresentation(mode: EditorPresentation): void;
+  /** Change valid inline Markdown without leaving the formatted editor. */
+  toggleEmphasis(format: Emphasis): boolean;
+  /** The same per-document history as the keyboard shortcuts. */
+  canChangeHistory(action: "undo" | "redo"): boolean;
+  changeHistory(action: "undo" | "redo"): boolean;
 }
 
 interface DocEntry {
@@ -87,34 +84,9 @@ interface DocEntry {
   reportedText: string;
 }
 
-interface ViewConfig {
-  readonly extensions: readonly Extension[];
-  readonly providers: readonly EditorDecorationProvider[];
-}
-
-interface CompositionSnapshot {
-  readonly documentId: string | null;
-  /** State before the input method wrote its first preedit change. */
-  readonly state: EditorState;
-}
-
 interface DiscardedComposition {
   readonly state: EditorState;
   readonly scroll: SavedScroll;
-}
-
-/** Per-kind editor configuration; the document view plugs in here. */
-const VIEW_CONFIG: Record<EditorViewKind, ViewConfig> = {
-  chapter: { extensions: [chapterExtensions], providers: [chapterSyntaxProvider] },
-  document: { extensions: [], providers: [] },
-};
-
-const VIEW_KINDS = Object.keys(VIEW_CONFIG) as EditorViewKind[];
-
-function checkExtension(extension: Extension): void {
-  // Resolving an extension set rejects values CodeMirror does not know,
-  // including anything built against a second copy of `@codemirror/state`.
-  EditorState.create({ extensions: [extension] });
 }
 
 // Unlike a transaction, setState does not update the EditContext attachment.
@@ -127,102 +99,85 @@ function canSetState(view: EditorView, next: EditorState): boolean {
 }
 
 export function createEditorCore(options: EditorCoreOptions): EditorCore {
-  const modCompartment = new Compartment();
+  const config = createEditorConfiguration(options.resources);
   const docs = new Map<string, DocEntry>();
   const selectionListeners = new Set<(info: EditorSelectionInfo | null) => void>();
-  let extensionEntries: readonly EditorExtensionEntry[] = [];
   let modProviders: readonly EditorDecorationProvider[] = [];
   let view: EditorView | null = null;
   let activeId: string | null = null;
-  let composition: CompositionSnapshot | null = null;
-  let restoreFrame: number | null = null;
-  let typographyVars: Record<string, string> = {};
-  let appliedTypographyKeys: string[] = [];
-  let appliedTypography: Record<string, string> | null = null;
-  let pendingTypography = false;
-  let layoutVersion = 0;
-  const pendingCompositionSyncs = new Set<Promise<void>>();
-  const compositionWaiters = new Set<() => void>();
+  let presentation: EditorPresentation = "formatted";
 
   const source: DecorationSource = {
     providers: () => {
-      const entry = activeId === null ? undefined : docs.get(activeId);
-      return [...(entry ? VIEW_CONFIG[entry.kind].providers : []), ...modProviders];
+      const entry = currentEntry();
+      return entry ? [config.syntax[entry.kind], ...modProviders] : modProviders;
     },
     documentId: () => activeId,
-    kind: () => (activeId === null ? undefined : docs.get(activeId)?.kind) ?? "chapter",
+    kind: () => currentEntry()?.kind ?? "chapter",
   };
 
-  const compositionEvents = createCompositionEvents({
-    start(target) {
-      if (target !== view || (composition !== null && target.composing)) return;
-      // Save the clean state before the first preedit, even if the IME
-      // repeats compositionstart while the same candidate is active.
-      composition = { documentId: activeId, state: target.state };
+  const layout = createEditorLayout();
+  const composition = createCompositionSession({
+    view: () => view,
+    documentId: source.documentId,
+    publish(target) {
+      const entry = currentEntry();
+      if (!entry || activeId === null) return;
+      const cell = finishTableComposition(target.state);
+      if (cell) target.dispatch(cell);
+      entry.state = target.state;
+      reportText(activeId, entry);
     },
-    end(target, fromEditContext) {
-      if (target !== view) return;
-      const documentId = activeId;
-      composition = null;
-      // EditContext already sent its final textupdate to CodeMirror. Report
-      // it before a synchronous tab switch can replace this view.
-      if (fromEditContext) syncActiveText(documentId, target);
-      // DOM changes can arrive on the next frame. A second check is harmless
-      // because syncActiveText only reports text that has actually changed.
-      let finish!: () => void;
-      const pending = new Promise<void>((resolve) => {
-        finish = resolve;
-      });
-      pendingCompositionSyncs.add(pending);
-      window.requestAnimationFrame(() => {
-        window.setTimeout(() => {
-          try {
-            syncActiveText(documentId, target);
-          } finally {
-            pendingCompositionSyncs.delete(pending);
-            settleCompositionWaiters();
-            finish();
-            if (activeId === documentId && view === target) flushTypography(target);
-          }
-        }, 0);
-      });
-    },
+    settled: flushTypography,
   });
 
+  function currentEntry() {
+    return activeId === null ? undefined : docs.get(activeId);
+  }
+
+  function flushTypography(target: EditorView) {
+    if (!composition.isComposing()) layout.flush(target, currentEntry()?.kind === "chapter");
+  }
+
+  function reportText(id: string, entry: DocEntry) {
+    const text = entry.state.doc.toString();
+    if (entry.reportedText === text) return;
+    options.onDocumentChange(id, text);
+    entry.reportedText = text;
+  }
+
   const baseExtensions: Extension[] = [
+    Prec.highest(
+      EditorView.domEventHandlers({
+        // Native history commands bypass transaction filters. Use the same
+        // guards as the toolbar for both read-only Mods and composition.
+        beforeinput(event) {
+          if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
+          changeHistory(event.inputType === "historyUndo" ? "undo" : "redo");
+          return true;
+        },
+        keydown(event) {
+          return (
+            composition.active && (event.metaKey || event.ctrlKey) && /^[zyu]$/i.test(event.key)
+          );
+        },
+      }),
+    ),
     history({ minDepth: 200 }),
-    drawSelection(),
+    composition.extensions,
+    keymap.of([
+      { key: "Mod-b", run: () => toggleEmphasis("bold") },
+      { key: "Mod-i", run: () => toggleEmphasis("italic") },
+    ]),
+    EditorState.changeFilter.of(
+      (tr) => !editorReadOnly(tr.startState) || !!tr.annotation(externalContent),
+    ),
     EditorView.lineWrapping,
-    keymap.of([...defaultKeymap, ...historyKeymap]),
+    layout.observers,
+    editorTheme,
     createDecorationAggregator(source),
     EditorView.updateListener.of(handleUpdate),
-    compositionEvents.domHandlers,
   ];
-
-  function modExtensionsFor(kind: EditorViewKind): Extension {
-    return extensionEntries
-      .filter((entry) => entry.kind === undefined || entry.kind === kind)
-      .map((entry) => entry.extension);
-  }
-
-  function createState(text: string, kind: EditorViewKind): EditorState {
-    const create = (mod: Extension): EditorState =>
-      EditorState.create({
-        doc: text,
-        // Start at the end of the chapter, where the author continues writing;
-        // this also keeps the first-line title marker hidden.
-        selection: { anchor: text.length },
-        extensions: [...baseExtensions, ...VIEW_CONFIG[kind].extensions, mod],
-      });
-    try {
-      return create(modCompartment.of(modExtensionsFor(kind)));
-    } catch (error) {
-      // Last resort: a Mod extension that slipped past the checks must not
-      // keep the document from opening at all.
-      console.error("[lore:editor] opening without Mod extensions", error);
-      return create(modCompartment.of([]));
-    }
-  }
 
   function selection(): EditorSelectionInfo | null {
     if (view === null || activeId === null) {
@@ -234,32 +189,21 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
 
   function handleUpdate(update: ViewUpdate): void {
     if (update.view !== view) return;
-    // CodeMirror updates contentDOM.editContext before notifying listeners.
-    compositionEvents.sync(update.view);
-    const entry = activeId === null ? undefined : docs.get(activeId);
-    if (activeId === null || entry === undefined) {
-      return;
-    }
-    // If a platform drops compositionend, do not let a stale snapshot suppress
-    // saving every later edit; CodeMirror's own composing flag has already
-    // recovered by the time this update arrives.
-    if (composition !== null && !update.view.composing && !update.view.compositionStarted) {
-      composition = null;
-    }
-    const preedit = composition !== null || update.view.composing;
-    if (!preedit) {
+    layout.updated(update);
+    // CM updates contentDOM.editContext before notifying listeners.
+    composition.sync(update.view);
+    const entry = currentEntry();
+    if (!entry || activeId === null) return;
+    if (!composition.active && !update.view.composing) {
       entry.state = update.state;
+      if (update.docChanged && !update.transactions.some((tr) => tr.annotation(externalContent)))
+        reportText(activeId, entry);
     }
     if (
-      update.docChanged &&
-      !preedit &&
-      !update.transactions.some((tr) => tr.annotation(externalContent))
+      update.selectionSet ||
+      update.docChanged ||
+      editorReadOnly(update.startState) !== editorReadOnly(update.state)
     ) {
-      const text = update.state.doc.toString();
-      options.onDocumentChange(activeId, text);
-      entry.reportedText = text;
-    }
-    if (update.selectionSet || update.docChanged) {
       const info = selection();
       for (const listener of Array.from(selectionListeners)) {
         try {
@@ -269,361 +213,154 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
         }
       }
     }
-    settleCompositionWaiters();
-    if (pendingTypography && !preedit) {
-      flushTypography(update.view);
-    }
-  }
-
-  function isComposingNow(): boolean {
-    return (
-      composition !== null ||
-      pendingCompositionSyncs.size > 0 ||
-      (view !== null && (view.composing || view.compositionStarted))
-    );
-  }
-
-  function settleCompositionWaiters(): void {
-    if (isComposingNow() || compositionWaiters.size === 0) {
-      return;
-    }
-    const waiters = Array.from(compositionWaiters);
-    compositionWaiters.clear();
-    for (const resolve of waiters) {
-      resolve();
-    }
-  }
-
-  function whenCompositionSettled(): Promise<void> {
-    if (!isComposingNow()) {
-      return Promise.resolve();
-    }
-    return new Promise<void>((resolve) => {
-      compositionWaiters.add(resolve);
-    });
-  }
-
-  /** Report the active view's current text if it changed during a composition. */
-  function syncActiveText(documentId: string | null, targetView: EditorView): void {
-    if (
-      view !== targetView ||
-      activeId !== documentId ||
-      documentId === null ||
-      composition !== null ||
-      targetView.composing
-    ) {
-      return;
-    }
-    const entry = docs.get(documentId);
-    if (entry === undefined) {
-      return;
-    }
-    const text = targetView.state.doc.toString();
-    entry.state = targetView.state;
-    if (entry.reportedText !== text) {
-      options.onDocumentChange(documentId, text);
-      entry.reportedText = text;
-    }
-  }
-
-  async function flushPendingChanges(): Promise<void> {
-    while (pendingCompositionSyncs.size > 0) {
-      await Promise.all(Array.from(pendingCompositionSyncs));
-    }
-    if (view !== null && activeId !== null) {
-      syncActiveText(activeId, view);
-    }
-    settleCompositionWaiters();
-  }
-
-  /** Re-check waiters after an operation that discards or replaces the view. */
-  function afterViewChange(): void {
-    settleCompositionWaiters();
+    composition.settle();
+    flushTypography(update.view);
   }
 
   function editorHasFocus(): boolean {
-    return view !== null && (view.hasFocus || view.dom.contains(document.activeElement));
+    return !!view && (view.hasFocus || view.dom.contains(document.activeElement));
   }
 
-  function sameTypographyVars(next: Readonly<Record<string, string>>): boolean {
-    const currentKeys = Object.keys(typographyVars);
-    const nextKeys = Object.keys(next);
-    return (
-      currentKeys.length === nextKeys.length &&
-      nextKeys.every((key) => typographyVars[key] === next[key])
-    );
-  }
-
-  function writeTypography(target: EditorView): void {
-    const changed = appliedTypography === null || !sameTypographyVars(appliedTypography);
-    for (const key of appliedTypographyKeys) {
-      if (!(key in typographyVars)) {
-        target.dom.style.removeProperty(key);
-      }
-    }
-    for (const [key, value] of Object.entries(typographyVars)) {
-      target.dom.style.setProperty(key, value);
-    }
-    appliedTypographyKeys = Object.keys(typographyVars);
-    if (changed) {
-      // Bump where the new layout actually lands, not when it is requested:
-      // a change deferred during composition must not tag the old layout.
-      layoutVersion += 1;
-      appliedTypography = { ...typographyVars };
-    }
-  }
-
-  /**
-   * Apply stored variables to the live view. The snapshotted line keeps its
-   * place on screen and CodeMirror re-measures every line block (paragraph
-   * padding and grid rhythm are CSS, so only geometry changed).
-   */
-  function flushTypography(target: EditorView, anchorScroll = true): void {
-    if (!pendingTypography || isComposingNow()) {
-      return;
-    }
-    const entry = activeId === null ? undefined : docs.get(activeId);
-    // A hidden view (mobile reading mode uses v-show) has no layout; snapshotting
-    // it would anchor the chapter to line 1 when it comes back.
-    const visible = target.scrollDOM.clientHeight > 0 && target.scrollDOM.clientWidth > 0;
-    const preserve = anchorScroll && entry?.kind === "chapter" && visible;
-    const snapshot = preserve ? target.scrollSnapshot() : null;
-    pendingTypography = false;
-    writeTypography(target);
-    if (snapshot !== null) {
-      target.dispatch({ effects: snapshot });
-    }
-    target.requestMeasure();
-  }
-
-  function cancelPendingRestore(): void {
-    if (restoreFrame !== null) {
-      window.cancelAnimationFrame(restoreFrame);
-      restoreFrame = null;
-    }
-  }
-
-  function restoreScroll(target: EditorView, saved: SavedScroll): void {
-    cancelPendingRestore();
-    const documentId = activeId;
-    target.dispatch({ effects: saved.snapshot });
-    // Off-screen decorations (like the larger title line) are only measured
-    // when visible, so the line-anchored snapshot can be a few pixels off after
-    // a restore. Re-apply the exact offset once that measure has run, but only
-    // when the viewport has not changed (rotation / keyboard) since saving.
-    if (!sameViewport(target, saved, layoutVersion)) {
-      return;
-    }
-    restoreFrame = window.requestAnimationFrame(() => {
-      restoreFrame = null;
-      if (
-        view === target &&
-        activeId === documentId &&
-        sameViewport(target, saved, layoutVersion)
-      ) {
-        target.scrollDOM.scrollTop = saved.top;
-      }
-    });
-  }
-
-  /** Remember the on-screen state of `id` before another document is shown or the view goes away. */
-  function stash(id: string | null): void {
-    const entry = id === null ? undefined : docs.get(id);
-    if (entry === undefined || view === null) {
-      return;
-    }
-    entry.state = view.state;
-    entry.scroll = saveScroll(view, layoutVersion);
-  }
-
-  /**
-   * Discard an in-progress composition and restore the state before its preedit.
-   * Returns the clean state and scroll snapshot when the DOM must be rebuilt.
-   */
+  /** Stash only confirmed content. During preedit the last clean state is
+   * either the native start snapshot or the last update sent to the kernel. */
   function discardComposition(): DiscardedComposition | null {
-    if (view === null) {
-      composition = null;
-      return null;
-    }
-    if (composition === null && !view.composing && !view.compositionStarted) {
-      return null;
-    }
-    const snapshot = composition;
-    const entry = activeId === null ? undefined : docs.get(activeId);
-    // The entry keeps the last committed state: handleUpdate does not store
-    // preedit, so it is also the clean fallback when no snapshot was captured.
-    const base =
-      snapshot !== null && snapshot.documentId === activeId
-        ? snapshot.state
-        : (entry?.state ?? view.state);
-    const scroll = saveScroll(view, layoutVersion);
-    composition = null;
-    if (entry !== undefined) {
-      // Preedit was never reported to the kernel; restoring the entry is all
-      // that is needed and the document stays clean.
-      entry.state = base;
+    if (!view || !hasPreedit(view)) return null;
+    const entry = currentEntry();
+    const state = composition.discard() ?? entry?.state ?? view.state;
+    const scroll = layout.capture(view);
+    if (entry) {
+      entry.state = state;
       entry.scroll = scroll;
     }
-    return { state: base, scroll };
+    return { state, scroll };
+  }
+
+  function stash(target: EditorView): boolean {
+    if (discardComposition()) return true;
+    const entry = currentEntry();
+    if (entry) {
+      entry.state = target.state;
+      entry.scroll = layout.capture(target, entry.scroll);
+    }
+    return false;
   }
 
   function createView(parent: HTMLElement, state: EditorState): EditorView {
-    const target = new EditorView({ state, parent });
-    compositionEvents.sync(target);
+    const target = new EditorView({
+      state,
+      parent,
+      dispatchTransactions(transactions, editor) {
+        // Apply late DOM corrections and virtual table delimiters before
+        // listeners see the row. All changes share one view update.
+        const last = transactions.at(-1);
+        if (!last?.docChanged) return editor.update(transactions);
+        const corrections = composition.corrections(last, editor);
+        if (corrections.length) return editor.update([...transactions, ...corrections]);
+        const cell = !hasPreedit(editor) && finishTableComposition(last.state);
+        editor.update(cell ? [...transactions, cell] : transactions);
+      },
+    });
+    composition.sync(target);
+    layout.write(target);
     return target;
   }
 
   function destroyView(): void {
-    if (view === null) return;
+    if (!view) return;
     const target = view;
     // Blur may synchronously end an abandoned composition.
     view = null;
-    compositionEvents.detach();
+    layout.cancel();
+    composition.detach();
     target.contentDOM.blur();
     target.destroy();
   }
 
   function mount(parent: HTMLElement): void {
-    if (view !== null) {
-      return;
-    }
-    if (activeId === null && docs.size === 1) {
-      // A single open document is the one to show even if it was never activated.
-      activeId = docs.keys().next().value ?? null;
-    }
-    const entry = activeId === null ? undefined : docs.get(activeId);
-    view = createView(parent, entry?.state ?? createState("", "chapter"));
-    writeTypography(view);
-    pendingTypography = false;
-    if (entry?.scroll) {
-      // Back after an unmount: the scroll position stashed then is still valid.
-      restoreScroll(view, entry.scroll);
-    } else {
-      revealInitialCaret(view);
-    }
+    if (view) return;
+    if (activeId === null && docs.size === 1) activeId = docs.keys().next().value ?? null;
+    const entry = currentEntry();
+    const layoutChanged = entry ? syncPresentation(entry) : false;
+    view = createView(
+      parent,
+      entry?.state ?? config.createState("", "chapter", presentation, baseExtensions),
+    );
+    layout.restore(view, entry?.scroll ?? null, !layoutChanged);
   }
 
   function unmount(): void {
-    if (view === null) {
-      return;
-    }
-    cancelPendingRestore();
-    const discarded = discardComposition();
-    if (discarded === null) {
-      stash(activeId);
-    }
-    composition = null;
+    if (!view) return;
+    stash(view);
     destroyView();
-    afterViewChange();
+    composition.settle();
   }
 
-  /** Replace the view with a fresh one showing `state`, wherever `setState` is not safe. */
-  function recreateView(state: EditorState): void {
-    cancelPendingRestore();
-    const parent = view?.dom.parentElement ?? null;
-    composition = null;
+  /** A fresh view also creates a fresh input connection on Android. */
+  function recreateView(state: EditorState, scroll: SavedScroll | null, exact = true) {
+    const parent = view?.dom.parentElement;
     destroyView();
-    view = parent === null ? null : createView(parent, state);
-    if (view !== null) {
-      writeTypography(view);
-      pendingTypography = false;
-      flushTypography(view);
+    if (parent) {
+      view = createView(parent, state);
+      layout.restore(view, scroll, exact);
     }
-    afterViewChange();
+    composition.settle();
   }
 
   function openDocument(id: string, text: string, kind: EditorViewKind = "chapter"): void {
-    // `open` means the kernel has just read this document, so an entry already
-    // present under this path is stale (left over from another vault) and must
-    // never be shown or edited again.
-    const wasEmpty = activeId === null;
-    const wasShowing = activeId === id;
-    const activeComposition = wasShowing && view !== null && composition !== null;
-    // The old entry is being replaced, so its preedit must not be restored or
-    // reported to the kernel: the file just read is the new truth.
-    if (wasShowing) {
-      composition = null;
-    }
-    docs.set(id, { state: createState(text, kind), kind, scroll: null, reportedText: text });
-    if (view !== null && (wasEmpty || wasShowing)) {
+    // Reopening a path in another vault replaces even an active preedit.
+    const replace = activeId === id && composition.active;
+    if (replace) composition.discard();
+    const state = config.createState(text, kind, presentation, baseExtensions);
+    docs.set(id, { state, kind, scroll: null, reportedText: text });
+    if (view && (activeId === null || activeId === id)) {
+      const reuse = activeId === id && !replace && canSetState(view, state);
       activeId = id;
-      const state = docs.get(id)?.state ?? view.state;
-      // Same guard as `showDocument`: `setState` has none for a composition.
-      if (wasEmpty || activeComposition || !canSetState(view, state)) {
-        recreateView(state);
-        if (view !== null) {
-          revealInitialCaret(view);
-        }
-      } else {
+      if (reuse) {
+        layout.cancel();
         view.setState(state);
-      }
+      } else recreateView(state, null);
     }
-    afterViewChange();
+    composition.settle();
   }
 
   function showDocument(id: string): void {
     const entry = docs.get(id);
-    if (entry === undefined) {
-      return;
-    }
-    const previous = activeId;
-    if (view === null || previous === id) {
+    if (!entry || activeId === id) return;
+    // Source is local to the current file. Apply the new tab's final layout
+    // before Vue updates the mode buttons on the next tick.
+    if (activeId !== null && presentation === "source") presentation = "formatted";
+    if (!view) {
       activeId = id;
       return;
     }
-    // On Android the IME may hold preedit text in the WebView input connection
-    // without DOM composition events, so a focused view is never reused across
-    // documents; the fresh view gets a fresh input connection.
     const focused = editorHasFocus();
-    const discarded = discardComposition();
-    if (discarded === null) {
-      stash(previous);
-    }
+    const discarded = stash(view);
     activeId = id;
-    // The snapshot records where the document left off; restore it afterwards.
-    const scroll = entry.scroll;
-    if (discarded !== null || focused || scroll === null || !canSetState(view, entry.state)) {
-      // `setState` has no guard for an in-progress IME composition. It also
-      // keeps the scroller's offset and lets the browser reveal the caret, so
-      // a document shown for the first time would land anywhere but its start.
-      // Recreate the view instead: a fresh view opens at the top.
-      recreateView(entry.state);
-      if (view !== null) {
-        if (scroll !== null) {
-          restoreScroll(view, scroll);
-        } else {
-          revealInitialCaret(view);
-        }
-      }
-      afterViewChange();
+    const layoutChanged = syncPresentation(entry);
+    // setState keeps the old scroll offset. A first visit needs a fresh
+    // scroller, and a focused WebView may still hold unreported IME input.
+    if (discarded || focused || !entry.scroll || !canSetState(view, entry.state)) {
+      recreateView(entry.state, entry.scroll, !layoutChanged);
       return;
     }
     view.setState(entry.state);
-    // Apply deferred typography before the saved line-anchored snapshot, not
-    // after: taking a live snapshot here would capture the old scroll position
-    // before the restore has been measured and override the saved anchor.
-    if (pendingTypography && view !== null && !isComposingNow()) {
-      flushTypography(view, false);
-    }
-    restoreScroll(view, scroll);
-    afterViewChange();
+    if (!composition.isComposing()) layout.flush(view, false);
+    layout.restore(view, entry.scroll, !layoutChanged);
+    composition.settle();
+  }
+
+  function resetPreedit() {
+    const discarded = discardComposition();
+    if (discarded) recreateView(discarded.state, discarded.scroll);
   }
 
   function closeDocument(id: string): void {
-    if (activeId === id && view !== null) {
-      const discarded = discardComposition();
-      if (discarded !== null) {
-        recreateView(discarded.state);
-        if (view !== null) {
-          restoreScroll(view, discarded.scroll);
-        }
-      }
-    }
-    docs.delete(id);
     if (activeId === id) {
+      resetPreedit();
       activeId = null;
     }
-    afterViewChange();
+    docs.delete(id);
+    composition.settle();
   }
 
   function setContent(id: string, text: string): void {
@@ -635,6 +372,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     if (entry.state.doc.toString() === text) {
       return;
     }
+    entry.scroll = null;
     const changes = { from: 0, to: entry.state.doc.length, insert: text };
     const annotations = [externalContent.of(true), Transaction.addToHistory.of(false)];
     if (view !== null && activeId === id) {
@@ -645,18 +383,9 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   }
 
   function setExtensions(entries: readonly EditorExtensionEntry[]): void {
-    // Each kind's set must load as a whole, e.g. a `Compartment` may appear
-    // only once; otherwise the previous set stays in place.
-    for (const kind of VIEW_KINDS) {
-      checkExtension(
-        entries
-          .filter((entry) => entry.kind === undefined || entry.kind === kind)
-          .map((entry) => entry.extension),
-      );
-    }
-    extensionEntries = [...entries];
+    config.setExtensions(entries);
     for (const [id, entry] of docs) {
-      const effect = modCompartment.reconfigure(modExtensionsFor(entry.kind));
+      const effect = config.modEffect(entry.kind);
       if (view === null || id !== activeId) {
         entry.state = entry.state.update({ effects: effect }).state;
         continue;
@@ -664,15 +393,16 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       const transaction = view.state.update({ effects: effect });
       // Detaching EditContext can synchronously commit unfinished pinyin
       // inside CodeMirror's update. Apply the Mod to the clean state instead.
-      const becomingReadOnly =
-        view.state.facet(EditorView.editable) && !transaction.state.facet(EditorView.editable);
+      const becomingReadOnly = !editorReadOnly(view.state) && editorReadOnly(transaction.state);
       const discarded = becomingReadOnly ? discardComposition() : null;
       if (discarded === null) {
-        view.dispatch(transaction);
+        composition.reconfigure(effect);
+        if (becomingReadOnly) composition.beforeReadOnly(view);
+        // Releasing EditContext focus can emit a final formatting transaction.
+        view.dispatch(transaction.startState === view.state ? transaction : { effects: effect });
       } else {
         entry.state = discarded.state.update({ effects: effect }).state;
-        recreateView(entry.state);
-        if (view !== null) restoreScroll(view, discarded.scroll);
+        recreateView(entry.state, discarded.scroll);
       }
     }
   }
@@ -688,15 +418,77 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     }
   }
 
-  function applyTypography(vars: Readonly<Record<string, string>>): void {
-    if (sameTypographyVars(vars)) {
+  function syncPresentation(entry: DocEntry): boolean {
+    if (entry.state.facet(editorPresentation) === presentation) return false;
+    // Capture the visible paragraph while leaving the reader. Applying it in
+    // the same transaction as the mode keeps even the first key on target.
+    const anchor = presentation === "reading" ? undefined : entry.scroll?.editingPosition;
+    entry.state = entry.state.update({
+      ...(anchor === undefined ? {} : { selection: { anchor } }),
+      effects: config.presentationEffect(presentation),
+    }).state;
+    return true;
+  }
+
+  function setPresentation(mode: EditorPresentation): void {
+    if (presentation === mode) return;
+    presentation = mode;
+    if (!view) return;
+    layout.cancel();
+    const target = view;
+    const discarded = discardComposition();
+    const effect = config.presentationEffect(mode);
+    if (discarded) {
+      const state = discarded.state.update({ effects: effect }).state;
+      const entry = currentEntry();
+      if (entry) entry.state = state;
+      recreateView(state, discarded.scroll, false);
       return;
     }
-    typographyVars = { ...vars };
-    pendingTypography = true;
-    if (view !== null) {
-      flushTypography(view);
-    }
+    if (mode === "reading") composition.beforeReadOnly(target);
+    const anchor = mode === "reading" ? undefined : visibleEditingPosition(target);
+    const snapshot = target.scrollSnapshot();
+    target.dispatch({
+      effects: [effect, snapshot],
+      ...(anchor === undefined ? {} : { selection: { anchor } }),
+    });
+    // A visible caret can move off screen when the source view reflows.
+    if (mode === "reading") return;
+    const caret = target.state.selection;
+    const id = activeId;
+    window.requestAnimationFrame(() => {
+      if (
+        view === target &&
+        activeId === id &&
+        presentation === mode &&
+        target.state.selection === caret
+      )
+        layout.revealSelection(target);
+    });
+  }
+
+  function canChangeHistory(action: "undo" | "redo"): boolean {
+    if (!view || activeId === null || editorReadOnly(view.state) || composition.isComposing())
+      return false;
+    return (action === "undo" ? undoDepth : redoDepth)(view.state) > 0;
+  }
+
+  function changeHistory(action: "undo" | "redo"): boolean {
+    return !!view && canChangeHistory(action) && (action === "undo" ? undo : redo)(view);
+  }
+
+  function toggleEmphasis(format: Emphasis): boolean {
+    if (
+      view === null ||
+      activeId === null ||
+      composition.isComposing() ||
+      presentation !== "formatted"
+    )
+      return false;
+    const transaction = emphasisTransaction(view.state, source.kind(), format);
+    if (!transaction) return false;
+    view.dispatch(transaction);
+    return true;
   }
 
   function onSelectionChange(listener: (info: EditorSelectionInfo | null) => void): () => void {
@@ -724,43 +516,25 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     getText(id) {
       return docs.get(id)?.state.doc.toString() ?? "";
     },
-    hasFocus() {
-      return editorHasFocus();
-    },
+    isReadOnly: () => !view || editorReadOnly(view.state),
+    hasFocus: editorHasFocus,
     blurContent() {
-      if (view === null) {
-        return;
-      }
-      const discarded = discardComposition();
-      if (discarded !== null) {
-        recreateView(discarded.state);
-        if (view !== null) {
-          restoreScroll(view, discarded.scroll);
-        }
-      }
+      resetPreedit();
       view?.contentDOM.blur();
-      afterViewChange();
+      composition.settle();
     },
-    revealSelection() {
-      // Dispatching a scroll transaction while the IME is composing can
-      // restart the input connection and drop the preedit (e.g. on rotation).
-      if (
-        view === null ||
-        composition !== null ||
-        view.composing ||
-        view.compositionStarted ||
-        caretVisible(view)
-      ) {
-        return;
-      }
-      view.dispatch({
-        effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "nearest" }),
-      });
+    revealSelection: () => layout.revealSelection(view),
+    flushPendingChanges: composition.flush,
+    isComposing: composition.isComposing,
+    whenCompositionSettled: composition.whenSettled,
+    applyTypography(vars) {
+      layout.request(vars);
+      if (view) flushTypography(view);
     },
-    flushPendingChanges,
-    isComposing: isComposingNow,
-    whenCompositionSettled,
-    applyTypography,
+    setPresentation,
+    toggleEmphasis,
+    canChangeHistory,
+    changeHistory,
     openDocument,
     showDocument,
     closeDocument,

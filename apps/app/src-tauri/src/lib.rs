@@ -161,6 +161,7 @@ pub fn run() {
             commands::saf::android::remove_local_archive,
             commands::saf::android::scan_vault,
             commands::saf::android::open_file,
+            commands::saf::android::read_document_image,
             commands::saf::android::save_file,
             commands::saf::android::register_vault,
             commands::saf::android::read_recovery,
@@ -177,6 +178,7 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         commands::vault::scan_vault,
         commands::vault::open_file,
+        commands::vault::read_document_image,
         commands::vault::save_file,
         commands::vault::pick_mobile_vault,
         commands::data::register_vault,

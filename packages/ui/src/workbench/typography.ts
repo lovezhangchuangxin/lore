@@ -167,22 +167,51 @@ export function normalizeChapterTypography(raw: unknown): ChapterTypography {
 
 type TypographyStorage = Pick<Storage, "getItem" | "setItem">;
 
-export function readChapterTypography(storage: TypographyStorage): ChapterTypography {
+export type TypographyIssue = "invalid" | "unavailable";
+
+/** The key identifies the v1 format. Accept partial settings but never treat
+ * unrecognized data as an empty writable preference. */
+export function readChapterTypography(
+  storage?: TypographyStorage,
+): ChapterTypography | TypographyIssue {
+  let raw: string | null;
   try {
-    const raw = storage.getItem(TYPOGRAPHY_STORAGE_KEY);
-    if (raw === null) return { ...CHAPTER_TYPOGRAPHY_DEFAULTS };
-    return normalizeChapterTypography(JSON.parse(raw) as unknown);
+    raw = (storage ?? window.localStorage).getItem(TYPOGRAPHY_STORAGE_KEY);
   } catch {
-    return { ...CHAPTER_TYPOGRAPHY_DEFAULTS };
+    return "unavailable";
+  }
+  if (raw === null) return { ...CHAPTER_TYPOGRAPHY_DEFAULTS };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "invalid";
+    const normalized = normalizeChapterTypography(parsed);
+    const entries = Object.entries(parsed);
+    if (
+      !entries.length ||
+      !entries.every(
+        ([key, value]) =>
+          Object.hasOwn(normalized, key) && normalized[key as keyof ChapterTypography] === value,
+      )
+    )
+      return "invalid";
+    return normalized;
+  } catch {
+    return "invalid";
   }
 }
 
-/** Best-effort write: typography stays usable when storage is blocked or full. */
-export function writeChapterTypography(storage: TypographyStorage, value: ChapterTypography): void {
+/** Recheck before writing, even if the preference was valid at startup. */
+export function writeChapterTypography(
+  value: ChapterTypography,
+  storage?: TypographyStorage,
+): TypographyIssue | null {
+  const current = readChapterTypography(storage);
+  if (typeof current === "string") return current;
   try {
-    storage.setItem(TYPOGRAPHY_STORAGE_KEY, JSON.stringify(value));
+    (storage ?? window.localStorage).setItem(TYPOGRAPHY_STORAGE_KEY, JSON.stringify(value));
+    return null;
   } catch {
-    // Device-level preference; the in-memory value still applies.
+    return "unavailable";
   }
 }
 
@@ -190,9 +219,8 @@ export function typographyFontStack(font: TypographyFont): string {
   return FONT_STACKS[font];
 }
 
-/** CSS variables consumed by the chapter writing view and mobile reading mode. */
+/** CSS variables consumed by the chapter editor, reader and typography sample. */
 export function typographyCssVars(value: ChapterTypography): Record<string, string> {
-  const lineHeightPx = Number((value.fontSize * value.lineHeight).toFixed(3));
   const gridMask =
     value.gridStyle === "solid"
       ? "linear-gradient(#000, #000)"
@@ -201,7 +229,6 @@ export function typographyCssVars(value: ChapterTypography): Record<string, stri
     "--lore-editor-font": typographyFontStack(value.fontFamily),
     "--lore-editor-font-size": `${value.fontSize}px`,
     "--lore-editor-line-height": String(value.lineHeight),
-    "--lore-editor-line-height-px": `${lineHeightPx}px`,
     "--lore-editor-letter-spacing": `${value.letterSpacing}px`,
     "--lore-editor-paragraph-spacing": `${value.paragraphSpacing}em`,
     "--lore-editor-indent": `${value.firstLineIndent}em`,

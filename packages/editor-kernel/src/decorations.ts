@@ -1,5 +1,6 @@
 import type { Extension, Range } from "@codemirror/state";
 import { StateEffect } from "@codemirror/state";
+import { syntaxTree } from "@codemirror/language";
 import {
   Decoration,
   type EditorView,
@@ -13,7 +14,18 @@ import type {
   EditorViewKind,
 } from "@loreapp/mod-api";
 
+import { hasPreedit } from "./composition/history";
+import { editorPresentation, editorReadOnly } from "./presentation";
+
 const forceDecorationRebuild = StateEffect.define<null>();
+
+// Keep the zero-width buffers around these replacements out of the line
+// breaking algorithm. Scope this to folded syntax, never interactive widgets.
+const delimiter = Decoration.mark({ class: "cm-folded-inline", inclusive: true });
+const hidden = Decoration.replace({});
+export function foldInlineMarker(ranges: Range<Decoration>[], from: number, to: number) {
+  ranges.push(delimiter.range(from, to), hidden.range(from, to));
+}
 
 /** What the aggregate plugin needs to know about the document on screen. */
 export interface DecorationSource {
@@ -24,6 +36,7 @@ export interface DecorationSource {
 }
 
 function buildDecorations(view: EditorView, source: DecorationSource): DecorationSet {
+  if (view.state.facet(editorPresentation) === "source") return Decoration.none;
   const context: EditorDecorationContext = {
     documentId: source.documentId() ?? "",
     kind: source.kind(),
@@ -72,7 +85,7 @@ export function createDecorationAggregator(source: DecorationSource): Extension 
       }
 
       update(update: ViewUpdate) {
-        if (update.view.composing) {
+        if (hasPreedit(update.view)) {
           this.decorations = this.decorations.map(update.changes);
           this.stale = true;
           return;
@@ -85,7 +98,10 @@ export function createDecorationAggregator(source: DecorationSource): Extension 
           forced ||
           update.docChanged ||
           update.selectionSet ||
-          update.viewportChanged
+          update.viewportChanged ||
+          update.startState.facet(editorPresentation) !== update.state.facet(editorPresentation) ||
+          editorReadOnly(update.startState) !== editorReadOnly(update.state) ||
+          syntaxTree(update.startState) !== syntaxTree(update.state)
         ) {
           this.stale = false;
           this.decorations = buildDecorations(update.view, source);

@@ -67,13 +67,7 @@ test.describe("移动端本机恢复中心", () => {
     await page.getByRole("button", { name: "选择书库文件夹" }).click();
     await expect(mobileBooks(page)).toBeVisible();
     await page.evaluate(() => {
-      const host = (
-        window as unknown as {
-          __TAURI_INTERNALS__: {
-            invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
-          };
-        }
-      ).__TAURI_INTERNALS__;
+      const host = window.__TAURI_INTERNALS__;
       const invoke = host.invoke.bind(host);
       let attempts = 0;
       const plan = {
@@ -171,13 +165,7 @@ test.describe("移动端本机恢复中心", () => {
     });
     await page.goto("/");
     await page.evaluate(() => {
-      const internals = (
-        window as unknown as {
-          __TAURI_INTERNALS__: {
-            invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
-          };
-        }
-      ).__TAURI_INTERNALS__;
+      const internals = window.__TAURI_INTERNALS__;
       const invoke = internals.invoke.bind(internals);
       let kept = false;
       let selected = false;
@@ -263,13 +251,7 @@ test.describe("移动端本机恢复中心", () => {
     });
     await page.goto("/");
     await page.evaluate(() => {
-      const internals = (
-        window as unknown as {
-          __TAURI_INTERNALS__: {
-            invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
-          };
-        }
-      ).__TAURI_INTERNALS__;
+      const internals = window.__TAURI_INTERNALS__;
       const invoke = internals.invoke.bind(internals);
       let removed = false;
       internals.invoke = async (cmd, args) => {

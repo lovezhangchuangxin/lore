@@ -1,0 +1,139 @@
+import { Facet, Prec, EditorState, type Extension } from "@codemirror/state";
+import { defaultKeymap, historyKeymap, selectAll } from "@codemirror/commands";
+import { EditorView, ViewPlugin, drawSelection, keymap } from "@codemirror/view";
+
+import { keyboardCover } from "./viewport";
+
+export type EditorPresentation = "formatted" | "source" | "reading";
+
+export const editorPresentation = Facet.define<EditorPresentation, EditorPresentation>({
+  combine: (modes) => modes[0] ?? "formatted",
+});
+
+/** Mods can lock keyboard input or mark the state read-only. Respect both
+ * without making either CodeMirror facet depend on the other. */
+export function editorReadOnly(state: EditorState): boolean {
+  return state.readOnly || !state.facet(EditorView.editable);
+}
+
+const editingKeys = [...defaultKeymap, ...historyKeymap];
+const lockedKeys = [
+  { key: "Backspace", run: () => true },
+  { key: "Mod-a", run: selectAll },
+];
+
+// Measure once per frame, including late line wraps as images and fonts load.
+// Keep progress local to the scroller, without reactive updates while reading.
+const readingProgress = ViewPlugin.define((view) => {
+  const measure = {
+    key: view.scrollDOM,
+    read({ scrollDOM }: EditorView) {
+      const distance = scrollDOM.scrollHeight - scrollDOM.clientHeight;
+      return distance > 0 ? Math.max(0, Math.min(1, scrollDOM.scrollTop / distance)) : 0;
+    },
+    write(value: number) {
+      view.dom.style.setProperty("--lore-read-progress", String(value));
+    },
+  };
+  const schedule = () => view.requestMeasure(measure);
+  view.scrollDOM.addEventListener("scroll", schedule, { passive: true });
+  schedule();
+  return {
+    update(update) {
+      if (update.geometryChanged || update.docChanged) schedule();
+    },
+    destroy() {
+      view.scrollDOM.removeEventListener("scroll", schedule);
+      view.dom.style.removeProperty("--lore-read-progress");
+    },
+  };
+});
+
+export function presentationExtension(mode: EditorPresentation): Extension {
+  return [
+    editorPresentation.of(mode),
+    EditorView.editorAttributes.of({ "data-lore-presentation": mode }),
+    EditorView.contentAttributes.of({
+      "aria-label":
+        mode === "reading" ? "阅读模式" : mode === "source" ? "Markdown 源码" : "正文编辑区",
+      ...(mode === "reading" ? { tabindex: "0" } : {}),
+    }),
+    mode === "reading"
+      ? Prec.highest([
+          EditorState.readOnly.of(true),
+          EditorView.editable.of(false),
+          // In a non-editable WebKit view, Backspace otherwise navigates away.
+          keymap.of(lockedKeys),
+          readingProgress,
+        ])
+      : [
+          drawSelection(),
+          EditorView.coveredMargins.of(keyboardCover),
+          keymap.compute([EditorState.readOnly, EditorView.editable], (state) =>
+            editorReadOnly(state) ? lockedKeys : editingKeys,
+          ),
+        ],
+    mode === "source" ? Prec.high(sourceTheme) : [],
+  ];
+}
+
+export const editorTheme = EditorView.theme({
+  "&": {
+    height: "100%",
+    color: "var(--lore-fg, #191c1e)",
+    backgroundColor: "transparent",
+  },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": {
+    overflow: "auto",
+    overscrollBehavior: "contain",
+    WebkitTextSizeAdjust: "100%",
+  },
+  ".cm-content": {
+    width: "100%",
+    margin: "0 auto",
+    boxSizing: "border-box",
+    caretColor: "var(--lore-caret, currentColor)",
+  },
+  ".cm-line": { padding: "0" },
+  "&[data-lore-presentation=reading]::after": {
+    content: '""',
+    position: "absolute",
+    inset: "0 0 auto",
+    height: "2px",
+    backgroundColor: "var(--lore-primary, #37618e)",
+    opacity: "0.7",
+    transform: "scaleX(var(--lore-read-progress, 0))",
+    transformOrigin: "left",
+    pointerEvents: "none",
+    zIndex: "2",
+  },
+  "&[data-lore-presentation=reading] .cm-content": { cursor: "text" },
+  "&[data-lore-presentation=reading] .cm-content:focus-visible": { outline: "none" },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":
+    {
+      backgroundColor: "var(--lore-selection, rgba(55, 97, 142, 0.28))",
+    },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--lore-caret, currentColor)" },
+  // Replaced images create line breaks even between quotes and a CJK word.
+  // Keep the browser's caret buffers in the DOM at their static positions.
+  ".cm-folded-inline .cm-widgetBuffer": { position: "absolute" },
+  ".cm-syntax-marker": {
+    color: "var(--lore-muted, #72777f)",
+    fontWeight: "400",
+    fontStyle: "normal",
+  },
+});
+
+const sourceTheme = EditorView.theme({
+  "&": { fontSize: "14px" },
+  ".cm-scroller": {
+    fontFamily: 'ui-monospace, "SF Mono", Consolas, monospace',
+    lineHeight: "1.65",
+    letterSpacing: "0",
+  },
+  ".cm-content": {
+    maxWidth: "900px",
+    padding: "clamp(22px, 4cqi, 40px) clamp(18px, 6cqi, 54px) 100px",
+  },
+});

@@ -48,6 +48,8 @@ export default {
           modApi,
           codeMirror,
           npm("@lezer/markdown"),
+          npm("@lezer/common"),
+          npm("entities"),
           vitest,
         ],
       },

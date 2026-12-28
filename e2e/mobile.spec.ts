@@ -192,6 +192,13 @@ test.describe("移动端外壳", () => {
     const reading = page.getByLabel("阅读模式");
     await expect(reading).toContainText("第1章 初入");
     await expect(reading).toContainText("新段落");
+    const navigation = page.getByRole("navigation", { name: "章节导航" });
+    await expect(navigation).toContainText("1 / 6");
+    await expect(navigation.getByRole("button", { name: /^上一章/ })).toBeDisabled();
+    await navigation.getByRole("button", { name: /^下一章/ }).click();
+    await expect(reading).toContainText("第2章 夜雨");
+    await navigation.getByRole("button", { name: /^上一章/ }).click();
+    await expect(reading).toContainText("新段落");
     await page.getByRole("button", { name: "切换到写作模式" }).click();
     await expect(page.locator(".cm-content")).toBeVisible();
     // Read/write toggle keeps the same EditorView, so undo history survives.

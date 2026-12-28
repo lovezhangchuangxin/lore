@@ -11,10 +11,14 @@
   },
   "dependencies": {
     "@codemirror/commands": "catalog:",
+    "@codemirror/lang-markdown": "catalog:",
     "@codemirror/language": "catalog:",
     "@codemirror/state": "catalog:",
     "@codemirror/view": "catalog:",
-    "@loreapp/mod-api": "workspace:*"
+    "@lezer/common": "catalog:",
+    "@lezer/markdown": "catalog:",
+    "@loreapp/mod-api": "workspace:*",
+    "entities": "catalog:"
   },
   "devDependencies": {
     "happy-dom": "catalog:",

@@ -5,8 +5,6 @@ import {
   FIRST_CHAPTER_CONTENT,
   FIRST_VERSION,
   installTauriMock,
-  type MockEmitter,
-  type MockState,
 } from "./fixtures/tauri-mock";
 import {
   externalDelete,
@@ -30,7 +28,7 @@ async function chooseProvider(page: Page, vault: string): Promise<void> {
 async function providerIdentity(page: Page, vault: string, relPath: string) {
   const identity = await page.evaluate(
     ({ path, rel }) => {
-      const emitter = (window as unknown as { __loreMockEmit: MockEmitter }).__loreMockEmit;
+      const emitter = window.__loreMockEmit;
       return emitter.providerIdentity(path, rel);
     },
     { path: vault, rel: relPath },
@@ -161,7 +159,7 @@ test.describe("SAF 检查点与文件操作", () => {
     const status = page.locator(".lore-status-save");
     await expect(status).toHaveText("未保存");
     await page.evaluate(() => {
-      const mock = (window as unknown as { __loreMock: MockState }).__loreMock;
+      const mock = window.__loreMock;
       mock.failNext.save_file = {
         code: "write-not-started",
         message: "尚未开始写入：无法打开提供方输出流。",

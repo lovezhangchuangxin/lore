@@ -122,6 +122,7 @@ export interface MockVaultTree {
 
 export interface InstallTauriMockOptions {
   readonly modWarnings?: string[];
+  readonly images?: Readonly<Record<string, string>>;
   readonly pendingRename?: PendingRename;
   /** Replace the scanned vault tree, for example with a very large book. */
   readonly vaultTree?: MockVaultTree;

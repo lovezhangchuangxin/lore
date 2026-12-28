@@ -223,7 +223,7 @@ describe("conflicted editor save-as exits", () => {
       saveError: "外部修改。覆盖失败：原位置已是另一文件。",
     });
     const wrapper = mount(MobileEditorBar, {
-      props: { tab: active, canSaveAs: true },
+      props: { tab: active, mode: "formatted", canSaveAs: true },
     });
     expect(wrapper.text()).toContain("覆盖失败：原位置已是另一文件");
     const saveAs = byText(wrapper, "另存为新文档");
@@ -233,7 +233,7 @@ describe("conflicted editor save-as exits", () => {
     wrapper.unmount();
 
     const withoutLocal = mount(MobileEditorBar, {
-      props: { tab: active, canSaveAs: false },
+      props: { tab: active, mode: "formatted", canSaveAs: false },
     });
     expect(byText(withoutLocal, "另存为新文档")).toBeUndefined();
     withoutLocal.unmount();

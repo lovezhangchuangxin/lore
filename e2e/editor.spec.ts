@@ -1,7 +1,16 @@
 import { expect, test } from "@playwright/test";
 
 import { CHAPTER_PATHS, installTauriMock } from "./fixtures/tauri-mock";
-import { DOCUMENT_END_KEY, UNDO_KEY, chooseMockVault, mockState, scrollTop, tab } from "./helpers";
+import {
+  DOCUMENT_END_KEY,
+  UNDO_KEY,
+  chooseMockVault,
+  mockState,
+  scrollTop,
+  tab,
+  visiblePassage,
+  expectRestoredPassage,
+} from "./helpers";
 
 test("输入法组字不会破坏章节装饰后的正文", async ({ page }) => {
   await installTauriMock(page);
@@ -62,7 +71,7 @@ test("切换标签后各章保留自己的撤销记录和滚动位置", async ({
   });
   await page.waitForTimeout(300);
   await expect.poll(() => scrollTop(page)).toBeGreaterThan(1000);
-  const scrolled = await scrollTop(page);
+  const passage = await visiblePassage(page);
 
   // Back in the first chapter, undo reverts only that chapter's edit.
   await tab(page, "第1章 初入").click();
@@ -75,7 +84,7 @@ test("切换标签后各章保留自己的撤销记录和滚动位置", async ({
   // visible part, so check the offset first, then jump to the end for the text).
   await tab(page, "第5章 长夜").click();
   // The snapshot is applied on the next measure pass.
-  await expect.poll(async () => Math.abs((await scrollTop(page)) - scrolled)).toBeLessThan(4);
+  await expectRestoredPassage(page, passage);
   await page.keyboard.press(DOCUMENT_END_KEY);
   await expect(page.locator(".cm-content")).toContainText("乙");
   await page.keyboard.press(UNDO_KEY);

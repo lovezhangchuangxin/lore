@@ -85,10 +85,7 @@ test.describe("桌面端三栏布局", () => {
   test("拖动受居中最小宽度约束，Escape 取消且不重挂载编辑器", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openChapterWithPanel(page);
-    await page.evaluate(() => {
-      (window as unknown as { __editorNode: Element | null }).__editorNode =
-        document.querySelector(".cm-editor");
-    });
+    const editor = await page.locator(".cm-editor").evaluateHandle((node) => node);
 
     // At 1440 with the inspector docked at 320 the sidebar grows to its own
     // maximum and the 480px editor floor still holds.
@@ -117,13 +114,10 @@ test.describe("桌面端三栏布局", () => {
     expect((await storedLayout(page)).rightWidth).toBe(474);
     await expect(page.locator("body")).not.toHaveClass(/lore-is-resizing/);
 
-    expect(
-      await page.evaluate(
-        () =>
-          document.querySelector(".cm-editor") ===
-          (window as unknown as { __editorNode: Element | null }).__editorNode,
-      ),
-    ).toBe(true);
+    expect(await editor.evaluate((node) => node === document.querySelector(".cm-editor"))).toBe(
+      true,
+    );
+    await editor.dispose();
 
     await page.locator(".cm-content").click();
     await page.keyboard.press(process.platform === "darwin" ? "Meta+End" : "Control+End");

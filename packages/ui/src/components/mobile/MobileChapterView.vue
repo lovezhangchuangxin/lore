@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import type { EditorPresentation } from "@loreapp/editor-kernel";
 
 import type { ChapterSummary } from "@loreapp/host";
 import type { DocumentStatus } from "@loreapp/mod-api";
 
-import { useChapterTypography } from "../../workbench/useChapterTypography";
-import type { ReadBlock } from "../../workbench/read-blocks";
 import ChapterTypographyPanel from "../ChapterTypographyPanel.vue";
+import EditorActions from "../EditorActions.vue";
 import EditorMount from "../EditorMount.vue";
 import UiSheet from "../ui/UiSheet.vue";
 import MobileContentsSheet from "./MobileContentsSheet.vue";
@@ -17,10 +16,10 @@ import UiIconButton from "../ui/UiIconButton.vue";
 
 defineProps<{
   tab: DocumentStatus;
+  fromDocument: boolean;
   chapters: readonly ChapterSummary[];
   tabs: readonly DocumentStatus[];
-  blocks: readonly ReadBlock[];
-  readMode: boolean;
+  mode: EditorPresentation;
   hasPanels: boolean;
   tocOpen: boolean;
   tocSection: "toc" | "open";
@@ -32,6 +31,7 @@ const emit = defineEmits<{
   back: [];
   togglePanel: [];
   toggleRead: [];
+  toggleSource: [];
   toggleToc: [];
   toggleTypography: [];
   closeTypography: [];
@@ -44,55 +44,46 @@ const emit = defineEmits<{
   reload: [id: string];
   saveAs: [id: string];
 }>();
-
-const editorRef = ref<InstanceType<typeof EditorMount> | null>(null);
-const { cssVars: typographyVars } = useChapterTypography();
-
-function focusEditor(): void {
-  editorRef.value?.focus();
-}
-
-defineExpose({ focusEditor });
 </script>
 
 <template>
-  <MobileTopbar :title="tab.title" back-label="返回书页面" @back="emit('back')">
-    <UiIconButton label="排版设置" title="排版设置" @click="emit('toggleTypography')">
+  <MobileTopbar
+    :title="tab.title"
+    :back-label="fromDocument ? '返回上一页' : '返回书页面'"
+    @back="emit('back')"
+  >
+    <EditorActions :path="tab.id" kind="chapter" :mode="mode" mobile />
+    <UiIconButton
+      v-if="mode !== 'source'"
+      opens-dialog
+      label="排版设置"
+      title="排版设置"
+      @click="emit('toggleTypography')"
+    >
       <span class="lore-mobile-topbar-aa" aria-hidden="true">Aa</span>
     </UiIconButton>
     <UiIconButton v-if="hasPanels" label="辅助面板" title="辅助面板" @click="emit('togglePanel')">
       <UiIcon name="panel-right" :size="19" />
     </UiIconButton>
     <UiIconButton
-      :label="readMode ? '切换到写作模式' : '切换到阅读模式'"
-      :title="readMode ? '切换到写作模式' : '切换到阅读模式'"
+      :label="mode === 'reading' ? '切换到写作模式' : '切换到阅读模式'"
+      :title="mode === 'reading' ? '切换到写作模式' : '切换到阅读模式'"
+      @mousedown.prevent
       @click="emit('toggleRead')"
     >
-      <UiIcon :name="readMode ? 'pen-line' : 'eye'" :size="20" />
+      <UiIcon :name="mode === 'reading' ? 'pen-line' : 'eye'" :size="20" />
     </UiIconButton>
   </MobileTopbar>
 
   <main class="lore-mobile-editor-area">
-    <EditorMount v-show="!readMode" ref="editorRef" :active-id="tab.id" :autofocus="!readMode" />
-    <article
-      v-show="readMode"
-      class="lore-mobile-read"
-      :style="typographyVars"
-      aria-label="阅读模式"
-    >
-      <template v-for="(block, index) in blocks" :key="index">
-        <h1 v-if="block.kind === 'title'">{{ block.text }}</h1>
-        <h2 v-else-if="block.kind === 'h2'">{{ block.text }}</h2>
-        <h3 v-else-if="block.kind === 'h3'">{{ block.text }}</h3>
-        <div v-else-if="block.kind === 'empty'" class="lore-mobile-read-empty" aria-hidden="true" />
-        <p v-else>{{ block.text }}</p>
-      </template>
-    </article>
+    <EditorMount :mode="mode" :active-id="tab.id" />
   </main>
 
   <MobileEditorBar
     :tab="tab"
     contents-button
+    :mode="mode"
+    @toggle-source="emit('toggleSource')"
     :can-save-as="canSaveAs"
     @toc="emit('toggleToc')"
     @retry="emit('retry', $event)"

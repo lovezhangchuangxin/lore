@@ -1,13 +1,11 @@
 import { expect, type Page } from "@playwright/test";
 
-import type { WorkbenchRuntime } from "../packages/ui/src/runtime";
 import type { SlotName } from "../packages/ui-slots/src/index";
-import { DEFAULT_BOOK_NAME, type MockEmitter, type MockState } from "./fixtures/tauri-mock";
+import { DEFAULT_BOOK_NAME, type MockState } from "./fixtures/tauri-mock";
 
+export const REDO_KEY = process.platform === "darwin" ? "Meta+Shift+z" : "Control+y";
 export const UNDO_KEY = process.platform === "darwin" ? "Meta+z" : "Control+z";
 export const DOCUMENT_END_KEY = process.platform === "darwin" ? "Meta+End" : "Control+End";
-
-type TestRuntime = Pick<WorkbenchRuntime, "errors" | "kernel">;
 
 // Assert the entire published file, including bytes outside CodeMirror's viewport.
 export async function publishedText(page: Page, relPath: string) {
@@ -18,7 +16,7 @@ export async function publishedText(page: Page, relPath: string) {
 }
 
 export function mockState(page: Page): Promise<MockState> {
-  return page.evaluate(() => (window as unknown as { __loreMock: MockState }).__loreMock);
+  return page.evaluate(() => window.__loreMock);
 }
 
 export function mockEmit(
@@ -28,7 +26,7 @@ export function mockEmit(
 ): Promise<void> {
   return page.evaluate(
     ({ event: name, times: count }) => {
-      const emitter = (window as unknown as { __loreMockEmit: MockEmitter }).__loreMockEmit;
+      const emitter = window.__loreMockEmit;
       emitter[name](count);
     },
     { event, times },
@@ -37,7 +35,7 @@ export function mockEmit(
 
 export async function setConflictNext(page: Page, value = true): Promise<void> {
   await page.evaluate((next) => {
-    (window as unknown as { __loreMock: MockState }).__loreMock.conflictNext = next;
+    window.__loreMock.conflictNext = next;
   }, value);
 }
 
@@ -48,7 +46,7 @@ export async function setChapterDeleted(
 ): Promise<void> {
   await page.evaluate(
     ({ relPath: path, deleted: nextDeleted }) => {
-      const state = (window as unknown as { __loreMock: MockState }).__loreMock;
+      const state = window.__loreMock;
       const index = state.deleted.indexOf(path);
       if (nextDeleted && index === -1) {
         state.deleted.push(path);
@@ -62,7 +60,7 @@ export async function setChapterDeleted(
 
 export function setNextVault(page: Page, vaultPath: string): Promise<void> {
   return page.evaluate((path) => {
-    (window as unknown as { __loreMock: MockState }).__loreMock.nextVaultPath = path;
+    window.__loreMock.nextVaultPath = path;
   }, vaultPath);
 }
 
@@ -123,22 +121,50 @@ export async function chooseRowAction(
   await page.getByRole("menu").getByRole("menuitem", { name: item, exact: true }).click();
 }
 
+/** Absolute scrollTop changes when CodeMirror re-estimates virtual lines.
+ * Compare the passage and its actual screen offset across remounts. */
+export function visiblePassage(page: Page) {
+  return page.locator(".cm-scroller").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const line = Array.from(el.querySelectorAll(".cm-chapter-body")).find((item) => {
+      const rect = item.getBoundingClientRect();
+      return rect.top >= box.top + 4 && rect.top < box.bottom;
+    });
+    return line
+      ? { text: line.textContent, offset: line.getBoundingClientRect().top - box.top }
+      : null;
+  });
+}
+
+export async function expectRestoredPassage(
+  page: Page,
+  saved: Awaited<ReturnType<typeof visiblePassage>>,
+) {
+  expect(saved?.text).toBeTruthy();
+  await expect
+    .poll(async () => {
+      const current = await visiblePassage(page);
+      return current && saved && current.text === saved.text
+        ? Math.abs(current.offset - saved.offset)
+        : Infinity;
+    })
+    .toBeLessThan(4);
+}
+
 export function scrollTop(page: Page): Promise<number> {
   return page.locator(".cm-scroller").evaluate((el) => el.scrollTop);
 }
 
 export async function setVanilla(page: Page, enabled: boolean): Promise<void> {
   await page.evaluate(async (value) => {
-    const runtime = (window as unknown as { __loreWorkbench: { runtime: TestRuntime } })
-      .__loreWorkbench.runtime;
+    const runtime = window.__loreWorkbench.runtime;
     await runtime.kernel.setVanilla(value);
   }, enabled);
 }
 
 export async function reloadMod(page: Page, modId: string): Promise<void> {
   await page.evaluate(async (id) => {
-    const runtime = (window as unknown as { __loreWorkbench: { runtime: TestRuntime } })
-      .__loreWorkbench.runtime;
+    const runtime = window.__loreWorkbench.runtime;
     await runtime.kernel.reloadMod(id);
   }, modId);
 }
@@ -147,24 +173,21 @@ export function runtimeErrors(
   page: Page,
 ): Promise<Array<{ modId: string | null; event?: string }>> {
   return page.evaluate(() => {
-    const runtime = (window as unknown as { __loreWorkbench: { runtime: TestRuntime } })
-      .__loreWorkbench.runtime;
+    const runtime = window.__loreWorkbench.runtime;
     return runtime.errors.map((report) => ({ modId: report.modId, event: report.event }));
   });
 }
 
 export function slotOwners(page: Page, slotName: SlotName): Promise<Array<string | null>> {
   return page.evaluate((name) => {
-    const runtime = (window as unknown as { __loreWorkbench: { runtime: TestRuntime } })
-      .__loreWorkbench.runtime;
+    const runtime = window.__loreWorkbench.runtime;
     return runtime.kernel.ctx.slots.snapshot(name).map((entry) => entry.owner);
   }, slotName);
 }
 
 export function listedMods(page: Page): Promise<Array<[string, string]>> {
   return page.evaluate(() => {
-    const runtime = (window as unknown as { __loreWorkbench: { runtime: TestRuntime } })
-      .__loreWorkbench.runtime;
+    const runtime = window.__loreWorkbench.runtime;
     return runtime.kernel.listMods().map((mod) => [mod.id, mod.status]);
   });
 }
@@ -172,14 +195,14 @@ export function listedMods(page: Page): Promise<Array<[string, string]>> {
 /** Queue results for `pickImportFile`; `null` simulates cancelling the picker. */
 export function queueDialogPaths(page: Page, paths: Array<string | null>): Promise<void> {
   return page.evaluate((values) => {
-    (window as unknown as { __loreMock: MockState }).__loreMock.dialogPaths.push(...values);
+    window.__loreMock.dialogPaths.push(...values);
   }, paths);
 }
 
 export function failNextCommand(page: Page, command: string, code = "io"): Promise<void> {
   return page.evaluate(
     ({ name, errorCode }) => {
-      (window as unknown as { __loreMock: MockState }).__loreMock.failNext[name] = {
+      window.__loreMock.failNext[name] = {
         code: errorCode,
         message: "forced failure",
       };
@@ -197,9 +220,7 @@ export async function externalEdit(
 ): Promise<void> {
   await page.evaluate(
     (input) => {
-      (
-        window as unknown as { __loreMockEmit: import("./fixtures/tauri-mock").MockEmitter }
-      ).__loreMockEmit.externalWrite(input);
+      window.__loreMockEmit.externalWrite(input);
     },
     { vaultPath, relPath, content, emit },
   );
@@ -213,9 +234,7 @@ export async function externalDelete(
 ): Promise<void> {
   await page.evaluate(
     (input) => {
-      (
-        window as unknown as { __loreMockEmit: import("./fixtures/tauri-mock").MockEmitter }
-      ).__loreMockEmit.externalDelete(input);
+      window.__loreMockEmit.externalDelete(input);
     },
     { vaultPath, relPath, emit },
   );
@@ -236,8 +255,7 @@ export function storedRecoveryLogs(
 /** Read through the attached workbench so the browser exercises the real storage adapter. */
 export function reviewDrafts(page: Page) {
   return page.evaluate(async () => {
-    const { workbench } = (window as unknown as { __loreWorkbench: { runtime: WorkbenchRuntime } })
-      .__loreWorkbench.runtime;
+    const { workbench } = window.__loreWorkbench.runtime;
     const { entries } = await workbench.listDrafts();
     return Promise.all(
       entries.map(async ({ id, state, deviceName }) => {
@@ -253,12 +271,24 @@ export async function seedRecovery(
   input: import("./fixtures/tauri-mock").MockRecoverySeed,
 ): Promise<void> {
   await page.evaluate((value) => {
-    (
-      window as unknown as { __loreMockEmit: import("./fixtures/tauri-mock").MockEmitter }
-    ).__loreMockEmit.seedRecovery(value);
+    window.__loreMockEmit.seedRecovery(value);
   }, input);
 }
 
 export function calledCommands(page: Page): Promise<string[]> {
-  return page.evaluate(() => (window as unknown as { __loreMock: MockState }).__loreMock.calls);
+  return page.evaluate(() => window.__loreMock.calls);
+}
+
+/** Let a mode change restore its snapshot before scrolling, then wait for
+ * CodeMirror to measure and place the newly visible lines. */
+export async function scrollAfterLayout(page: Page, offset: number) {
+  await page.locator(".cm-scroller").evaluate(async (el, y) => {
+    const frame = () =>
+      new Promise((resolve) => el.ownerDocument.defaultView!.requestAnimationFrame(resolve));
+    await frame();
+    await frame();
+    el.scrollTop = y;
+    await frame();
+    await frame();
+  }, offset);
 }

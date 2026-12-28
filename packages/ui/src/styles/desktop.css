@@ -285,6 +285,8 @@
 /* ---------- Editor column ---------- */
 
 .lore-main {
+  /* Measure the space below any error or recovery banners. */
+  container-type: size;
   position: relative;
   display: flex;
   flex: 1;
@@ -414,78 +416,6 @@
   opacity: 1;
 }
 
-.lore-pathbar {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex: none;
-  height: var(--lore-pathbar-height);
-  padding: 0 8px 0 14px;
-  border-bottom: 1px solid var(--lore-border);
-  background: var(--lore-surface-lowest);
-  color: var(--lore-on-surface-variant);
-  font-size: 12px;
-}
-
-.lore-pathbar-icon {
-  flex: none;
-  color: var(--lore-muted);
-}
-
-.lore-pathbar-path {
-  display: block;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lore-pathbar-sep {
-  margin: 0 4px;
-  opacity: 0.55;
-}
-
-.lore-pathbar-typography-trigger.ui-icon-button {
-  width: 30px;
-  height: 30px;
-}
-
-.lore-pathbar-aa {
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.04em;
-  line-height: 1;
-}
-
-.lore-typography-popover {
-  position: absolute;
-  top: calc(100% - 4px);
-  right: 10px;
-  z-index: 30;
-  width: min(340px, calc(100vw - 24px));
-  max-height: min(82vh, 720px);
-  overflow-y: auto;
-  border: 1px solid var(--lore-border);
-  border-radius: var(--lore-radius-lg);
-  background: var(--lore-surface-lowest);
-  box-shadow: var(--lore-shadow);
-}
-
-.lore-editor-area {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--lore-surface);
-}
-
-.lore-editor-mount {
-  height: 100%;
-}
-
 .lore-placeholder {
   display: flex;
   flex-direction: column;
@@ -521,105 +451,6 @@
   max-width: 30em;
   margin: 0;
   line-height: 1.75;
-}
-
-/* ---------- Status bar ---------- */
-
-.lore-statusbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex: none;
-  height: var(--lore-statusbar-height);
-  padding: 0 14px;
-  border-top: 1px solid var(--lore-border);
-  background: var(--lore-surface-lowest);
-  color: var(--lore-on-surface-variant);
-  font-size: 12px;
-}
-
-.lore-status-left,
-.lore-status-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.lore-status-left {
-  flex: 0 1 auto;
-  overflow: hidden;
-}
-
-.lore-status-right {
-  flex: 1 1 auto;
-  justify-content: flex-end;
-  overflow: hidden;
-}
-
-.lore-status-right > * {
-  flex: none;
-}
-
-.lore-status-right > .lore-status-save-error,
-.lore-status-right > .lore-status-recovery-error {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.lore-status-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lore-status-save {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-
-.lore-status-save.is-loading .ui-icon {
-  animation: lore-spin 0.9s linear infinite;
-}
-
-.lore-status-save-error,
-.lore-status-recovery-error {
-  max-width: 320px;
-  overflow: hidden;
-  color: var(--lore-error);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@media (max-width: 1279px) {
-  .lore-status-save-error {
-    display: none;
-  }
-}
-
-.lore-status-actions {
-  display: inline-flex;
-  flex: none;
-  gap: 10px;
-  color: var(--lore-error);
-}
-
-.lore-status-actions .lore-link-button {
-  color: inherit;
-  font-size: 12px;
-}
-
-.lore-status-right .lore-status-badge {
-  font-size: 11px;
-}
-
-@keyframes lore-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 /* ---------- Right dock ---------- */
@@ -790,9 +621,5 @@
   .lore-tab,
   .lore-tree-row {
     transition: none;
-  }
-
-  .lore-status-save.is-loading .ui-icon {
-    animation: none !important;
   }
 }

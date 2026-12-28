@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import type { EditorPresentation } from "@loreapp/editor-kernel";
 import type { SafActions } from "@loreapp/host";
 import type { DocumentStatus } from "@loreapp/mod-api";
 
 import { hasActions, documentTarget, type EntryTarget } from "../../workbench/actions";
 import { pathBasename } from "../../workbench/tree";
+import EditorActions from "../EditorActions.vue";
 import EditorMount from "../EditorMount.vue";
 import MobileEditorBar from "./MobileEditorBar.vue";
 import MobileOpenTabsSheet from "./MobileOpenTabsSheet.vue";
@@ -13,6 +15,7 @@ import UiIconButton from "../ui/UiIconButton.vue";
 
 const props = defineProps<{
   allowed?: SafActions;
+  mode: EditorPresentation;
   tab: DocumentStatus;
   tabs: readonly DocumentStatus[];
   openTabsOpen: boolean;
@@ -21,6 +24,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   back: [];
+  toggleRead: [];
+  toggleSource: [];
   toggleOpenTabs: [];
   switchTab: [id: string];
   closeTab: [id: string];
@@ -42,6 +47,14 @@ function tabActionTarget(): EntryTarget {
 
 <template>
   <MobileTopbar :title="tab.title" back-label="返回上一页" @back="emit('back')">
+    <EditorActions :path="tab.id" kind="document" :mode="mode" mobile />
+    <UiIconButton
+      :label="mode === 'reading' ? '切换到编辑模式' : '切换到阅读模式'"
+      @mousedown.prevent
+      @click="emit('toggleRead')"
+    >
+      <UiIcon :name="mode === 'reading' ? 'pen-line' : 'eye'" :size="20" />
+    </UiIconButton>
     <UiIconButton label="已打开文档" title="已打开文档" @click="emit('toggleOpenTabs')">
       <UiIcon name="layers" :size="19" />
     </UiIconButton>
@@ -56,10 +69,12 @@ function tabActionTarget(): EntryTarget {
   </MobileTopbar>
 
   <main class="lore-mobile-editor-area">
-    <EditorMount :active-id="tab.id" />
+    <EditorMount :active-id="tab.id" :mode="mode" />
   </main>
 
   <MobileEditorBar
+    :mode="mode"
+    @toggle-source="emit('toggleSource')"
     :tab="tab"
     :can-save-as="canSaveAs"
     @retry="emit('retry', $event)"

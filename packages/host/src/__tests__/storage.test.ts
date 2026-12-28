@@ -37,6 +37,23 @@ beforeEach(() => {
 });
 
 describe("binding documents to a vault", () => {
+  it.each(providers)(
+    "keeps image reads in the attached $name vault",
+    async ({ vaultPath, vaultId }) => {
+      const storage = createHostBridge().bindVault(vaultPath, vaultId);
+      await expect(storage.readImage("../a.png")).rejects.toMatchObject({ code: "protocol" });
+      await expect(storage.readImage("notes.md")).rejects.toMatchObject({
+        code: "unsupported-format",
+      });
+      expect(ipc).not.toHaveBeenCalled();
+      ipc.mockResolvedValueOnce(new Uint8Array([1, 2, 3]).buffer);
+      await expect(storage.readImage("图片/灯.jpg")).resolves.toBe("data:image/jpeg;base64,AQID");
+      expect(ipc).toHaveBeenCalledWith("read_document_image", {
+        vaultPath,
+        relPath: "图片/灯.jpg",
+      });
+    },
+  );
   it("rejects delayed responses bound to another document and a missing provider identity", async () => {
     const frame = buildFrame({ ...validHeader, relPath: "B.md", kind: "document" }, "正文");
     ipc.mockResolvedValueOnce(frame).mockResolvedValueOnce(frame);

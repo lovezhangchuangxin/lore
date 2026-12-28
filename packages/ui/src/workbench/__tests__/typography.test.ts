@@ -49,11 +49,33 @@ describe("chapter typography preferences", () => {
     expect(readChapterTypography(storage)).toEqual(CHAPTER_TYPOGRAPHY_DEFAULTS);
 
     const next = { ...CHAPTER_TYPOGRAPHY_DEFAULTS, fontSize: 22, contentWidth: 720 };
-    writeChapterTypography(storage, next);
+    expect(writeChapterTypography(next, storage)).toBeNull();
     expect(readChapterTypography(storage)).toEqual(next);
 
-    const corrupt = memoryStorage("{not json");
-    expect(readChapterTypography(corrupt)).toEqual(CHAPTER_TYPOGRAPHY_DEFAULTS);
+    for (const raw of [
+      "{not json",
+      "null",
+      "[]",
+      "{}",
+      '{"fontSize":"21"}',
+      '{"fontSize":20,"version":2}',
+      '{"gridColor":"bad"}',
+    ]) {
+      const corrupt = memoryStorage(raw);
+      expect(readChapterTypography(corrupt)).toBe("invalid");
+      expect(writeChapterTypography(next, corrupt)).toBe("invalid");
+      expect(corrupt.peek()).toBe(raw);
+    }
+    const blocked = {
+      getItem: () => {
+        throw Error("denied");
+      },
+      setItem: () => {
+        throw Error("denied");
+      },
+    };
+    expect(writeChapterTypography(next, blocked)).toBe("unavailable");
+    expect(writeChapterTypography(next, { ...blocked, getItem: () => null })).toBe("unavailable");
   });
 
   it("rejects malformed hex colours and snaps stored values to the panel steps", () => {
@@ -93,7 +115,7 @@ describe("chapter typography preferences", () => {
       gridOpacity: 0.4,
     });
     expect(vars["--lore-editor-font-size"]).toBe("20px");
-    expect(vars["--lore-editor-line-height-px"]).toBe("36px");
+    expect(vars["--lore-editor-line-height"]).toBe("1.8");
     expect(vars["--lore-editor-paragraph-spacing"]).toBe("1.4em");
     expect(vars["--lore-editor-indent"]).toBe("0em");
     expect(vars["--lore-editor-title-align"]).toBe("center");
@@ -102,9 +124,5 @@ describe("chapter typography preferences", () => {
 
     const hidden = typographyCssVars({ ...CHAPTER_TYPOGRAPHY_DEFAULTS, gridEnabled: false });
     expect(hidden["--lore-editor-grid-opacity"]).toBe("0");
-
-    expect(typographyCssVars(CHAPTER_TYPOGRAPHY_DEFAULTS)["--lore-editor-line-height-px"]).toBe(
-      "27.9px",
-    );
   });
 });

@@ -34,6 +34,12 @@ export function install(options: InstallTauriMockOptions) {
       state.appExited += 1;
       return undefined;
     },
+    read_document_image(args: MockArgs) {
+      const path = String(args.relPath);
+      const encoded = !state.deleted.includes(path) && options.images?.[path];
+      if (!encoded) throw { code: "not-found", message: "image not found" };
+      return Uint8Array.from(atob(encoded), (item) => item.charCodeAt(0)).buffer;
+    },
     scan_vault() {
       return treeCopy();
     },
@@ -113,5 +119,5 @@ export function install(options: InstallTauriMockOptions) {
       return { requestId: id, relPath: args.relPath ?? null, result: await invoke(cmd, args) };
     },
   };
-  (window as unknown as { __TAURI_INTERNALS__: typeof transport }).__TAURI_INTERNALS__ = transport;
+  window.__TAURI_INTERNALS__ = transport;
 }

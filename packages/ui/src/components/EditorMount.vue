@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
+import type { EditorPresentation } from "@loreapp/editor-kernel";
 import { getWorkbenchRuntime } from "../runtime";
 
-const props = withDefaults(defineProps<{ activeId: string; autofocus?: boolean }>(), {
-  autofocus: true,
-});
+const props = defineProps<{ activeId: string; mode: EditorPresentation }>();
 
 const mountEl = ref<HTMLElement | null>(null);
 // The editor core owns the single EditorView; it must never live inside Vue's
@@ -60,18 +59,15 @@ onMounted(() => {
   if (!mountEl.value) {
     return;
   }
+  editorCore.setPresentation(props.mode);
   editorCore.mount(mountEl.value);
-  if (props.autofocus) {
-    editorCore.focus();
-  }
+  editorCore.focus();
 
   // Opening or closing the soft keyboard and rotating the device resize the
   // editor area. Keep a focused caret visible after the new frame settles.
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect;
-      // v-show temporarily reports a zero-sized editor. Keep the last visible
-      // size so returning from reading mode does not reveal an offscreen caret.
       if (!box || box.width === 0 || box.height === 0) {
         return;
       }
@@ -80,7 +76,7 @@ onMounted(() => {
         return;
       }
       lastEditorSize = size;
-      if (props.autofocus && editorCore.hasFocus()) {
+      if (props.mode !== "reading" && editorCore.hasFocus()) {
         editorCore.revealSelection();
       }
     });
@@ -89,21 +85,21 @@ onMounted(() => {
 });
 
 watch(
-  () => props.activeId,
-  async () => {
-    // The core has already switched to the new document; keep typing where it left off.
-    if (props.autofocus) {
-      await nextTick();
-      editorCore.focus();
-    }
+  () => props.mode,
+  (mode) => {
+    editorCore.setPresentation(mode);
+    editorCore.focus();
   },
 );
 
-function focus(): void {
-  editorCore.focus();
-}
-
-defineExpose({ focus });
+watch(
+  () => props.activeId,
+  async () => {
+    // The core has already switched to the new document; keep typing where it left off.
+    await nextTick();
+    editorCore.focus();
+  },
+);
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
