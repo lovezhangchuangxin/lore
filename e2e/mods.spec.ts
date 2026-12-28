@@ -282,7 +282,8 @@ test.describe("Android EditContext", () => {
     });
     await chooseMockVault(page);
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
+    await page.getByRole("button", { name: "切换到编辑模式" }).click();
     const content = page.locator(".cm-content");
     await expect(content).toHaveAttribute("contenteditable", "false");
     await expect(content).toHaveJSProperty("editContext", null);

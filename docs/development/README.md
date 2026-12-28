@@ -7,7 +7,7 @@
 Phase 1 已打通本地书库、写作与阅读、数据保护和 Mod 运行时。
 
 - [书库](../product/features/library.md)支持新建、导入、改名与删除。桌面用本地目录，Android 默认用应用私有目录。系统目录授权（SAF）仅限[独立验证包](android-saf-refactor.md)。
-- [章节与普通文档](../product/features/editor.md)共用编辑、阅读、源码、撤销和自动保存。章节按显示行绘制网格，[普通文档](../product/features/documents.md)支持 Markdown 原位编辑。
+- [章节与普通文档](../product/features/editor.md)直接在排版后的正文读写。手机打开已有文件默认只读，点笔原地编辑。章节按显示行绘制网格，[普通文档](../product/features/documents.md)支持 Markdown 原位编辑。
 - [数据保护](../architecture/rust-core.md)覆盖恢复日志、文件监听、冲突检测、改名恢复与草稿保全。持久化写入的来源确认与结果核对见 [ADR-0017](../adr/0017-vault-mutation-evidence-and-draft-safety.md)。
 - [Mod 运行时](../mods/README.md)支持热重载和原版模式。官方 Mod `word-count` 与 `dialogue` 分别示范界面插槽与编辑器装饰，文档和编辑器服务见 [ADR-0012](../adr/0012-kernel-document-editor-services.md)。
 
@@ -36,7 +36,7 @@ Phase 1 已打通本地书库、写作与阅读、数据保护和 Mod 运行时�
 
 ## 验证记录
 
-[按日期浏览全部验证](spikes/README.md) · [首轮真机输入法](spikes/2026-12-23-ime.md) · [书库与草稿保护](spikes/2026-12-27-data-safety-verification.md) · [章节与普通文档回归](spikes/2026-12-28-editor-experience.md)
+[按日期浏览全部验证](spikes/README.md) · [首轮真机输入法](spikes/2026-12-23-ime.md) · [书库与草稿保护](spikes/2026-12-27-data-safety-verification.md) · [章节与普通文档原位读写](spikes/2026-12-29-unified-editor.md)
 
 每次验证记录在 `spikes/YYYY-MM-DD-<name>.md`，写清假设、步骤、环境（系统、WebView 与输入法版本）、结果、结论与未覆盖项。
 

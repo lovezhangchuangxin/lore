@@ -80,7 +80,7 @@ packages/ui/src/
     ui/                 自建基础组件（UiIcon / UiButton / UiIconButton / UiMenu / UiSheet / PaneSeparator）
   styles/               主题与公用组件、桌面外壳、移动外壳与书库、编辑器工具栏、排版面板
   workbench/            工作台装配、桌面布局、移动导航、共享条目操作与弹窗
-    useEditorPresentation.ts  两端共用的模式切换与切换文件后的模式选择
+    useEditorPresentation.ts  当前文件的源码开关，手机只读权限由移动导航提供
     vault/              书库接入、刷新、会话、存储适配、来源确认、写入与未决操作核对
       images.ts         插图的并发读取、缓存与按路径刷新
   __tests__/            运行时单元测试

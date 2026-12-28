@@ -1,5 +1,5 @@
 import { onBackButtonPress, exit as exitApp } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -124,6 +124,8 @@ export interface HostBridge {
     official: boolean,
   ): Promise<string>;
   showMainWindow(): Promise<void>;
+  /** macOS keeps a candidate session outside the WebView's DOM. */
+  discardMarkedText?(): void;
   /**
    * Listen for native window close requests. The request is kept pending until
    * the shell flushes edits and explicitly calls `destroyWindow()`.
@@ -269,6 +271,14 @@ function parseVaultChangedEvent(payload: unknown): VaultChangedEvent | null {
 export function createHostBridge(): HostBridge {
   const hasRecovery = (globalThis as { __LORE_SAF_RECOVERY__?: boolean }).__LORE_SAF_RECOVERY__;
   return {
+    discardMarkedText:
+      isTauri() && /Macintosh/.test(navigator.userAgent) && !/Mobile/.test(navigator.userAgent)
+        ? () => {
+            void call<void>("discard_marked_text").catch((error: unknown) => {
+              console.warn("[lore:host] could not clear native composition", error);
+            });
+          }
+        : undefined,
     localRecovery: hasRecovery
       ? {
           list: (offset, query) => call("list_local_recovery", { offset, query }),

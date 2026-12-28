@@ -5,7 +5,7 @@ import type { EditorDecorationContext } from "@loreapp/mod-api";
 
 import { parseChapterLine, type HeadingKind, type InlineKind } from "./syntax";
 import { editorReadOnly } from "./presentation";
-import { foldInlineMarker } from "./decorations";
+import { editingSyntax, foldInlineMarker } from "./decorations";
 
 function headingLineDecoration(kind: HeadingKind): Decoration {
   const className =
@@ -16,15 +16,6 @@ function headingLineDecoration(kind: HeadingKind): Decoration {
 function markDecoration(kind: InlineKind): Decoration {
   const className = kind === "strong" ? "cm-strong" : kind === "em" ? "cm-em" : "cm-strong-em";
   return Decoration.mark({ class: className });
-}
-
-function selectionTouches(view: EditorView["state"], from: number, to: number): boolean {
-  for (const range of view.selection.ranges) {
-    if (range.empty ? range.from <= to && range.to >= from : range.from < to && range.to > from) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -60,7 +51,7 @@ export function chapterSyntaxProvider({ view }: EditorDecorationContext): Range<
           ranges.push(Decoration.line({ class: "cm-chapter-body" }).range(line.from));
         }
         for (const marker of parsed.markers) {
-          if (!reading && selectionTouches(view.state, marker.from, marker.to)) {
+          if (!reading && editingSyntax(view.state, marker.from, marker.to)) {
             ranges.push(
               Decoration.mark({ class: "cm-syntax-marker" }).range(marker.from, marker.to),
             );

@@ -24,6 +24,8 @@ export interface WorkbenchModSource {
 }
 
 export interface WorkbenchRuntimeOptions extends SlotRendererOptions {
+  /** Clear any system-owned candidate when abandoning an editor composition. */
+  readonly onDiscardPreedit?: () => void;
   /** Host module table exposed to Mod factories via `require(specifier)`. */
   readonly sharedModules?: Readonly<Record<string, unknown>>;
   /** Start in vanilla mode (official Mods only). */
@@ -115,6 +117,7 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
   declarePublicSlots(kernel);
   let workbench: WorkbenchRuntime["workbench"] | undefined;
   const editorCore = createEditorCore({
+    onDiscardPreedit: options.onDiscardPreedit,
     resources: {
       readImage: (path, needed) => workbench?.readImage(path, needed) ?? Promise.resolve(null),
       imageRevision: (path) => workbench?.imageRevision(path) ?? 0,

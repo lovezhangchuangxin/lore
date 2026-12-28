@@ -5,21 +5,18 @@ import type { EditorPresentation } from "@loreapp/editor-kernel";
 import { getWorkbenchRuntime } from "../../runtime";
 import { isImeComposing } from "../../ime";
 import EditorActions from "../EditorActions.vue";
+import EditorSourceButton from "../EditorSourceButton.vue";
 import ChapterTypographyPanel from "../ChapterTypographyPanel.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
 const props = defineProps<{
+  mode: EditorPresentation;
   path: string;
   kind: "chapter" | "document";
 }>();
 
-const mode = defineModel<EditorPresentation>("mode", { required: true });
-const modes = [
-  { value: "formatted", icon: "pen-line", label: "编辑" },
-  { value: "reading", icon: "book-open", label: "阅读" },
-  { value: "source", icon: "code", label: "源码" },
-] as const;
+const emit = defineEmits<{ toggleSource: [] }>();
 
 const editor = getWorkbenchRuntime().editorCore;
 const segments = computed(() => props.path.split(/[\\/]/).filter(Boolean));
@@ -92,23 +89,13 @@ onBeforeUnmount(removeListeners);
       </template>
     </span>
     <EditorActions :path="path" :kind="kind" :mode="mode" @format="close(false)" />
-    <div class="lore-editor-modes" role="group" aria-label="显示模式">
-      <button
-        v-for="item in modes"
-        :key="item.value"
-        type="button"
-        :aria-pressed="mode === item.value"
-        :title="item.label"
-        @mousedown.prevent
-        @click="
-          close(false);
-          mode = item.value;
-        "
-      >
-        <UiIcon :name="item.icon" :size="14" />
-        <span>{{ item.label }}</span>
-      </button>
-    </div>
+    <EditorSourceButton
+      :mode="mode"
+      @toggle="
+        close(false);
+        emit('toggleSource');
+      "
+    />
     <UiIconButton
       v-if="kind === 'chapter' && mode !== 'source'"
       ref="trigger"

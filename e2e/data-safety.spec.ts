@@ -21,6 +21,7 @@ import {
   storedRecoveryLogs,
   tab,
   mobileBooks,
+  enableMobileEditing,
 } from "./helpers";
 
 test("启动时恢复日志提示来源设备与时间，恢复后按正常流程保存", async ({ page }) => {
@@ -551,7 +552,7 @@ test.describe("移动端前台重扫与恢复提示", () => {
     await expect(page.getByRole("button", { name: "本机恢复中心" })).toHaveCount(0);
     await mockEmit(page, "backButton");
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
     const content = page.locator(".cm-content");
     await expect(content).toContainText("正文第一行。");
     expect((await mockState(page)).calls).not.toContain("start_watching");
@@ -565,6 +566,7 @@ test.describe("移动端前台重扫与恢复提示", () => {
     const scans = async () =>
       (await mockState(page)).calls.filter((name) => name === "scan_vault").length;
     const before = await scans();
+    await enableMobileEditing(page);
     await page.locator(".cm-line").filter({ hasText: "风起。" }).click();
     await page.keyboard.press("End");
     const client = await page.context().newCDPSession(page);
@@ -598,7 +600,7 @@ test.describe("移动端前台重扫与恢复提示", () => {
       deviceName: "手机",
     });
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
     const dialog = page.getByRole("dialog", { name: "发现未保存的恢复日志" });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("手机");
@@ -620,7 +622,7 @@ test.describe("移动端前台重扫与恢复提示", () => {
       deviceName: "手机",
     });
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
     const dialog = page.getByRole("dialog", { name: "发现未保存的恢复日志" });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("手机");
@@ -637,7 +639,7 @@ test.describe("移动端前台重扫与恢复提示", () => {
     expect(state.appExited).toBe(0);
 
     await page.getByRole("button", { name: "返回书页面" }).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
     await expect(dialog).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);

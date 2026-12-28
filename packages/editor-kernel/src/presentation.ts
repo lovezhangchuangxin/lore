@@ -17,10 +17,31 @@ export function editorReadOnly(state: EditorState): boolean {
 }
 
 const editingKeys = [...defaultKeymap, ...historyKeymap];
-const lockedKeys = [
-  { key: "Backspace", run: () => true },
-  { key: "Mod-a", run: selectAll },
-];
+const lockedKeys = [{ key: "Mod-a", run: selectAll }];
+
+// A tap can move the browser's invisible caret in a non-editable WebView.
+// Keep the typing position until there is an actual selection to copy or clear.
+const readingSelection = EditorState.transactionFilter.of((tr) =>
+  tr.isUserEvent("select.pointer") && tr.selection?.main.empty && tr.startState.selection.main.empty
+    ? []
+    : tr,
+);
+
+// CM can defer Android Enter/Backspace until the next frame. Cancel them
+// before the browser navigates back or the user unlocks the editor. Let
+// focused links handle Enter and keep embedded controls independent.
+const protectLockedContent = ViewPlugin.define((view) => {
+  function guard(event: KeyboardEvent) {
+    if (
+      event.target === view.contentDOM &&
+      (event.key === "Backspace" || event.key === "Enter") &&
+      editorReadOnly(view.state)
+    )
+      event.preventDefault();
+  }
+  view.contentDOM.addEventListener("keydown", guard, true);
+  return { destroy: () => view.contentDOM.removeEventListener("keydown", guard, true) };
+});
 
 // Measure once per frame, including late line wraps as images and fonts load.
 // Keep progress local to the scroller, without reactive updates while reading.
@@ -52,6 +73,7 @@ const readingProgress = ViewPlugin.define((view) => {
 export function presentationExtension(mode: EditorPresentation): Extension {
   return [
     editorPresentation.of(mode),
+    protectLockedContent,
     EditorView.editorAttributes.of({ "data-lore-presentation": mode }),
     EditorView.contentAttributes.of({
       "aria-label":
@@ -62,9 +84,8 @@ export function presentationExtension(mode: EditorPresentation): Extension {
       ? Prec.highest([
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
-          // In a non-editable WebKit view, Backspace otherwise navigates away.
+          readingSelection,
           keymap.of(lockedKeys),
-          readingProgress,
         ])
       : [
           drawSelection(),
@@ -73,7 +94,7 @@ export function presentationExtension(mode: EditorPresentation): Extension {
             editorReadOnly(state) ? lockedKeys : editingKeys,
           ),
         ],
-    mode === "source" ? Prec.high(sourceTheme) : [],
+    mode === "source" ? Prec.high(sourceTheme) : readingProgress,
   ];
 }
 
@@ -96,7 +117,7 @@ export const editorTheme = EditorView.theme({
     caretColor: "var(--lore-caret, currentColor)",
   },
   ".cm-line": { padding: "0" },
-  "&[data-lore-presentation=reading]::after": {
+  "&:not([data-lore-presentation=source])::after": {
     content: '""',
     position: "absolute",
     inset: "0 0 auto",

@@ -5,6 +5,29 @@ import { describe, expect, it, vi } from "vitest";
 import { A, B, append, setup, viewOf } from "./fixtures/editor";
 
 describe("editor composition", () => {
+  it("clears only an unfinished native candidate before a tab switch", () => {
+    const { parent, core, onDiscardPreedit } = setup();
+    core.openDocument(A, "甲");
+    core.mount(parent);
+    core.openDocument(B, "乙", "document");
+    const first = viewOf(parent);
+    first.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    append(core, "ni");
+    core.showDocument(B);
+    expect(onDiscardPreedit).toHaveBeenCalledTimes(1);
+    expect(core.getText(A)).toBe("甲");
+    const second = viewOf(parent);
+    second.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    append(core, "新");
+    second.contentDOM.dispatchEvent(
+      new CompositionEvent("compositionend", { data: "新", bubbles: true }),
+    );
+    core.showDocument(A);
+    core.showDocument(B);
+    expect(onDiscardPreedit).toHaveBeenCalledTimes(1);
+    expect(core.getText(B)).toBe("乙新");
+  });
+
   it("recreates the view when switching tabs during an IME composition", () => {
     const { parent, core } = setup();
     core.openDocument(A, "甲");

@@ -17,6 +17,7 @@ import {
   mockState,
   queueDialogPaths,
   setConflictNext,
+  enableMobileEditing,
 } from "./helpers";
 
 test.describe("移动端外壳", () => {
@@ -184,9 +185,10 @@ test.describe("移动端外壳", () => {
 
     await mobileBooks(page).click();
     await expect(page.getByRole("heading", { name: "目录" })).toBeVisible();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
 
     await expect(page.locator(".cm-content")).toBeVisible();
+    await enableMobileEditing(page);
     await page.keyboard.type("新段落");
     await page.getByRole("button", { name: "切换到阅读模式" }).click();
     const reading = page.getByLabel("阅读模式");
@@ -199,7 +201,7 @@ test.describe("移动端外壳", () => {
     await expect(reading).toContainText("第2章 夜雨");
     await navigation.getByRole("button", { name: /^上一章/ }).click();
     await expect(reading).toContainText("新段落");
-    await page.getByRole("button", { name: "切换到写作模式" }).click();
+    await page.getByRole("button", { name: "切换到编辑模式" }).click();
     await expect(page.locator(".cm-content")).toBeVisible();
     // Read/write toggle keeps the same EditorView, so undo history survives.
     await page.keyboard.press(UNDO_KEY);
@@ -219,8 +221,8 @@ test.describe("移动端外壳", () => {
     await expect(sheet).toBeVisible();
     await sheet.getByRole("button", { name: "第2章 夜雨", exact: true }).click();
     await expect(reading).toContainText("第2章 夜雨");
-    await expect(page.getByRole("button", { name: "切换到写作模式" })).toBeVisible();
-    await page.getByRole("button", { name: "切换到写作模式" }).click();
+    await expect(page.getByRole("button", { name: "切换到编辑模式" })).toBeVisible();
+    await page.getByRole("button", { name: "切换到编辑模式" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第2章 夜雨");
 
     await page.getByRole("button", { name: "返回书页面" }).click();
@@ -233,7 +235,7 @@ test.describe("移动端外壳", () => {
     await installTauriMock(page);
     await chooseMockVault(page);
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
     const tocButton = page.getByRole("button", { name: "目录", exact: true });
     await tocButton.click();
@@ -255,7 +257,7 @@ test.describe("移动端外壳", () => {
     await installTauriMock(page);
     await chooseMockVault(page);
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
 
     await page.getByRole("button", { name: "目录", exact: true }).click();
@@ -294,8 +296,9 @@ test.describe("移动端外壳", () => {
     await installTauriMock(page);
     await chooseMockVault(page);
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
+    await enableMobileEditing(page);
     await page.keyboard.type("返回层级");
     await expect(page.locator(".lore-status-save")).toHaveText("未保存");
 
@@ -314,6 +317,7 @@ test.describe("移动端外壳", () => {
     await page.getByRole("button", { name: "返回书页面" }).click();
     await page.getByRole("button", { name: "第2章 夜雨", exact: true }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第2章 夜雨");
+    await enableMobileEditing(page);
     await page.keyboard.type("改");
     await expect(page.getByRole("heading", { name: "保存前转换文件格式？" })).toBeVisible({
       timeout: 5000,
@@ -352,8 +356,9 @@ test.describe("移动端外壳", () => {
     await installTauriMock(page);
     await chooseMockVault(page);
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
+    await enableMobileEditing(page);
     await page.keyboard.type("返回前");
     await expect(page.locator(".lore-status-save")).toHaveText("未保存");
 
@@ -374,8 +379,9 @@ test.describe("移动端外壳", () => {
     await installTauriMock(page);
     await chooseMockVault(page);
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
     await expect(page.locator(".cm-chapter-title")).toHaveText("第1章 初入");
+    await enableMobileEditing(page);
     await page.keyboard.type("留在这里");
     await expect(page.locator(".lore-status-save")).toHaveText("未保存");
     await setConflictNext(page);
@@ -389,7 +395,7 @@ test.describe("移动端外壳", () => {
 
     // The app stays usable and the unsaved edit is still in the open tab.
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
     await expect(page.locator(".cm-content")).toContainText("留在这里");
     await page.getByRole("button", { name: "用当前内容替换磁盘上的文件" }).click();
     await expect(page.locator(".lore-status-save")).toHaveText("已保存");

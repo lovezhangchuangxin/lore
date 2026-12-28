@@ -5,11 +5,10 @@ import type { DocumentStatus } from "@loreapp/mod-api";
 
 import { hasActions, documentTarget, type EntryTarget } from "../../workbench/actions";
 import { pathBasename } from "../../workbench/tree";
-import EditorActions from "../EditorActions.vue";
 import EditorMount from "../EditorMount.vue";
 import MobileEditorBar from "./MobileEditorBar.vue";
 import MobileOpenTabsSheet from "./MobileOpenTabsSheet.vue";
-import MobileTopbar from "./MobileTopbar.vue";
+import MobileEditorTopbar from "./MobileEditorTopbar.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
@@ -46,15 +45,13 @@ function tabActionTarget(): EntryTarget {
 </script>
 
 <template>
-  <MobileTopbar :title="tab.title" back-label="返回上一页" @back="emit('back')">
-    <EditorActions :path="tab.id" kind="document" :mode="mode" mobile />
-    <UiIconButton
-      :label="mode === 'reading' ? '切换到编辑模式' : '切换到阅读模式'"
-      @mousedown.prevent
-      @click="emit('toggleRead')"
-    >
-      <UiIcon :name="mode === 'reading' ? 'pen-line' : 'eye'" :size="20" />
-    </UiIconButton>
+  <MobileEditorTopbar
+    :tab="tab"
+    :mode="mode"
+    back-label="返回上一页"
+    @back="emit('back')"
+    @toggle-read="emit('toggleRead')"
+  >
     <UiIconButton label="已打开文档" title="已打开文档" @click="emit('toggleOpenTabs')">
       <UiIcon name="layers" :size="19" />
     </UiIconButton>
@@ -66,7 +63,7 @@ function tabActionTarget(): EntryTarget {
     >
       <UiIcon name="more-horizontal" :size="19" />
     </UiIconButton>
-  </MobileTopbar>
+  </MobileEditorTopbar>
 
   <main class="lore-mobile-editor-area">
     <EditorMount :active-id="tab.id" :mode="mode" />

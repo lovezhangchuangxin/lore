@@ -2,7 +2,7 @@ import type { Line, Range } from "@codemirror/state";
 import { Decoration, type EditorView, type WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 
-import { foldInlineMarker } from "../decorations";
+import { editingSyntax, foldInlineMarker } from "../decorations";
 import { editorPresentation, editorReadOnly } from "../presentation";
 
 /** An inline replacement from the viewport plugin must never cross a newline.
@@ -16,13 +16,7 @@ export function createDocumentRanges(view: EditorView) {
   const last = doc.lineAt(view.viewport.to);
 
   function editing(from: number, to: number): boolean {
-    // At a caret boundary, show what Backspace or Delete would remove.
-    return (
-      !reading &&
-      state.selection.ranges.some((range) =>
-        range.empty ? range.from <= to && range.to >= from : range.from < to && range.to > from,
-      )
-    );
+    return !reading && editingSyntax(state, from, to);
   }
   function lines(from: number, to: number, visit: (line: Line) => void) {
     if (from > last.to || to < first.from) return;

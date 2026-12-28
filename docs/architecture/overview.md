@@ -42,7 +42,7 @@
 
 - **小说**位于书库顶层。只有 `<书>/正文/*.md` 和 `<书>/正文/<卷>/*.md` 按章节语法显示，支持标题、强调和逐段排版。
 - **普通文档**使用 CommonMark 与 GFM。原始 HTML 按文字显示，frontmatter 没有专门的处理。
-- 宿主按路径给出文件类型。两类文件共用一个编辑器，在原文上直接显示格式，也能切换阅读和源码。语法、装饰和主题按类型配置。详见[写作与阅读](../product/features/editor.md)。
+- 宿主按路径给出文件类型。两类文件共用一个编辑器，桌面直接读写排版后的正文，手机用只读状态防止误输入。语法、装饰和主题按类型配置。详见[写作与阅读](../product/features/editor.md)。
 - TXT 可拆章导入为书，单个 TXT 或 Markdown 可导入为文档。Markdown 目录、导入为书和导出尚在规划，见[转换规则](data-model.md#4-导入与导出转换)。
 
 ## 关键流程
@@ -56,7 +56,7 @@
 → 停止输入后，documents 服务经 DocumentStore.save() → VaultStorage.save 提交 checked 基线与文件身份 → Rust save_file（Request / Reply 与 WriteOutcome：同步暂存、核对 mtime / 原始字节哈希 / 文件身份、原子替换）→ 回执写入文档状态并显示“已保存”
 ```
 
-普通文档走同样的 HostBridge / EditorKernel 流程。宿主根据书库中的位置确定类型，编辑器据此切换语法和样式。两种视图共用只读阅读和源码编辑。
+普通文档走同样的 HostBridge / EditorKernel 流程。宿主根据书库中的位置确定类型，编辑器据此切换语法和样式。
 
 **外部修改了文件**
 

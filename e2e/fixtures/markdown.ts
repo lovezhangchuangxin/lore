@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { installTauriMock } from "./tauri-mock";
-import { chooseMockVault } from "../helpers";
+import { chooseMockVault, enableMobileEditing } from "../helpers";
 
 export function androidEditor(chrome: 119 | 133 = 133) {
   return {
@@ -83,6 +83,11 @@ export async function openNote(page: Page, mobile = false, content = source) {
   if (mobile) await page.getByRole("tab", { name: "文件" }).click();
   await page.getByText("随笔", { exact: true }).first().click();
   await expect(page.locator(".cm-content")).toBeFocused();
+}
+
+export async function editNote(page: Page, mobile = false, content = source) {
+  await openNote(page, mobile, content);
+  if (mobile) await enableMobileEditing(page);
 }
 
 export function editorButton(page: Page, name: string) {

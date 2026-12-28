@@ -11,7 +11,7 @@ Lore 让你在同一个本地文件夹里写小说、整理资料和阅读。章
 ## 现在可以做什么
 
 - [管理书库](docs/product/features/library.md)。按书、卷和章组织小说，在普通目录里存放大纲、设定和灵感。TXT 可拆章导入为书，也可保留为单篇文档。原文件不受影响。
-- [写作与阅读](docs/product/features/editor.md)。编辑、阅读和源码共用一份原稿。章节支持自定义排版与逐行网格，普通文档支持 [Markdown 列表、表格、链接和插图](docs/product/features/documents.md)。
+- [写作与阅读](docs/product/features/editor.md)。桌面打开正文就能读写。手机打开已有文件默认只读，点笔即可原地编辑。章节支持自定义排版与逐行网格，普通文档支持 [Markdown 列表、表格、链接和插图](docs/product/features/documents.md)。
 - [扩展应用](docs/mods/README.md)。用 JS 编写 Mod，修改界面、编辑器和主题。可从官方 Mod `word-count` 和 `dialogue` 入手，开发时支持热重载。
 
 ## 技术栈

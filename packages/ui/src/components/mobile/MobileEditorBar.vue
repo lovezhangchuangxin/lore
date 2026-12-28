@@ -7,6 +7,7 @@ import type { DocumentStatus } from "@loreapp/mod-api";
 import { getWorkbenchRuntime } from "../../runtime";
 import { newlineLabel, saveStateLabel } from "../../workbench/format";
 import ChapterNavigation from "../ChapterNavigation.vue";
+import EditorSourceButton from "../EditorSourceButton.vue";
 import UiIcon from "../ui/UiIcon.vue";
 
 const props = withDefaults(
@@ -82,18 +83,7 @@ const slotProps = computed(() => ({ shell: "mobile" as const, tabId: props.tab.i
       <span>目录</span>
     </button>
     <span v-else class="lore-kind-badge">文档</span>
-    <button
-      v-if="mode !== 'reading'"
-      type="button"
-      class="lore-mobile-bar-button lore-mobile-source"
-      :aria-label="mode === 'source' ? '返回排版编辑' : '切换到源码模式'"
-      :aria-pressed="mode === 'source'"
-      @mousedown.prevent
-      @click="emit('toggleSource')"
-    >
-      <UiIcon :name="mode === 'source' ? 'pen-line' : 'code'" :size="17" />
-      <span>{{ mode === "source" ? "编辑" : "源码" }}</span>
-    </button>
+    <EditorSourceButton :mode="mode" @toggle="emit('toggleSource')" />
     <ChapterNavigation v-if="contentsButton && mode === 'reading'" />
     <div class="lore-mobile-editor-meta">
       <span class="lore-status-words">{{ tab.wordCount }} 字</span>

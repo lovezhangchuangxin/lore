@@ -9,6 +9,7 @@ import { createAppSharedModuleTable } from "./shared-modules";
 const host = createHostBridge();
 
 configureWorkbenchRuntime({
+  onDiscardPreedit: host.discardMarkedText,
   sharedModules: createAppSharedModuleTable(),
   mods: (warn) => loadHostModSources(host, warn),
 });

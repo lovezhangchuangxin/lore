@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   listen: vi.fn(),
   open: vi.fn(),
   invoke: vi.fn(),
+  isTauri: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
@@ -22,7 +23,7 @@ vi.mock("@tauri-apps/api/app", () => ({
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke, isTauri: mocks.isTauri }));
 
 import { createHostBridge } from "../bridge";
 
@@ -301,6 +302,22 @@ describe("native vault directory selection", () => {
         id: "record",
         version: "before",
       });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("only clears a native candidate in the macOS host", () => {
+    vi.stubGlobal("navigator", { userAgent: "Macintosh; Intel Mac OS X" });
+    try {
+      expect(createHostBridge().discardMarkedText).toBeUndefined();
+      mocks.isTauri.mockReturnValue(true);
+      createHostBridge().discardMarkedText?.();
+      expect(mocks.invoke).toHaveBeenCalledWith("discard_marked_text", undefined);
+      for (const userAgent of ["Android", "Windows NT", "Macintosh Mobile/15E148"]) {
+        vi.stubGlobal("navigator", { userAgent });
+        expect(createHostBridge().discardMarkedText).toBeUndefined();
+      }
     } finally {
       vi.unstubAllGlobals();
     }

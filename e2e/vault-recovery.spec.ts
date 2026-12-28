@@ -315,6 +315,7 @@ test.describe("手机恢复入口", () => {
     await submit.click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator(".lore-mobile-topbar-title")).toHaveText("手机副本");
+    await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
     expect(await publishedText(page, "手机副本.md")).toBe(content);
     expect(Object.values(await storedRecoveryLogs(page))).toHaveLength(41);
     await mockEmit(page, "backButton");

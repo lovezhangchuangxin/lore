@@ -1,5 +1,19 @@
-import type { EditorState } from "@codemirror/state";
+import { StateField, type EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+
+// An initial or scroll-restored caret is only a typing target. It must not
+// expand the last image, table row or emphasis marker on opening a file.
+export const automaticCaret = StateField.define<boolean>({
+  create: () => true,
+  update(value, tr) {
+    if (tr.selection) return tr.isUserEvent("select.reveal");
+    return value && !tr.docChanged;
+  },
+});
+
+export function placeCaret(anchor: number | undefined) {
+  return anchor === undefined ? {} : { selection: { anchor }, userEvent: "select.reveal" };
+}
 
 /** `view.scrollSnapshot()` result: a line-anchored scroll position. */
 type ScrollSnapshot = ReturnType<EditorView["scrollSnapshot"]>;
@@ -45,7 +59,14 @@ export function caretVisible(view: EditorView, bottomLimit?: number): boolean {
  * next keystroke to a hidden selection. Resolve a real source position at the
  * start of a visible line, including the continuation of a long paragraph. */
 export function visibleEditingPosition(view: EditorView): number | undefined {
-  if (caretVisible(view)) return undefined;
+  // A short page can scroll a little while its automatic end caret is still
+  // visible. Anchor near the top before a keyboard covers the bottom half.
+  const { state } = view;
+  const scrolledPastStart =
+    view.scrollDOM.scrollTop > 0 &&
+    state.field(automaticCaret) &&
+    state.selection.main.head === state.doc.length;
+  if (!scrolledPastStart && caretVisible(view)) return undefined;
   const box = view.scrollDOM.getBoundingClientRect();
   const x = Math.max(box.left, view.contentDOM.getBoundingClientRect().left) + 1;
   const y = box.top + Math.min(box.height / 3, view.defaultLineHeight * 2);
@@ -72,7 +93,7 @@ export function revealInitialCaret(target: EditorView): void {
   if (caretVisible(target, keyboardCover(target)?.bottom)) {
     return;
   }
-  target.dispatch({ selection: { anchor: firstBodyPosition(target.state.doc) } });
+  target.dispatch(placeCaret(firstBodyPosition(target.state.doc)));
   target.scrollDOM.scrollTop = 0;
 }
 

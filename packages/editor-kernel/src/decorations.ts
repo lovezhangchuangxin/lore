@@ -1,4 +1,4 @@
-import type { Extension, Range } from "@codemirror/state";
+import type { EditorState, Extension, Range } from "@codemirror/state";
 import { StateEffect } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import {
@@ -16,6 +16,18 @@ import type {
 
 import { hasPreedit } from "./composition/history";
 import { editorPresentation, editorReadOnly } from "./presentation";
+import { automaticCaret } from "./viewport";
+
+/** A caret shows what Backspace or Delete would remove. A selection only
+ * exposes syntax at its edges, keeping whole selected blocks formatted. */
+export function editingSyntax(state: EditorState, from: number, to: number): boolean {
+  if (state.field(automaticCaret, false)) return false;
+  return state.selection.ranges.some((range) =>
+    range.empty
+      ? from <= range.head && range.head <= to
+      : (from < range.from && range.from < to) || (from < range.to && range.to < to),
+  );
+}
 
 const forceDecorationRebuild = StateEffect.define<null>();
 

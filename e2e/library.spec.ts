@@ -7,6 +7,7 @@ import {
   chooseMockVault,
   chooseRowAction,
   chooseSidebarMenu,
+  enableMobileEditing,
   externalEdit,
   failNextCommand,
   fillPrompt,
@@ -503,6 +504,7 @@ test.describe("移动端文件操作", () => {
     await confirmDocumentImport(page);
     await expect(page.locator(".lore-mobile-topbar-title")).toHaveText("手机笔记");
 
+    await enableMobileEditing(page);
     await page.locator(".lore-mobile .cm-content").click();
     await page.keyboard.press("End");
     await page.keyboard.type("移动编辑");

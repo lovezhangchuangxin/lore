@@ -18,7 +18,7 @@ lore/
 │   ├── ui/                     @loreapp/ui — 界面外壳、组件、设计变量、主题、图标与运行时装配
 │   ├── mod-build/              @loreapp/mod-build — 统一的 Mod 构建预设（tsdown）
 │   ├── editor-kernel/          @loreapp/editor-kernel — CM6 封装（纯 TS；单视图 + 每文档 EditorState，章节 / 普通文档视图）
-│   ├── reading/                @loreapp/reading — 分页与独立阅读能力（规划，现有只读阅读由 editor-kernel 提供）
+│   ├── reading/                @loreapp/reading — 分页与书库外文件阅读（规划，现有正文由 editor-kernel 直接读写）
 │   ├── host/                   @loreapp/host — HostBridge；唯一引用 Tauri API 的包
 │   └── i18n/                   @loreapp/i18n — 多语言（规划）
 ├── mods/                       官方 Mod（@loreapp/mod-*），和第三方用同一套清单与构建；已有 word-count、dialogue

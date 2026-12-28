@@ -24,6 +24,28 @@ function mount(text: string) {
 }
 
 describe("ordinary document Markdown", () => {
+  it.each([
+    ["**渡口**", ".cm-md-strong"],
+    ["[渡口](渡口.md)", ".cm-md-link"],
+    ["![渡口](图.png)", ".cm-md-image"],
+    ["| A | B |\n| --- | --- |\n| 甲 | 乙 |", ".cm-md-table-cell"],
+  ])("keeps the last %s rendered until the user moves the caret", (text, selector) => {
+    const { core, parent, find, select } = mount(text);
+    const count = parent.querySelectorAll(selector).length;
+    expect(count).toBe(selector === ".cm-md-table-cell" ? 4 : 1);
+    for (const mode of ["reading", "formatted"] as const) {
+      core.setPresentation(mode);
+      expect(find(".cm-syntax-marker")).toBeNull();
+      expect(parent.querySelectorAll(selector)).toHaveLength(count);
+    }
+    select(text.length - 1);
+    expect(find(".cm-syntax-marker, .cm-md-table-source")).not.toBeNull();
+    select(0, text.length);
+    expect(find(".cm-syntax-marker, .cm-md-table-source")).toBeNull();
+    expect(parent.querySelectorAll(selector)).toHaveLength(count);
+    expect(core.getText(id)).toBe(text);
+  });
+
   it("renders both heading forms, inline formats, escaping, entities and literal HTML", () => {
     const text = [
       "# 随笔 ##",

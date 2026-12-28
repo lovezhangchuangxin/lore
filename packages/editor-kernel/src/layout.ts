@@ -3,6 +3,7 @@ import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { hasPreedit } from "./composition/history";
 import { editorPresentation, editorReadOnly } from "./presentation";
 import {
+  automaticCaret,
   caretVisible,
   keyboardCover,
   revealInitialCaret,
@@ -69,13 +70,14 @@ export function createEditorLayout() {
     target.requestMeasure();
   }
 
-  function placeInitialCaret(target: EditorView) {
-    revealInitialCaret(target);
-    // Android may shrink the viewport only after the first layout. Recheck
-    // just an untouched, automatic end-of-document caret on keyboard open.
+  // Android may shrink the viewport only after the first layout. Arm the
+  // check when input becomes possible, even after tapping a locked page.
+  function prepareKeyboard(target: EditorView) {
     automaticEndCaret =
       target.dom.ownerDocument.documentElement.dataset.imeVisible !== undefined &&
       !editorReadOnly(target.state) &&
+      target.state.field(automaticCaret) &&
+      target.scrollDOM.scrollTop === 0 &&
       target.state.selection.main.head === target.state.doc.length;
   }
 
@@ -110,7 +112,11 @@ export function createEditorLayout() {
 
   function restore(target: EditorView, saved: SavedScroll | null, exact = true) {
     cancel();
-    if (!saved) return placeInitialCaret(target);
+    if (!saved) {
+      revealInitialCaret(target);
+      prepareKeyboard(target);
+      return;
+    }
     target.dispatch({ effects: saved.snapshot });
     // Finish measuring a caret moved into the visible paragraph before the
     // first keystroke can replace the snapshot with a nearest-edge scroll.
@@ -131,5 +137,16 @@ export function createEditorLayout() {
     restoreFrame = { id, saved };
   }
 
-  return { observers, updated, request, write, flush, revealSelection, cancel, capture, restore };
+  return {
+    observers,
+    updated,
+    request,
+    write,
+    flush,
+    prepareKeyboard,
+    revealSelection,
+    cancel,
+    capture,
+    restore,
+  };
 }

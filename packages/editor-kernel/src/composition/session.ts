@@ -16,6 +16,7 @@ import {
 interface CompositionHost {
   view(): EditorView | null;
   documentId(): string | null;
+  onDiscardPreedit?(): void;
   publish(view: EditorView): void;
   settled(view: EditorView): void;
 }
@@ -137,6 +138,7 @@ export function createCompositionSession(host: CompositionHost) {
   function discard(): EditorState | undefined {
     const before = active;
     active = null;
+    if (before) host.onDiscardPreedit?.();
     return before?.documentId === host.documentId() ? before.state : undefined;
   }
 

@@ -176,6 +176,8 @@ pub fn run() {
 
     #[cfg(not(saf_spike))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        #[cfg(target_os = "macos")]
+        commands::discard_marked_text,
         commands::vault::scan_vault,
         commands::vault::open_file,
         commands::vault::read_document_image,

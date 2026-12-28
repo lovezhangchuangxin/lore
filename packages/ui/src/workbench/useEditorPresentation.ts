@@ -1,24 +1,23 @@
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, type Ref } from "vue";
 import type { EditorPresentation } from "@loreapp/editor-kernel";
 import type { WorkbenchRuntime } from "../runtime";
 
-/** Reading continues through the book. A newly created file always opens
- * ready to type, and raw Markdown is only shown on explicit request. */
-export function useEditorPresentation(workbench: WorkbenchRuntime["workbench"]) {
-  const mode = ref<EditorPresentation>("formatted");
-  const readMode = computed(() => mode.value === "reading");
-  // Consume the creation once. Later switches back to the same tab should
-  // respect the reader’s current mode.
-  let created: string | null = null;
-  watch(workbench.lastCreatedPath, (path) => {
-    created = path;
+/** Both shells edit formatted text. Only the phone has a reading lock.
+ * Source is a temporary tool for the current file, never the way to unlock it. */
+export function useEditorPresentation(
+  workbench: WorkbenchRuntime["workbench"],
+  reading?: Readonly<Ref<boolean>>,
+) {
+  const source = ref(false);
+  const mode = computed<EditorPresentation>(() => {
+    if (reading?.value) return "reading";
+    return source.value ? "source" : "formatted";
   });
-  watch(workbench.activeId, (id) => {
-    if (!id || id === created || mode.value === "source") mode.value = "formatted";
-    created = null;
+  watch([workbench.activeId, workbench.vaultAttachment, () => reading?.value], () => {
+    source.value = false;
   });
-  watch(workbench.vaultAttachment, () => {
-    mode.value = "formatted";
-  });
-  return { mode, readMode };
+  function toggleSourceMode() {
+    if (!reading?.value) source.value = !source.value;
+  }
+  return { mode, toggleSourceMode };
 }

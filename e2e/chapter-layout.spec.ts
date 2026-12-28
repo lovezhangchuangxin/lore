@@ -7,6 +7,7 @@ import {
   scrollAfterLayout,
   scrollTop,
 } from "./helpers";
+import { androidEditor } from "./fixtures/markdown";
 import { openChapter, setRange, TYPOGRAPHY_KEY } from "./fixtures/typography";
 
 function topChapterLine(page: Page, offset: number) {
@@ -21,92 +22,101 @@ function topChapterLine(page: Page, offset: number) {
 
 // Sampling the actual paint catches clipped rules, which have the same
 // computed gradient as working ones. Solid red isolates the grid from text.
-for (const settings of [
-  { fontSize: 18, lineHeight: 1.55, paragraphSpacing: 1.1, gridStyle: "dashed" },
-  { fontSize: 17, lineHeight: 1.75, paragraphSpacing: 0, gridStyle: "solid" },
-  { fontSize: 25, lineHeight: 1.45, paragraphSpacing: 0.7, gridStyle: "dashed" },
-  { fontSize: 12, lineHeight: 1.4, paragraphSpacing: 2, gridStyle: "solid" },
-]) {
-  test("每一行正文都画信纸线，标题和空段留白 · " + settings.fontSize + "px", async ({ page }) => {
-    await page.setViewportSize({ width: 960, height: 1080 });
-    await page.addInitScript(
-      ({ key, settings: prefs }) => {
-        localStorage.setItem(
-          key,
-          JSON.stringify({ ...prefs, gridColor: "#ff0000", gridOpacity: 1 }),
-        );
-      },
-      { key: TYPOGRAPHY_KEY, settings },
-    );
-    const content = [
-      "# 章标题",
-      "第一句。",
-      "第二句。",
-      "",
-      "## 小节",
-      "第三句。",
-      "数不清的微光落进水面。".repeat(9),
-      "最后一行。",
-      "",
-    ].join("\n");
-    await openChapter(page, false, content);
-    await expect(page.locator(".cm-chapter-body")).toHaveCount(5);
-    await page.evaluate(async () => {
-      await document.fonts.ready;
-    });
-    for (const reading of [false, true]) {
-      if (reading) await page.getByRole("button", { name: "阅读", exact: true }).click();
-      const expected = await page.locator(".cm-chapter-body").evaluateAll((elements) =>
-        elements.flatMap((element) => {
-          const box = element.getBoundingClientRect();
-          const style = getComputedStyle(element);
-          const step = parseFloat(style.lineHeight);
-          const rows = Math.round((box.height - parseFloat(style.paddingBottom)) / step);
-          return Array.from(
-            { length: rows },
-            (_, index) => Math.round(box.top + (index + 1) * step) - 1,
+for (const mobile of [false, true]) {
+  test.describe(mobile ? "手机只读正文" : "桌面正文", () => {
+    test.use(mobile ? androidEditor() : {});
+    for (const settings of [
+      { fontSize: 18, lineHeight: 1.55, paragraphSpacing: 1.1, gridStyle: "dashed" },
+      { fontSize: 17, lineHeight: 1.75, paragraphSpacing: 0, gridStyle: "solid" },
+      { fontSize: 25, lineHeight: 1.45, paragraphSpacing: 0.7, gridStyle: "dashed" },
+      { fontSize: 12, lineHeight: 1.4, paragraphSpacing: 2, gridStyle: "solid" },
+    ]) {
+      test(
+        "每一行正文都画信纸线，标题和空段留白 · " + settings.fontSize + "px",
+        async ({ page }) => {
+          await page.setViewportSize({ width: 960, height: 1080 });
+          await page.addInitScript(
+            ({ key, settings: prefs }) => {
+              localStorage.setItem(
+                key,
+                JSON.stringify({ ...prefs, gridColor: "#ff0000", gridOpacity: 1 }),
+              );
+            },
+            { key: TYPOGRAPHY_KEY, settings },
           );
-        }),
+          const content = [
+            "# 章标题",
+            "第一句。",
+            "第二句。",
+            "",
+            "## 小节",
+            "第三句。",
+            "数不清的微光落进水面。".repeat(9),
+            "最后一行。",
+            "",
+          ].join("\n");
+          await openChapter(page, mobile, content);
+          await expect(page.locator(".cm-chapter-body")).toHaveCount(5);
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+          });
+          await expect(page.locator(".cm-content")).toHaveAttribute(
+            "contenteditable",
+            String(!mobile),
+          );
+          const expected = await page.locator(".cm-chapter-body").evaluateAll((elements) =>
+            elements.flatMap((element) => {
+              const box = element.getBoundingClientRect();
+              const style = getComputedStyle(element);
+              const step = parseFloat(style.lineHeight);
+              const rows = Math.round((box.height - parseFloat(style.paddingBottom)) / step);
+              return Array.from(
+                { length: rows },
+                (_, index) => Math.round(box.top + (index + 1) * step) - 1,
+              );
+            }),
+          );
+          expect(expected.length).toBeGreaterThan(5);
+          const png = await page.screenshot({ scale: "css" });
+          const actual = await page.evaluate(async (data) => {
+            const img = new Image();
+            img.src = "data:image/png;base64," + data;
+            await img.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = img.width;
+            canvas.height = img.height;
+            const ctx = canvas.getContext("2d")!;
+            ctx.drawImage(img, 0, 0);
+            const pixels = ctx.getImageData(0, 0, img.width, img.height).data;
+            // A rule between device pixels shares its coverage across two rows.
+            const rules: { start: number; end: number }[] = [];
+            for (let y = 0; y < img.height; y++) {
+              let painted = 0;
+              for (let x = 0; x < img.width; x++) {
+                const index = (y * img.width + x) * 4;
+                if (
+                  pixels[index]! - pixels[index + 1]! > 64 &&
+                  pixels[index]! - pixels[index + 2]! > 64
+                )
+                  painted++;
+              }
+              if (painted > 120) {
+                const previous = rules.at(-1);
+                if (previous && previous.end === y - 1) previous.end = y;
+                else rules.push({ start: y, end: y });
+              }
+            }
+            return rules;
+          }, png.toString("base64"));
+          expect(actual, "应只在正文各行下方画线，预期纵坐标为 " + expected.join(",")).toHaveLength(
+            expected.length,
+          );
+          actual.forEach(({ start, end }, i) => {
+            expect(end - start).toBeLessThanOrEqual(1);
+            expect(Math.abs((start + end) / 2 - expected[i]!)).toBeLessThanOrEqual(1);
+          });
+        },
       );
-      expect(expected.length).toBeGreaterThan(5);
-      const png = await page.screenshot({ scale: "css" });
-      const actual = await page.evaluate(async (data) => {
-        const img = new Image();
-        img.src = "data:image/png;base64," + data;
-        await img.decode();
-        const canvas = document.createElement("canvas");
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext("2d")!;
-        ctx.drawImage(img, 0, 0);
-        const pixels = ctx.getImageData(0, 0, img.width, img.height).data;
-        // A rule between device pixels shares its coverage across two rows.
-        const rules: { start: number; end: number }[] = [];
-        for (let y = 0; y < img.height; y++) {
-          let painted = 0;
-          for (let x = 0; x < img.width; x++) {
-            const index = (y * img.width + x) * 4;
-            if (
-              pixels[index]! - pixels[index + 1]! > 64 &&
-              pixels[index]! - pixels[index + 2]! > 64
-            )
-              painted++;
-          }
-          if (painted > 120) {
-            const previous = rules.at(-1);
-            if (previous && previous.end === y - 1) previous.end = y;
-            else rules.push({ start: y, end: y });
-          }
-        }
-        return rules;
-      }, png.toString("base64"));
-      expect(actual, "应只在正文各行下方画线，预期纵坐标为 " + expected.join(",")).toHaveLength(
-        expected.length,
-      );
-      actual.forEach(({ start, end }, i) => {
-        expect(end - start).toBeLessThanOrEqual(1);
-        expect(Math.abs((start + end) / 2 - expected[i]!)).toBeLessThanOrEqual(1);
-      });
     }
   });
 }
@@ -123,7 +133,7 @@ test("从源码切回大字排版时保留可见光标，首次输入不跳动",
   const content =
     "# 大字\n" + Array.from({ length: 260 }, (_, i) => i + " 风停了。天亮了。").join("\n");
   await openChapter(page, false, content);
-  await page.getByRole("button", { name: "源码", exact: true }).click();
+  await page.getByRole("button", { name: "查看 Markdown 源码", exact: true }).click();
   await scrollAfterLayout(page, 3200);
   const scroller = page.locator(".cm-scroller");
   const box = (await scroller.boundingBox())!;
@@ -135,7 +145,7 @@ test("从源码切回大字排版时保留可见光标，首次输入不跳动",
       ?.closest(".cm-line")?.textContent;
   });
   expect(line).toMatch(/^\d+ 风停了/);
-  await page.getByRole("button", { name: "编辑", exact: true }).click();
+  await page.getByRole("button", { name: "返回正文", exact: true }).click();
   await expect(scroller.locator(".cm-cursor")).toBeInViewport({ ratio: 1 });
   const top = await scrollTop(page);
   await page.keyboard.insertText("改写");

@@ -164,10 +164,7 @@ function restoreActiveDraft(): void {
   const tab = recoveryPrompt.value;
   if (!tab) return;
   restoreRecovery(tab.id);
-  if (explicitOverwrite.value) {
-    if (readMode.value) toggleReadMode();
-    void switchToTab(tab.id);
-  }
+  if (explicitOverwrite.value) switchToTab(tab.id);
 }
 
 const allowed = computed(() => (localRecovery ? (tree.value?.safActions ?? {}) : undefined));
@@ -192,7 +189,7 @@ function togglePanelSheet(): void {
 
 // Mount the document page in the same render as the report, before the sheet takes focus.
 watch(importReport, (report) => {
-  if (report && !report.isBook) openCreatedDocument();
+  if (report && !report.isBook) openCreatedDocument("read");
 });
 
 function continueSelectedBook(): void {
@@ -478,7 +475,7 @@ onBeforeUnmount(() => {
       ref="recoverySheet"
       sheet
       @close="recoveryOpen = false"
-      @exported="openCreatedDocument"
+      @exported="openCreatedDocument('read')"
     />
     <WorkbenchDialogs
       v-else

@@ -10,12 +10,13 @@ export function setup(resources?: EditorCoreOptions["resources"]) {
   const parent = document.createElement("div");
   document.body.appendChild(parent);
   const onDocumentChange = vi.fn<EditorCoreOptions["onDocumentChange"]>();
-  const core = createEditorCore({ onDocumentChange, resources });
+  const onDiscardPreedit = vi.fn();
+  const core = createEditorCore({ onDocumentChange, onDiscardPreedit, resources });
   onTestFinished(() => {
     core.unmount();
     parent.remove();
   });
-  return { parent, core, changes: onDocumentChange.mock.calls, onDocumentChange };
+  return { parent, core, changes: onDocumentChange.mock.calls, onDocumentChange, onDiscardPreedit };
 }
 
 export function viewOf(parent: HTMLElement): EditorView {

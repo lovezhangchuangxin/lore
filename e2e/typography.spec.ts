@@ -193,8 +193,7 @@ test("桌面端切换普通文档时关闭排版浮层且不显示入口", async
 test("长路径错误横幅下仍可操作排版面板最后一项", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 655 });
   await openNote(page, false, "[旧笔记](" + "资料与文件夹/".repeat(25) + "旧笔记.md)\n\n");
-  await editorButton(page, "阅读").click();
-  await page.getByRole("link", { name: "旧笔记" }).click();
+  await page.getByRole("link", { name: "旧笔记" }).click({ modifiers: ["ControlOrMeta"] });
   await expect(page.getByRole("alert")).toContainText("旧笔记.md");
   await editorButton(page, chapter.title).click();
   await editorButton(page, "排版设置").click();
@@ -243,7 +242,7 @@ test.describe("移动端排版", () => {
       await page.getByRole("button", { name: "关闭排版设置" }).click();
       await mockEmit(page, "backButton");
       await expect(page.locator(".cm-editor")).toHaveCount(0);
-      await page.getByRole("button", { name: "继续写作" }).click();
+      await page.getByRole("button", { name: "打开正文" }).click();
       await expect(line).toHaveCSS("font-size", `${size}px`);
     }
     expect((await mockState(page)).saved).toEqual([]);
@@ -251,7 +250,7 @@ test.describe("移动端排版", () => {
 
   test("阅读模式保留空段，排版设置通过底部 sheet 生效", async ({ page }) => {
     await openChapter(page, true);
-    await page.getByRole("button", { name: "切换到阅读模式" }).click();
+    await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
     const reading = page.getByLabel("阅读模式");
     await expect(reading).toContainText("第一段。");
     await expect(reading).toContainText("空段后的段落。");
@@ -307,13 +306,13 @@ test.describe("移动端排版", () => {
       .poll(async () => await page.locator(".cm-scroller").evaluate((el) => el.scrollTop))
       .toBeGreaterThan(1200);
 
-    await page.getByRole("button", { name: "切换到阅读模式" }).click();
+    await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
     await page.getByRole("button", { name: "排版设置", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "排版设置" });
     await expect(sheet).toBeVisible();
     await setRange(page, "字号", 24);
     await sheet.getByRole("button", { name: "关闭排版设置" }).click();
-    await page.getByRole("button", { name: "切换到写作模式" }).click();
+    await page.getByRole("button", { name: "切换到编辑模式" }).click();
     await expect(page.locator(".cm-content")).toBeVisible();
     await expect
       .poll(async () => await page.locator(".cm-scroller").evaluate((el) => el.scrollTop))

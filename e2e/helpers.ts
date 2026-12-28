@@ -7,6 +7,23 @@ export const REDO_KEY = process.platform === "darwin" ? "Meta+Shift+z" : "Contro
 export const UNDO_KEY = process.platform === "darwin" ? "Meta+z" : "Control+z";
 export const DOCUMENT_END_KEY = process.platform === "darwin" ? "Meta+End" : "Control+End";
 
+export function copyText(page: Page) {
+  return page.locator(".cm-content").evaluate((el) => {
+    const data = new DataTransfer();
+    el.dispatchEvent(
+      new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: data }),
+    );
+    return data.getData("text/plain");
+  });
+}
+
+/** Existing files open with the phone's editing lock on. */
+export async function enableMobileEditing(page: Page) {
+  await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
+  await page.getByRole("button", { name: "切换到编辑模式", exact: true }).click();
+  await expect(page.getByLabel("正文编辑区", { exact: true })).toBeFocused();
+}
+
 // Assert the entire published file, including bytes outside CodeMirror's viewport.
 export async function publishedText(page: Page, relPath: string) {
   return page.evaluate(
@@ -126,9 +143,11 @@ export async function chooseRowAction(
 export function visiblePassage(page: Page) {
   return page.locator(".cm-scroller").evaluate((el) => {
     const box = el.getBoundingClientRect();
-    const line = Array.from(el.querySelectorAll(".cm-chapter-body")).find((item) => {
+    const line = Array.from(
+      el.querySelectorAll('.cm-chapter-body, [data-lore-kind="document"] .cm-line'),
+    ).find((item) => {
       const rect = item.getBoundingClientRect();
-      return rect.top >= box.top + 4 && rect.top < box.bottom;
+      return !!item.textContent?.trim() && rect.top >= box.top + 4 && rect.top < box.bottom;
     });
     return line
       ? { text: line.textContent, offset: line.getBoundingClientRect().top - box.top }

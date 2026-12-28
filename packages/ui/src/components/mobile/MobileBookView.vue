@@ -102,7 +102,7 @@ const chapterGroups = computed(() => {
             @click="emit('create', target, 'new-chapter')"
             >新建章节</UiButton
           >
-          <UiButton variant="primary" :disabled="busy" @click="emit('continue')">继续写作</UiButton>
+          <UiButton variant="primary" :disabled="busy" @click="emit('continue')">打开正文</UiButton>
         </div>
         <div v-else class="lore-library-empty" :class="{ 'has-volumes': book.volumes.length }">
           <p>暂无章节</p>

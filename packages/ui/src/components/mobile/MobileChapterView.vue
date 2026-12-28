@@ -5,12 +5,11 @@ import type { ChapterSummary } from "@loreapp/host";
 import type { DocumentStatus } from "@loreapp/mod-api";
 
 import ChapterTypographyPanel from "../ChapterTypographyPanel.vue";
-import EditorActions from "../EditorActions.vue";
 import EditorMount from "../EditorMount.vue";
 import UiSheet from "../ui/UiSheet.vue";
 import MobileContentsSheet from "./MobileContentsSheet.vue";
 import MobileEditorBar from "./MobileEditorBar.vue";
-import MobileTopbar from "./MobileTopbar.vue";
+import MobileEditorTopbar from "./MobileEditorTopbar.vue";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
@@ -47,12 +46,13 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <MobileTopbar
-    :title="tab.title"
+  <MobileEditorTopbar
+    :tab="tab"
+    :mode="mode"
     :back-label="fromDocument ? '返回上一页' : '返回书页面'"
     @back="emit('back')"
+    @toggle-read="emit('toggleRead')"
   >
-    <EditorActions :path="tab.id" kind="chapter" :mode="mode" mobile />
     <UiIconButton
       v-if="mode !== 'source'"
       opens-dialog
@@ -65,15 +65,7 @@ const emit = defineEmits<{
     <UiIconButton v-if="hasPanels" label="辅助面板" title="辅助面板" @click="emit('togglePanel')">
       <UiIcon name="panel-right" :size="19" />
     </UiIconButton>
-    <UiIconButton
-      :label="mode === 'reading' ? '切换到写作模式' : '切换到阅读模式'"
-      :title="mode === 'reading' ? '切换到写作模式' : '切换到阅读模式'"
-      @mousedown.prevent
-      @click="emit('toggleRead')"
-    >
-      <UiIcon :name="mode === 'reading' ? 'pen-line' : 'eye'" :size="20" />
-    </UiIconButton>
-  </MobileTopbar>
+  </MobileEditorTopbar>
 
   <main class="lore-mobile-editor-area">
     <EditorMount :mode="mode" :active-id="tab.id" />

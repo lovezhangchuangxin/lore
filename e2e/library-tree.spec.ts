@@ -203,10 +203,14 @@ test.describe("移动端书库目录", () => {
 
   test("空书直达首章，书内新建与导入不产生额外资料目录，取消和失败不改路径", async ({ page }) => {
     await mobileBooks(page).last().tap();
-    await expect(button(page, "继续写作")).toHaveCount(0);
+    await expect(button(page, "打开正文")).toHaveCount(0);
     await button(page, "新建第一章").tap();
     await fillPrompt(page, "新建章节", "章节标题", "入城");
     await expect(page.locator(".cm-chapter-title")).toHaveText("入城");
+    await expect(page.getByLabel("正文编辑区")).toHaveAttribute("contenteditable", "true");
+    await back(page);
+    await button(page, "入城").tap();
+    await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
     await back(page);
     await button(page, "书操作").tap();
     await button(page, "新建目录").tap();
@@ -226,7 +230,7 @@ test.describe("移动端书库目录", () => {
     await button(page, "前传").tap();
     await button(page, "新建文档").tap();
     await fillPrompt(page, "新建文档", "文档名", "主线");
-    await expect(page.locator(".cm-content")).toBeVisible();
+    await expect(page.getByLabel("正文编辑区")).toHaveAttribute("contenteditable", "true");
     expect((await mockState(page)).mutations.slice(-3)).toEqual([
       { kind: "createDirectory", parentRelPath: "旧城札记", name: "大纲" },
       { kind: "createDirectory", parentRelPath: "旧城札记/大纲", name: "前传" },
@@ -254,6 +258,7 @@ test.describe("移动端书库目录", () => {
     await fillPrompt(page, "导入文档", "文档名", "旧城地图");
     await button(page, "知道了").tap();
     await expect(page.locator(".cm-content")).toContainText("导入正文");
+    await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
     expect((await mockState(page)).mutations.at(-1)).toEqual({
       kind: "importDocument",
       sourcePath: uri,

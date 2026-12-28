@@ -26,7 +26,11 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
   const appliedPathChange = shallowRef<PathChange | null>(null);
   const bookRelPath = ref<string | null>(null);
   const bookSection = ref<"manuscript" | "materials">("manuscript");
-  const { mode, readMode } = useEditorPresentation(workbench);
+  // Editing permission belongs to the current file. A new active tab (including
+  // one exposed by closing its neighbour) must not inherit the keyboard.
+  const editingId = ref<string | null>(null);
+  const readMode = computed(() => !editingId.value || editingId.value !== activeId.value);
+  const { mode, toggleSourceMode } = useEditorPresentation(workbench, readMode);
   const tocOpen = ref(false);
   const tocSection = ref<"toc" | "open">("toc");
   const openTabsOpen = ref(false);
@@ -85,8 +89,8 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
       ) {
         // Editing a link target does not change how the source was opened.
         hideKeyboard();
-        mode.value = previous.returnToReading ? "reading" : "formatted";
-        runtime.editorCore.setPresentation(mode.value);
+        editingId.value = previous.returnToReading === false ? previous.docRelPath : null;
+        runtime.editorCore.setPresentation(editingId.value ? "formatted" : "reading");
         workbench.activateTab(previous.docRelPath);
         break;
       }
@@ -141,7 +145,8 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
     }
   }
 
-  watch(workbench.vaultPath, () => {
+  watch(workbench.vaultAttachment, () => {
+    editingId.value = null;
     routeStack.value = [{ name: "library" }];
     bookRelPath.value = null;
     appliedPathChange.value = null;
@@ -162,6 +167,8 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
     ([id, kind, isBusy]) => {
       if (isBusy) return;
       const current = screen.value;
+      const wasEditing = editingId.value;
+      if (id !== wasEditing) editingId.value = null;
       if (id === null) {
         if (current.name === "chapter" || current.name === "document") {
           routeStack.value = [{ name: "library" }];
@@ -173,7 +180,7 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
         current.docRelPath !== id &&
         workbench.isFollowingLink(current.docRelPath, id)
       ) {
-        replaceScreen({ ...current, returnToReading: readMode.value });
+        replaceScreen({ ...current, returnToReading: wasEditing !== current.docRelPath });
         if (kind === "chapter") {
           syncBookFromChapter(id);
           navigate({ name: "chapter" });
@@ -211,13 +218,17 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
       tocOpen.value = false;
       openTabsOpen.value = false;
       typographyOpen.value = false;
-      if (screen.value.name !== "chapter") navigate({ name: "chapter" });
+      if (screen.value.name !== "chapter") {
+        editingId.value = null;
+        navigate({ name: "chapter" });
+      }
     }
   }
 
   async function openDocument(document: DocumentSummary): Promise<void> {
     const ok = await workbench.openEntry(document.relPath, document.title);
     if (ok && activeId.value === document.relPath) {
+      editingId.value = null;
       typographyOpen.value = false;
       navigate({ name: "document", docRelPath: document.relPath });
     }
@@ -230,14 +241,16 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
     if (target) await openChapter(target);
   }
 
-  function openCreatedDocument(): void {
+  function openCreatedDocument(intent: "edit" | "read" = "edit"): void {
     if (activeId.value !== null && activeId.value === lastCreatedPath.value) {
+      editingId.value = intent === "edit" ? activeId.value : null;
       navigate({ name: "document", docRelPath: activeId.value });
     }
   }
 
   function openCreatedChapter(): void {
     if (activeId.value !== null && activeId.value === lastCreatedPath.value) {
+      editingId.value = activeId.value;
       syncBookFromChapter(activeId.value);
       navigate({ name: "chapter" });
     }
@@ -279,12 +292,7 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
   function toggleReadMode(): void {
     typographyOpen.value = false;
     if (!readMode.value) hideKeyboard();
-    mode.value = readMode.value ? "formatted" : "reading";
-  }
-
-  function toggleSourceMode(): void {
-    typographyOpen.value = false;
-    mode.value = mode.value === "source" ? "formatted" : "source";
+    editingId.value = readMode.value ? activeId.value : null;
   }
 
   function toggleToc(): void {
@@ -314,7 +322,7 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
     typographyOpen.value = !typographyOpen.value;
   }
 
-  async function switchToTab(id: string): Promise<void> {
+  function switchToTab(id: string): void {
     workbench.activateTab(id);
     tocOpen.value = false;
     openTabsOpen.value = false;

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installTauriMock } from "./fixtures/tauri-mock";
-import { openNote, chapter, editorButton, documentText } from "./fixtures/markdown";
+import { androidEditor, openNote, chapter, editorButton, documentText } from "./fixtures/markdown";
 import {
   chooseMockVault,
   mockState,
@@ -12,12 +12,11 @@ import {
   expectRestoredPassage,
 } from "./helpers";
 
-test("在阅读中打开库内文档和章节，Markdown 与章节语法不会串用", async ({ page }) => {
+test("桌面直接读写库内文档和章节，Markdown 与章节语法不会串用", async ({ page }) => {
   await openNote(page);
-  await editorButton(page, "阅读").click();
-  await page.locator(".cm-md-link").click();
+  await page.locator(".cm-md-link").click({ modifiers: ["ControlOrMeta"] });
   await expect(page.locator(".cm-md-h1")).toHaveText("航班");
-  await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
+  await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "true");
   await editorButton(page, chapter.title).click();
   await expect(page.locator(".cm-chapter-title")).toHaveText("渡口");
   await expect(page.locator(".cm-content")).toContainText("- 列表");
@@ -25,7 +24,9 @@ test("在阅读中打开库内文档和章节，Markdown 与章节语法不会�
   await expect(page.locator(".cm-em")).toHaveText("再见");
   await expect(page.locator(".cm-lore-dialogue")).toHaveText("“船快开了。”");
   await expect(page.locator(".cm-md-list")).toHaveCount(0);
-  await editorButton(page, "源码").click();
+  await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "true");
+  await expect(page.getByRole("button", { name: /^(阅读|编辑|源码)$/ })).toHaveCount(0);
+  await editorButton(page, "查看 Markdown 源码").click();
   await expect(page.locator(".cm-content")).toContainText("**你好**");
   await expect(editorButton(page, "排版设置")).toHaveCount(0);
   await page.getByRole("tab", { name: "随笔" }).click();
@@ -34,7 +35,7 @@ test("在阅读中打开库内文档和章节，Markdown 与章节语法不会�
   expect((await mockState(page)).saved).toEqual([]);
 });
 
-test("文档续写列表只在普通文档生效，长文来回切换显示模式保留位置", async ({ page }) => {
+test("文档续写列表只在普通文档生效，长文查看源码后返回正文保留位置", async ({ page }) => {
   await openNote(
     page,
     false,
@@ -65,22 +66,24 @@ test("文档续写列表只在普通文档生效，长文来回切换显示模�
     });
   await expect.poll(topLine).toMatch(/^第\d+站/);
   const first = await topLine();
-  for (const label of ["阅读", "源码", "编辑"]) {
+  for (const label of ["查看 Markdown 源码", "返回正文"]) {
     await editorButton(page, label).click();
     await expect.poll(topLine).toBe(first);
   }
 });
 
-test("在另一个标签切到编辑后，回到长文直接输入仍在阅读的段落", async ({ page }) => {
+test("桌面滚动阅读后切标签，回到原处点段落即可输入并撤销", async ({ page }) => {
   const content =
     "# 随笔\n\n" +
     Array.from({ length: 360 }, (_, i) => "第" + i + "段，江面升起了薄雾。").join("\n");
   await openNote(page, false, content);
-  await editorButton(page, "阅读").click();
   await scrollAfterLayout(page, 3100);
+  const visible = await visiblePassage(page);
   await editorButton(page, chapter.title).click();
-  await editorButton(page, "编辑").click();
   await page.getByRole("tab", { name: "随笔" }).click();
+  await expectRestoredPassage(page, visible);
+  const box = (await page.locator(".cm-scroller").boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + 105);
   await expect(page.locator(".cm-content")).toBeFocused();
   await page.keyboard.insertText("新写");
   await expect.poll(async () => Math.abs((await scrollTop(page)) - 3100)).toBeLessThan(80);
@@ -93,46 +96,51 @@ test("在另一个标签切到编辑后，回到长文直接输入仍在阅读�
   expect(await documentText(page)).toBe(content);
 });
 
-test("从长文阅读和源码切回编辑后，输入落在可见位置并可撤销", async ({ page }) => {
-  const doc =
-    "# 站点\n\n" +
-    Array.from({ length: 450 }, (_, index) => "第" + index + "站，夜班船还未靠岸。").join("\n");
-  await openNote(page, false, doc);
-  const scroller = page.locator(".cm-scroller");
-  for (const [previous, offset] of [
-    ["阅读", 3500],
-    ["源码", 7200],
-  ] as const) {
-    await editorButton(page, previous).click();
-    await scrollAfterLayout(page, offset);
-    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(offset - 200);
-    await editorButton(page, "编辑").click();
-    await expect
-      .poll(() =>
-        scroller.evaluate((el) => {
-          const bounds = el.getBoundingClientRect();
-          const cursor = el.querySelector(".cm-cursor")?.getBoundingClientRect();
-          return (
-            !!cursor &&
-            cursor.height > 0 &&
-            cursor.top >= bounds.top &&
-            cursor.bottom <= bounds.bottom
-          );
-        }),
-      )
-      .toBe(true);
-    const position = await page.evaluate(
-      () => window.__loreWorkbench.runtime.editorCore.getSelection()!.from,
-    );
-    expect(position).toBeGreaterThan(500);
-    await page.keyboard.insertText("改写");
-    expect(await documentText(page)).toBe(doc.slice(0, position) + "改写" + doc.slice(position));
-    await page.keyboard.press(UNDO_KEY);
-    expect(await documentText(page)).toBe(doc);
-  }
+test.describe("手机原位编辑", () => {
+  test.use(androidEditor());
+  test("从长文阅读和源码切回编辑后，输入落在可见位置并可撤销", async ({ page }) => {
+    const doc =
+      "# 站点\n\n" +
+      Array.from({ length: 450 }, (_, index) => "第" + index + "站，夜班船还未靠岸。").join("\n");
+    await openNote(page, true, doc);
+    const scroller = page.locator(".cm-scroller");
+    for (const [action, offset] of [
+      ["切换到编辑模式", 3500],
+      ["返回正文", 7200],
+    ] as const) {
+      if (action === "返回正文") await editorButton(page, "查看 Markdown 源码").tap();
+      await scrollAfterLayout(page, offset);
+      await expect
+        .poll(() => scroller.evaluate((el) => el.scrollTop))
+        .toBeGreaterThan(offset - 200);
+      await editorButton(page, action).tap();
+      await expect
+        .poll(() =>
+          scroller.evaluate((el) => {
+            const bounds = el.getBoundingClientRect();
+            const cursor = el.querySelector(".cm-cursor")?.getBoundingClientRect();
+            return (
+              !!cursor &&
+              cursor.height > 0 &&
+              cursor.top >= bounds.top &&
+              cursor.bottom <= bounds.bottom
+            );
+          }),
+        )
+        .toBe(true);
+      const position = await page.evaluate(
+        () => window.__loreWorkbench.runtime.editorCore.getSelection()!.from,
+      );
+      expect(position).toBeGreaterThan(500);
+      await page.keyboard.insertText("改写");
+      expect(await documentText(page)).toBe(doc.slice(0, position) + "改写" + doc.slice(position));
+      await page.keyboard.press(UNDO_KEY);
+      expect(await documentText(page)).toBe(doc);
+    }
+  });
 });
 
-test("在阅读时连续换章并返回原来的阅读位置，不写入文件", async ({ page }) => {
+test("桌面在同一正文中连续换章并返回原来的阅读位置，不写入文件", async ({ page }) => {
   await installTauriMock(page);
   await chooseMockVault(page);
   await page.getByRole("button", { name: "第5章 长夜", exact: true }).click();
@@ -142,8 +150,7 @@ test("在阅读时连续换章并返回原来的阅读位置，不写入文件",
       .locator(".cm-editor")
       .evaluate((el) => Number(getComputedStyle(el).getPropertyValue("--lore-read-progress")));
   await expect(navigation).toContainText("5 / 6");
-  await page.getByRole("button", { name: "阅读", exact: true }).click();
-  await expect(page.getByLabel("阅读模式")).toHaveAttribute("contenteditable", "false");
+  await expect(page.getByLabel("正文编辑区")).toHaveAttribute("contenteditable", "true");
   await page.locator(".cm-scroller").evaluate((el) => {
     el.scrollTop = (el.scrollHeight - el.clientHeight) * 0.45;
   });
@@ -158,7 +165,6 @@ test("在阅读时连续换章并返回原来的阅读位置，不写入文件",
   await expect(navigation).toContainText("5 / 6");
   await expectRestoredPassage(page, passage);
   await expect.poll(progress).toBeGreaterThan(0.38);
-  await page.getByRole("button", { name: "编辑", exact: true }).click();
   await expect(page.locator(".cm-content")).toBeFocused();
   expect((await mockState(page)).saved).toEqual([]);
 });

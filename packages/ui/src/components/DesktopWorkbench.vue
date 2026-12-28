@@ -27,7 +27,7 @@ import { useEditorPresentation } from "../workbench/useEditorPresentation";
 import { useWorkbench } from "../workbench/useWorkbench";
 
 const workbench = useWorkbench();
-const { mode } = useEditorPresentation(workbench);
+const { mode, toggleSourceMode } = useEditorPresentation(workbench);
 const {
   errorMessage,
   vaultPath,
@@ -292,7 +292,8 @@ onBeforeUnmount(() => {
           />
           <DocumentContextBar
             v-if="activeTab"
-            v-model:mode="mode"
+            :mode="mode"
+            @toggle-source="toggleSourceMode"
             :path="activeTab.id"
             :kind="activeTab.kind"
           />

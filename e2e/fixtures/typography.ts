@@ -51,7 +51,7 @@ export async function openChapter(
   await chooseMockVault(page, BOOK);
   if (mobile) {
     await mobileBooks(page).click();
-    await page.getByRole("button", { name: "继续写作" }).click();
+    await page.getByRole("button", { name: "打开正文" }).click();
   } else {
     await page.getByRole("button", { name: CHAPTER, exact: true }).click();
   }

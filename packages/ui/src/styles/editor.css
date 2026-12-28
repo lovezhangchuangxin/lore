@@ -116,37 +116,28 @@
   opacity: 0.55;
 }
 
-.lore-editor-modes {
-  display: flex;
+.lore-editor-source {
+  display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--lore-surface-container);
-}
-
-.lore-editor-modes button {
-  display: flex;
+  justify-content: center;
   flex: none;
-  align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 9px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--lore-radius-md);
   color: var(--lore-muted);
   background: transparent;
+  font-size: 12px;
   white-space: nowrap;
 }
-
-.lore-editor-modes button:hover {
+.lore-editor-source:hover {
   background: var(--lore-hover);
 }
-.lore-editor-modes button[aria-pressed="true"] {
+.lore-editor-source:has(span) {
   color: var(--lore-primary);
-  background: var(--lore-surface-lowest);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
-  font-weight: 600;
+  background: var(--lore-accent-soft);
 }
 
 .lore-pathbar-typography-trigger.ui-icon-button {
@@ -328,8 +319,9 @@
   padding-right: var(--lore-mobile-inline-padding);
 }
 
-.lore-mobile-source[aria-pressed="true"] {
-  color: var(--lore-primary);
+.lore-mobile-editor-bar .lore-editor-source {
+  min-width: 44px;
+  min-height: 44px;
 }
 .lore-mobile-editor-bar {
   display: flex;
@@ -337,7 +329,8 @@
   justify-content: space-between;
   gap: 10px;
   flex-shrink: 0;
-  min-height: 52px;
+  /* Reserve a 44px target even on read-only documents without buttons. */
+  min-height: calc(53px + max(8px, var(--lore-safe-bottom)));
   /* Keep a minimum gap above the gesture pill even if insets are unavailable. */
   padding: 4px calc(8px + var(--lore-safe-right)) calc(4px + max(8px, var(--lore-safe-bottom)))
     calc(8px + var(--lore-safe-left));

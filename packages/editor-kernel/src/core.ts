@@ -32,12 +32,13 @@ import {
   editorTheme,
   type EditorPresentation,
 } from "./presentation";
-import { visibleEditingPosition, type SavedScroll } from "./viewport";
+import { automaticCaret, placeCaret, visibleEditingPosition, type SavedScroll } from "./viewport";
 
 const externalContent = Annotation.define<boolean>();
 
 export interface EditorCoreOptions {
   readonly resources?: DocumentResources;
+  readonly onDiscardPreedit?: () => void;
   /** A transaction changed a document's text (not for `setContent`). */
   onDocumentChange(id: string, text: string): void;
 }
@@ -120,6 +121,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   const composition = createCompositionSession({
     view: () => view,
     documentId: source.documentId,
+    onDiscardPreedit: options.onDiscardPreedit,
     publish(target) {
       const entry = currentEntry();
       if (!entry || activeId === null) return;
@@ -173,6 +175,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       (tr) => !editorReadOnly(tr.startState) || !!tr.annotation(externalContent),
     ),
     EditorView.lineWrapping,
+    automaticCaret,
     layout.observers,
     editorTheme,
     createDecorationAggregator(source),
@@ -424,7 +427,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     // the same transaction as the mode keeps even the first key on target.
     const anchor = presentation === "reading" ? undefined : entry.scroll?.editingPosition;
     entry.state = entry.state.update({
-      ...(anchor === undefined ? {} : { selection: { anchor } }),
+      ...placeCaret(anchor),
       effects: config.presentationEffect(presentation),
     }).state;
     return true;
@@ -434,6 +437,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     if (presentation === mode) return;
     presentation = mode;
     if (!view) return;
+    const unlocking = mode === "formatted" && view.state.facet(editorPresentation) === "reading";
     layout.cancel();
     const target = view;
     const discarded = discardComposition();
@@ -450,10 +454,11 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     const snapshot = target.scrollSnapshot();
     target.dispatch({
       effects: [effect, snapshot],
-      ...(anchor === undefined ? {} : { selection: { anchor } }),
+      ...placeCaret(anchor),
     });
     // A visible caret can move off screen when the source view reflows.
     if (mode === "reading") return;
+    if (unlocking) layout.prepareKeyboard(target);
     const caret = target.state.selection;
     const id = activeId;
     window.requestAnimationFrame(() => {

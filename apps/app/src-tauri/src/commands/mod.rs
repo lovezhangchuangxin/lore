@@ -13,6 +13,24 @@ use lore_mods::ModError;
 use lore_vault::VaultError;
 use serde::Serialize;
 
+/// WKWebView can keep the system candidate alive after the composing DOM
+/// node is gone. Only the window abandoning its preedit may clear it.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn discard_marked_text(window: tauri::WebviewWindow) -> Result<(), CommandError> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSTextInputContext;
+
+    let main = MainThreadMarker::new()
+        .ok_or_else(|| CommandError::internal("输入法操作需要在主线程执行"))?;
+    if window.is_focused().map_err(join_error)?
+        && let Some(context) = NSTextInputContext::currentInputContext(main)
+    {
+        context.discardMarkedText();
+    }
+    Ok(())
+}
+
 #[derive(Debug, Serialize)]
 pub struct CommandError {
     code: String,

@@ -10,9 +10,18 @@ import {
   documentText,
   placeCaret,
 } from "./fixtures/markdown";
-import { externalDelete, mockState, UNDO_KEY, DOCUMENT_END_KEY, runtimeErrors } from "./helpers";
+import {
+  copyText,
+  externalDelete,
+  mockState,
+  UNDO_KEY,
+  DOCUMENT_END_KEY,
+  runtimeErrors,
+} from "./helpers";
 
-test("普通文档原位显示 Markdown、任务、表格和本地图片，阅读与源码往返不脏写", async ({ page }) => {
+test("普通文档原位显示 Markdown、任务、表格和本地图片，查看源码后返回正文不脏写", async ({
+  page,
+}) => {
   const remote: string[] = [];
   page.on("request", (r) => {
     if (r.url().includes("images.example.org")) remote.push(r.url());
@@ -42,21 +51,14 @@ test("普通文档原位显示 Markdown、任务、表格和本地图片，阅�
   await expect(content.locator("b")).toHaveCount(0);
   await expect(page.locator(".cm-chapter-body")).toHaveCount(0);
   await expect(editorButton(page, "排版设置")).toHaveCount(0);
-  await editorButton(page, "阅读").click();
-  await expect(content).toHaveAttribute("contenteditable", "false");
-  await expect(content).toHaveAttribute("aria-readonly", "true");
-  await expect(content.locator(".cm-syntax-marker")).toHaveCount(0);
-  await content.locator(".cm-md-task-box").last().click();
-  await content.locator(".cm-md-h1").click();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Backspace");
-  await page.keyboard.type("拦截写入");
-  expect(await documentText(page)).toBe(source);
-  await editorButton(page, "源码").click();
+  await expect(content).toHaveAttribute("contenteditable", "true");
+  await expect(page.getByRole("group", { name: "显示模式" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(阅读|编辑|源码)$/ })).toHaveCount(0);
+  await editorButton(page, "查看 Markdown 源码").click();
   await expect(content).toBeFocused();
   await expect(content.locator(".cm-line")).toHaveText(source.split("\n"));
   await expect(content.locator(".cm-lore-dialogue")).toHaveCount(0);
-  await editorButton(page, "编辑").click();
+  await editorButton(page, "返回正文").click();
   await expect(content.locator(".cm-lore-dialogue")).toHaveText("“今晚还走吗？”");
   await expect(page.locator(".cm-md-image img")).toBeVisible();
   expect(remote).toEqual([]);
@@ -79,9 +81,8 @@ test("选区工具、快捷键和撤销保留 Markdown，普通文档与章节�
   expect(await documentText(page)).toBe("**窗外**有雨。\n");
   await page.keyboard.press(mod + "+b");
   expect(await documentText(page)).toBe("窗外有雨。\n");
-  await editorButton(page, "阅读").click();
+  await placeCaret(page, 0);
   await expect(tools).toHaveCount(0);
-  await editorButton(page, "编辑").click();
   await editorButton(page, chapter.title).click();
 
   const start = chapterContent.indexOf("船快");
@@ -92,7 +93,7 @@ test("选区工具、快捷键和撤销保留 Markdown，普通文档与章节�
   await tools.getByRole("button", { name: "粗体" }).click();
   await expect(tools.getByRole("status")).toHaveCount(0);
   await expect(page.locator(".cm-strong").last()).toHaveText("船快开了");
-  await editorButton(page, "源码").click();
+  await editorButton(page, "查看 Markdown 源码").click();
   await expect(page.locator(".cm-content")).toContainText("“**船快开了**。”");
   await expect(tools).toHaveCount(0);
   await page.keyboard.press(UNDO_KEY);
@@ -170,8 +171,8 @@ test("同一张插图只读取一次，外部删除后原位显示替代文字",
   await openNote(page, false, doc);
   const images = page.locator(".cm-md-image img");
   await expect(images).toHaveCount(3);
-  await editorButton(page, "源码").click();
-  await editorButton(page, "阅读").click();
+  await editorButton(page, "查看 Markdown 源码").click();
+  await editorButton(page, "返回正文").click();
   await expect(images).toHaveCount(3);
   const reads = async () =>
     (await mockState(page)).calls.filter((name) => name === "read_document_image").length;
@@ -187,13 +188,10 @@ test("表格内的文字和图片链接都可以打开文档，不会展开源�
   const doc =
     "| 链接 | 图示 |\n|---|---|\n| [班次](时间表.md) | [![灯](灯.png)](时间表.md) |\n\n尾声";
   await openNote(page, false, doc);
-  await page
-    .getByRole("link", { name: "班次" })
-    .click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
+  await page.getByRole("link", { name: "班次" }).click({ modifiers: ["ControlOrMeta"] });
   await expect(page.locator(".cm-md-h1")).toHaveText("航班");
   await page.getByRole("tab", { name: "随笔" }).click();
-  await editorButton(page, "阅读").click();
-  await page.locator(".cm-md-link .cm-md-image img").click();
+  await page.locator(".cm-md-link .cm-md-image img").click({ modifiers: ["ControlOrMeta"] });
   await expect(page.locator(".cm-md-h1")).toHaveText("航班");
   expect(await documentText(page)).toBe(doc);
   expect((await mockState(page)).saved).toEqual([]);
@@ -275,7 +273,6 @@ test("折叠嵌套标记时，中文引号与句号不落单，原文和链接�
   for (const kind of ["document", "chapter"]) {
     if (kind === "chapter") {
       await editorButton(page, chapter.title).click();
-      await editorButton(page, "编辑").click();
       await page.keyboard.press(DOCUMENT_END_KEY);
       await page.keyboard.insertText(
         doc
@@ -284,8 +281,8 @@ test("折叠嵌套标记时，中文引号与句号不落单，原文和链接�
           .join("\n"),
       );
     }
-    for (const presentation of ["编辑", "阅读"]) {
-      if (presentation === "阅读") await editorButton(page, presentation).click();
+    for (const focused of [true, false]) {
+      if (!focused) await page.locator(".cm-content").blur();
       const result = await measure();
       expect(result.breaks).toBeGreaterThan(20);
       expect(result.split).toEqual([]);
@@ -327,31 +324,22 @@ test("长文正文连续输入不重挂文末引用的插图，改变语法结�
 test("长文开头可解析文末的引用定义，全选复制覆盖未渲染的段落", async ({ page }) => {
   const doc = "[首链接][xx]\n\n" + "普通内容。\n\n".repeat(20000) + "\n[xx]: 时间表.md\n";
   await openNote(page, false, doc);
-  await editorButton(page, "阅读").click();
   await expect(page.getByRole("link", { name: "首链接" })).toHaveAttribute(
     "data-lore-path",
     "时间表.md",
   );
   await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
-  const copied = await page.locator(".cm-content").evaluate((el) => {
-    const data = new DataTransfer();
-    el.dispatchEvent(
-      new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: data }),
-    );
-    return data.getData("text/plain");
-  });
+  const copied = await copyText(page);
   expect(copied.length).toBe(doc.length);
   expect(copied).toBe(doc);
   expect((await mockState(page)).saved).toEqual([]);
-  await editorButton(page, "编辑").click();
-  await placeCaret(page, 0);
+  await placeCaret(page, doc.indexOf("普通"));
   await page.evaluate((from) => {
     const core = window.__loreWorkbench.runtime.editorCore;
     for (const name of ["临时页.md", "已更正.md"]) {
       core.dispatch({ changes: { from, to: from + "时间表.md".length, insert: name } });
     }
   }, doc.indexOf("时间表.md"));
-  await editorButton(page, "阅读").click();
   await expect(page.getByRole("link", { name: "首链接" })).toHaveAttribute(
     "data-lore-path",
     "已更正.md",

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type CDPSession } from "@playwright/test";
 import {
-  openNote,
+  editNote,
   source,
   shortRows,
   editorButton,
@@ -47,7 +47,7 @@ async function transitionOnCommit(page: Page, transition: "remount" | "read") {
 async function commitAndSwitch(page: Page, transition: "remount" | "read") {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await openNote(page, transition === "read", shortRows);
+  await editNote(page, transition === "read", shortRows);
   await page.locator(".cm-md-table").nth(1).locator(".cm-md-table-cell").last().click();
   const cdp = await page.context().newCDPSession(page);
   await preedit(cdp, "xin");
@@ -68,19 +68,17 @@ async function commitAndSwitch(page: Page, transition: "remount" | "read") {
 
 test("缺列选词确认后同步重挂，桌面 DOM 仍保存完整原行并可撤销", ({ page }) =>
   commitAndSwitch(page, "remount"));
-test("预编辑拼音不会因点击阅读或源码而写入正文", async ({ page }) => {
+test("桌面打开源码不会把预编辑拼音写入正文", async ({ page }) => {
   const original = "## 清晨\n\n雨停了。";
-  await openNote(page, false, original);
+  await editNote(page, false, original);
   const cdp = await page.context().newCDPSession(page);
-  for (const next of ["阅读", "源码"]) {
-    await preedit(cdp, "xia");
-    await expect(page.locator(".cm-content")).toContainText("xia");
-    await editorButton(page, next).click();
-    await expect(page.locator(".cm-content")).not.toContainText("xia");
-    expect(await documentText(page)).toBe(original);
-    await editorButton(page, "编辑").click();
-    await expect(page.locator(".cm-content")).toBeFocused();
-  }
+  await preedit(cdp, "xia");
+  await expect(page.locator(".cm-content")).toContainText("xia");
+  await editorButton(page, "查看 Markdown 源码").click();
+  await expect(page.locator(".cm-content")).not.toContainText("xia");
+  expect(await documentText(page)).toBe(original);
+  await editorButton(page, "返回正文").click();
+  await expect(page.locator(".cm-content")).toBeFocused();
   await cdp.send("Input.insertText", { text: "夏" });
   await cdp.detach();
   await expect
@@ -89,15 +87,15 @@ test("预编辑拼音不会因点击阅读或源码而写入正文", async ({ pa
 });
 
 test("任务勾选、选区、表格和代码块里的中文组字保留原始 Markdown 与撤销历史", async ({ page }) => {
-  await openNote(page);
+  await editNote(page);
   const check = page.locator(".cm-md-task-box").last();
   await check.click();
   await expect(check).toHaveAttribute("aria-checked", "true");
   await expect.poll(() => documentText(page)).toBe(source.replace("[ ]", "[x]"));
-  await editorButton(page, "源码").click();
+  await editorButton(page, "查看 Markdown 源码").click();
   await page.keyboard.press(UNDO_KEY);
   expect(await documentText(page)).toBe(source);
-  await editorButton(page, "编辑").click();
+  await editorButton(page, "返回正文").click();
   const cdp = await page.context().newCDPSession(page);
   let expected = source;
   for (const [target, input, committed] of [
@@ -119,11 +117,9 @@ test("任务勾选、选区、表格和代码块里的中文组字保留原始 M
   await cdp.detach();
   await expect(page.locator(".cm-md-strong")).toHaveText("忽又然");
   await expect(page.locator(".cm-md-table-cell").nth(4)).toHaveText("河东岸");
-  await editorButton(page, "阅读").click();
   await expect
     .poll(async () => (await mockState(page)).saved.at(-1)?.content, { timeout: 6000 })
     .toBe(expected);
-  await editorButton(page, "编辑").click();
   await page.keyboard.press(UNDO_KEY);
   await expect.poll(() => documentText(page)).toBe(expected.replace("忽又然", "忽然"));
   await page.keyboard.insertText("仍");
@@ -131,7 +127,7 @@ test("任务勾选、选区、表格和代码块里的中文组字保留原始 M
 });
 
 async function composeInCell(page: Page, mobile: boolean) {
-  await openNote(page, mobile, shortRows);
+  await editNote(page, mobile, shortRows);
   const last = page.locator(".cm-md-table").nth(1).locator(".cm-md-table-cell").last();
   if (mobile) await last.tap();
   else await last.click();
@@ -165,7 +161,7 @@ async function composeInCell(page: Page, mobile: boolean) {
 test("表格缺列时，取消拼音不写入，确认后整格一起撤销", ({ page }) => composeInCell(page, false));
 
 async function editSelectedParagraphs(page: Page, mobile: boolean) {
-  await openNote(page, mobile, "船。\n河。");
+  await editNote(page, mobile, "船。\n河。");
   await page.keyboard.insertText("来");
   const initial = "船。\n河。来";
   const cdp = await page.context().newCDPSession(page);
@@ -218,7 +214,7 @@ test("跨段选词、退格和取消保留原选区与原稿，确认后只保�
   editSelectedParagraphs(page, false));
 
 async function cancelCompositionWithRedo(page: Page, mobile: boolean) {
-  await openNote(page, mobile, "船");
+  await editNote(page, mobile, "船");
   await page.keyboard.insertText("回来");
   await page.keyboard.insertText("了");
   await page.keyboard.insertText("。");
@@ -248,7 +244,7 @@ test("浏览器连续取消两次拼音后保留重做，撤销不经过空步�
   cancelCompositionWithRedo(page, false));
 
 test("替换选区后反复撤销和重做，继续打字不会覆盖已提交的字", async ({ page }) => {
-  await openNote(page, false, "春雨。\n晨雾。");
+  await editNote(page, false, "春雨。\n晨雾。");
   await placeCaret(page, 0, 2);
   await page.keyboard.insertText("新");
   for (let pass = 0; pass < 2; pass++) {
@@ -262,7 +258,7 @@ test("替换选区后反复撤销和重做，继续打字不会覆盖已提交�
 });
 
 test("漏发组字结束事件后，下一次正常输入仍可保存和撤销", async ({ page }) => {
-  await openNote(page, false, "船");
+  await editNote(page, false, "船");
   await page.locator(".cm-content").evaluate((content) => {
     content.dispatchEvent(new CompositionEvent("compositionstart", { data: "´", bubbles: true }));
   });
@@ -277,7 +273,7 @@ test.describe("Android DOM 输入", () => {
   // Exercise CM's older Android path in current Chromium without EditContext.
   test.use(androidEditor(119));
   test("取消单字母拼音后保留选区，确认后立即重挂仍保存末次选词", async ({ page }) => {
-    await openNote(page, true, "船。\n河。");
+    await editNote(page, true, "船。\n河。");
     const cdp = await page.context().newCDPSession(page);
     const content = page.locator(".cm-content");
     await placeCaret(page, 0, 1);
@@ -305,6 +301,22 @@ test.describe("Android DOM 输入", () => {
 });
 test.describe("移动端文档", () => {
   test.use(androidEditor());
+  test("手机在组字中锁定正文，取消未确认的拼音并保留撤销记录", async ({ page }) => {
+    await editNote(page, true, "渡口");
+    await page.keyboard.insertText("夜");
+    const cdp = await page.context().newCDPSession(page);
+    await preedit(cdp, "xia");
+    await expect(page.locator(".cm-content")).toContainText("xia");
+    await editorButton(page, "切换到阅读模式").tap();
+    await expect(page.getByLabel("阅读模式", { exact: true })).toHaveText("渡口夜");
+    await cdp.detach();
+    expect(await documentText(page)).toBe("渡口夜");
+    await editorButton(page, "切换到编辑模式").tap();
+    await editorButton(page, "撤销").tap();
+    expect(await documentText(page)).toBe("渡口");
+    expect(await runtimeErrors(page)).toEqual([]);
+  });
+
   test("EditContext 跨段选词、退格和取消保留原选区与原稿，确认后只保存一次", ({ page }) =>
     editSelectedParagraphs(page, true));
 
@@ -312,7 +324,7 @@ test.describe("移动端文档", () => {
     cancelCompositionWithRedo(page, true));
 
   test("手机顶栏只撤销已提交的文字，组字时点撤销不会中断输入", async ({ page }) => {
-    await openNote(page, true, "船");
+    await editNote(page, true, "船");
     await page.keyboard.insertText("来");
     const undo = editorButton(page, "撤销");
     const cdp = await page.context().newCDPSession(page);
