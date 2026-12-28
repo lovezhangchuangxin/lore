@@ -24,7 +24,6 @@ const props = defineProps<{
   tree: VaultTree | null;
   vaultPath: string;
   busy: boolean;
-  loading: boolean;
   hasLocalRecovery: boolean;
 }>();
 const section = defineModel<"books" | "files">("section", { required: true });
@@ -78,13 +77,18 @@ const tabs = [
       v-if="showCreateMenu"
       class="lore-library-add"
       :label="allowed ? '新建' : '新建或导入'"
-      aria-haspopup="dialog"
-      :disabled="busy || loading"
+      opens-dialog
+      :disabled="busy"
       @click="emit('openRootMenu', 'create')"
     >
       <UiIcon name="plus" :size="24" />
     </UiIconButton>
-    <UiIconButton label="书库更多操作" aria-haspopup="dialog" @click="emit('openRootMenu', 'more')">
+    <UiIconButton
+      label="书库更多操作"
+      opens-dialog
+      :disabled="busy"
+      @click="emit('openRootMenu', 'more')"
+    >
       <UiIcon name="more-horizontal" :size="23" />
     </UiIconButton>
   </MobileTopbar>
@@ -129,12 +133,8 @@ const tabs = [
       <div v-else-if="section === 'books'" class="lore-library-empty">
         <p>暂无书籍</p>
         <div v-if="!allowed" class="lore-library-empty-actions">
-          <UiButton variant="primary" :disabled="busy || loading" @click="emit('newBook')"
-            >新建书</UiButton
-          >
-          <UiButton variant="ghost" :disabled="busy || loading" @click="emit('importBook')"
-            >导入 TXT</UiButton
-          >
+          <UiButton variant="primary" :disabled="busy" @click="emit('newBook')">新建书</UiButton>
+          <UiButton variant="ghost" :disabled="busy" @click="emit('importBook')">导入 TXT</UiButton>
         </div>
       </div>
     </section>
@@ -147,6 +147,7 @@ const tabs = [
       <MobileFileList
         v-if="section === 'files' && tree && hasFiles"
         :entries="tree"
+        :busy="busy"
         :books="tree.books"
         @open-book="emit('openBook', $event)"
         :allowed="allowed"
@@ -160,21 +161,21 @@ const tabs = [
           <UiButton
             v-if="canCreateDocument"
             variant="primary"
-            :disabled="busy || loading"
+            :disabled="busy"
             @click="emit('newDocument')"
             >新建文档</UiButton
           >
           <UiButton
             v-if="canCreateFolder"
             :variant="canCreateDocument ? 'ghost' : 'primary'"
-            :disabled="busy || loading"
+            :disabled="busy"
             @click="emit('newDirectory')"
             >新建目录</UiButton
           >
           <UiButton
             v-if="!allowed"
             variant="secondary"
-            :disabled="busy || loading"
+            :disabled="busy"
             @click="emit('importDocument')"
             >导入文档</UiButton
           >

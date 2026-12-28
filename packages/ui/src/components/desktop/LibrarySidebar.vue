@@ -18,7 +18,6 @@ import EntryMenu from "./EntryMenu.vue";
 const props = defineProps<{
   tree: VaultTree | null;
   vaultPath: string;
-  busy: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -48,7 +47,8 @@ const manuscriptItems: readonly MenuItem[] = [
 ];
 
 const listing = ref<HTMLUListElement | null>(null);
-const { activeId, lastCreatedPath, pathChange, revealAncestors } = getWorkbenchRuntime().workbench;
+const { activeId, busy, entryActionsDisabled, lastCreatedPath, pathChange, revealAncestors } =
+  getWorkbenchRuntime().workbench;
 
 function reveal(path: string) {
   revealAncestors(path);
@@ -64,7 +64,7 @@ function reveal(path: string) {
 watch(
   activeId,
   (path) => {
-    if (path && !props.busy) reveal(path);
+    if (path && !busy.value) reveal(path);
   },
   { immediate: true },
 );
@@ -73,15 +73,12 @@ let pendingPath: string | null = null;
 watch([lastCreatedPath, pathChange], ([created, change]) => {
   pendingPath = created ?? change?.to ?? null;
 });
-watch(
-  () => props.busy,
-  (busy) => {
-    if (!busy && pendingPath) {
-      reveal(pendingPath);
-      pendingPath = null;
-    }
-  },
-);
+watch(busy, (writing) => {
+  if (!writing && pendingPath) {
+    reveal(pendingPath);
+    pendingPath = null;
+  }
+});
 
 function onTreeKey(event: KeyboardEvent): void {
   const row = event.target;
@@ -138,7 +135,7 @@ function emitAction(target: EntryTarget, actionId: string): void {
           title="新建"
           icon="plus"
           :items="createItems"
-          :disabled="busy"
+          :disabled="entryActionsDisabled"
           @select="emit('create', $event as 'new-book' | 'new-document' | 'new-directory')"
         />
         <UiMenu
@@ -146,7 +143,7 @@ function emitAction(target: EntryTarget, actionId: string): void {
           title="导入"
           icon="download"
           :items="importItems"
-          :disabled="busy"
+          :disabled="entryActionsDisabled"
           @select="emit('import', $event as 'import-book' | 'import-document')"
         />
         <button
@@ -202,7 +199,7 @@ function emitAction(target: EntryTarget, actionId: string): void {
                 icon="more-horizontal"
                 size="sm"
                 :items="manuscriptItems"
-                :disabled="busy"
+                :disabled="entryActionsDisabled"
                 @select="emitAction(bookTarget(book), $event)"
               />
             </template>
@@ -210,7 +207,7 @@ function emitAction(target: EntryTarget, actionId: string): void {
               <button
                 class="lore-tree-main lore-chapter-create"
                 type="button"
-                :disabled="busy"
+                :disabled="entryActionsDisabled"
                 @click="emitAction(bookTarget(book), 'new-chapter')"
               >
                 新建第一章
@@ -277,7 +274,7 @@ function emitAction(target: EntryTarget, actionId: string): void {
         class="ui-icon-button ui-icon-button--sm"
         aria-label="切换书库"
         title="切换书库"
-        :disabled="busy"
+        :disabled="entryActionsDisabled"
         @click="emit('switchVault')"
       >
         <UiIcon name="folder-open" :size="16" />

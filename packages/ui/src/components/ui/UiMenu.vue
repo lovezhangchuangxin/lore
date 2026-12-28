@@ -66,6 +66,8 @@ function place(): void {
   menuStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
 }
 
+defineExpose({ place });
+
 async function show(focusFirst: boolean): Promise<void> {
   if (props.disabled || !props.items.some((item) => !item.disabled)) return;
   open.value = true;
@@ -87,7 +89,7 @@ function toggle(): void {
 }
 
 function choose(item: MenuItem): void {
-  if (item.disabled) return;
+  if (props.disabled || item.disabled) return;
   close(true);
   emit("select", item.id);
 }
@@ -177,6 +179,13 @@ function onViewportChange(event?: Event): void {
 onMounted(() => {
   if (props.anchor) void show(true);
 });
+
+watch(
+  () => props.disabled,
+  (disabled) => {
+    if (disabled) close(false);
+  },
+);
 
 watch(open, (isOpen) => {
   if (isOpen) {

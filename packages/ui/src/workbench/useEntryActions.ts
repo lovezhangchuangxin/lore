@@ -1,3 +1,5 @@
+import { watch } from "vue";
+
 import type { WorkbenchRuntime } from "../runtime";
 import {
   deleteConfirmOptions,
@@ -22,11 +24,28 @@ export function useEntryActions(
   navigation: EntryNavigation = {},
 ) {
   const { askPrompt, askConfirm, ...dialogs } = useEntryDialogs(store.operationUncertain);
+  const { vaultAttachment, entryActionsDisabled } = store;
+
+  watch(
+    vaultAttachment,
+    () => {
+      dialogs.cancelPrompt();
+      dialogs.cancelConfirm();
+      navigation.closeMenu?.();
+    },
+    { flush: "sync" },
+  );
 
   function prompt(options: PromptOptions, apply: (value: string) => Promise<boolean>) {
+    const origin = vaultAttachment.value;
+    if (!origin || entryActionsDisabled.value) return;
     navigation.closeMenu?.();
     navigation.hideKeyboard?.();
-    askPrompt(options, apply);
+    askPrompt(
+      options,
+      async (value) =>
+        vaultAttachment.value === origin && !entryActionsDisabled.value && apply(value),
+    );
   }
 
   function newBook() {
@@ -81,6 +100,7 @@ export function useEntryActions(
   }
 
   async function importBookAtRoot() {
+    if (entryActionsDisabled.value) return;
     navigation.closeMenu?.();
     const source = await store.pickImportFile("book");
     if (source === null) return;
@@ -96,6 +116,7 @@ export function useEntryActions(
   }
 
   async function importDocumentInto(parent: string | null) {
+    if (entryActionsDisabled.value) return;
     navigation.closeMenu?.();
     const source = await store.pickImportFile("document");
     if (source === null) return;
@@ -109,6 +130,7 @@ export function useEntryActions(
   }
 
   async function performAction(target: EntryTarget, id: string) {
+    if (entryActionsDisabled.value) return;
     const { relPath } = target;
     switch (id) {
       case "new-chapter":

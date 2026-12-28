@@ -35,6 +35,7 @@ const {
   vaultPath,
   loading,
   busy,
+  entryActionsDisabled,
   recoveryKind,
   tree,
   importReport,
@@ -125,6 +126,7 @@ const {
 } = useEntryActions(workbench, {
   closeMenu: () => {
     rootMenu.value = null;
+    actionTarget.value = null;
   },
   hideKeyboard,
   openCreatedDocument,
@@ -204,13 +206,14 @@ function handleToggleRead(): void {
 }
 
 function openTarget(target: EntryTarget, group: EntryActionGroup = "all"): void {
-  if (busy.value || !actionsFor(target, allowed.value, group).length) return;
+  if (entryActionsDisabled.value || !actionsFor(target, allowed.value, group).length) return;
   actionGroup.value = group;
   hideKeyboard();
   actionTarget.value = target;
 }
 
 function chooseAction(id: string): void {
+  if (entryActionsDisabled.value) return;
   const target = actionTarget.value;
   if (!actionItems.value.some((item) => item.id === id)) return;
   actionTarget.value = null;
@@ -341,8 +344,7 @@ onBeforeUnmount(() => {
       :allowed="allowed"
       :tree="tree"
       :vault-path="vaultPath"
-      :busy="busy"
-      :loading="loading"
+      :busy="entryActionsDisabled"
       :has-local-recovery="!!localRecovery"
       @open-local-recovery="recoveryOpen = true"
       @open-root-menu="rootMenu = $event"
@@ -362,7 +364,7 @@ onBeforeUnmount(() => {
       v-else-if="screen.name === 'book' && selectedBook"
       v-model:section="bookSection"
       :book="selectedBook"
-      :busy="loading || busy"
+      :busy="entryActionsDisabled"
       @create="performAction"
       @back="backToLibrary"
       @continue="continueSelectedBook"
@@ -375,7 +377,7 @@ onBeforeUnmount(() => {
     <MobileFolderView
       v-else-if="screen.name === 'folder' && selectedFolder"
       :allowed="allowed"
-      :busy="loading || busy"
+      :busy="entryActionsDisabled"
       :folder="selectedFolder"
       @back="goBack"
       @open-folder="openFolder"
@@ -435,7 +437,7 @@ onBeforeUnmount(() => {
       v-if="rootMenu"
       :menu="rootMenu"
       :allowed="allowed"
-      :busy="loading || busy"
+      :busy="entryActionsDisabled"
       :has-panels="panelEntries.length > 0"
       :has-local-recovery="!!localRecovery"
       @choose-vault="chooseVault"

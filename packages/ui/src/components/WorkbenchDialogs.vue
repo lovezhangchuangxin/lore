@@ -67,8 +67,9 @@ const emit = defineEmits<{
     @confirm="emit('confirmConfirm')"
     @cancel="emit('cancelConfirm')"
   />
+  <!-- Finish closing the name prompt so the report can return focus to a live control. -->
   <ImportReportDialog
-    v-if="importReport"
+    v-if="importReport && !prompt"
     :sheet="sheet"
     :report="importReport"
     :title="importReport.usedFallback ? '导入完成（已使用兜底分章）' : '导入完成'"

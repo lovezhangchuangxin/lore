@@ -44,6 +44,7 @@ const parents = computed(() => props.folder.relPath.split("/").slice(0, -1));
     <MobileFileList
       v-if="hasFiles"
       :entries="folder"
+      :busy="busy"
       :allowed="allowed"
       @open-folder="emit('openFolder', $event)"
       @open-document="emit('openDocument', $event)"

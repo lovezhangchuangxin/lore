@@ -215,6 +215,7 @@
 .lore-library-page {
   padding: 4px calc(var(--lore-library-inset) + var(--lore-safe-right))
     calc(24px + var(--lore-safe-bottom)) calc(var(--lore-library-inset) + var(--lore-safe-left));
+  scroll-padding-bottom: calc(24px + var(--lore-safe-bottom));
 }
 
 .lore-library-pending {

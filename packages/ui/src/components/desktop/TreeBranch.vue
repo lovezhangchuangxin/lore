@@ -2,7 +2,6 @@
 import { computed } from "vue";
 
 import { getWorkbenchRuntime } from "../../runtime";
-import { pathAffected } from "../../workbench/tree";
 import UiIcon from "../ui/UiIcon.vue";
 
 const props = defineProps<{
@@ -12,10 +11,10 @@ const props = defineProps<{
   depth: number;
   count?: number;
 }>();
-const { activeId, isExpanded, toggleBranch } = getWorkbenchRuntime().workbench;
+const { activeAncestors, isExpanded, toggleBranch } = getWorkbenchRuntime().workbench;
 const expanded = computed(() => isExpanded(props.path));
 const containsActive = computed(
-  () => !expanded.value && !!activeId.value && pathAffected(activeId.value, props.path),
+  () => !expanded.value && activeAncestors.value.includes(props.path),
 );
 const icon = computed(() => {
   if (props.kind === "book") return "book-open";

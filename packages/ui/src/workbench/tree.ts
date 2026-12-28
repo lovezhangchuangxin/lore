@@ -21,6 +21,17 @@ export function manuscriptPath(book: BookSummary): string {
   return `${book.relPath}/正文`;
 }
 
+/** A deep Markdown file can live under 正文 on disk but be listed directly in the book. */
+export function treeAncestors(tree: VaultTree | null, path: string): string[] {
+  const book = findBookForPath(tree, path);
+  if (book?.documents.some((document) => document.relPath === path)) return [book.relPath];
+  const parents: string[] = [];
+  for (let end = path.indexOf("/"); end !== -1; end = path.indexOf("/", end + 1)) {
+    parents.push(path.slice(0, end));
+  }
+  return parents;
+}
+
 export function allChapters(tree: VaultTree | null): ChapterSummary[] {
   return (tree?.books ?? []).flatMap(bookChapters);
 }

@@ -8,7 +8,7 @@ import type {
   PendingRename,
 } from "@loreapp/host";
 
-import { bookChapterCount, manuscriptPath, mapPath, pathAffected } from "../tree";
+import { bookChapterCount, manuscriptPath, mapPath, pathAffected, treeAncestors } from "../tree";
 
 /** Each attachment has its own identity, even on a same-path reopen. */
 export interface AttachedVault {
@@ -87,8 +87,7 @@ export function createVaultState() {
   }
 
   function revealAncestors(path: string): void {
-    for (let end = path.indexOf("/"); end !== -1; end = path.indexOf("/", end + 1)) {
-      const parent = path.slice(0, end);
+    for (const parent of treeAncestors(tree.value, path)) {
       if (expanded.value.has(parent)) expanded.value.set(parent, true);
     }
   }

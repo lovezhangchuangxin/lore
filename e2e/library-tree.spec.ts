@@ -266,6 +266,41 @@ test.describe("移动端书库目录", () => {
     await expect(section(page, "书架")).toHaveAttribute("aria-selected", "true");
   });
 
+  test("目录改名已提交但刷新失败时退到最近的父页，返回不重入，也不重复提交", async ({ page }) => {
+    await section(page, "文件").tap();
+    await button(page, "雾港来信").tap();
+    await button(page, "设定").tap();
+    await button(page, "更多操作：设定").tap();
+    await button(page, "重命名目录").tap();
+    await failNextCommand(page, "scan_vault");
+    await fillPrompt(page, "重命名", "名称", "新设定");
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("已完成");
+    await expect(alert).toContainText("刷新失败");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(section(page, "资料")).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: "雾港来信" })).toBeVisible();
+    await back(page);
+    await expect(section(page, "文件")).toHaveAttribute("aria-selected", "true");
+    await expect(alert).toContainText("刷新失败");
+
+    // Foregrounding retries the scan, never the committed rename.
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await button(page, "雾港来信").tap();
+    await expect(button(page, "新设定")).toBeVisible();
+    await expect(button(page, "设定")).toHaveCount(0);
+    await button(page, "新设定").tap();
+    await expect(button(page, "人物")).toBeVisible();
+    const state = await mockState(page);
+    expect(state.mutations).toHaveLength(1);
+    expect(state.mutations[0]).toMatchObject({
+      kind: "rename",
+      relPath: "雾港来信/设定",
+      newName: "新设定",
+    });
+    expect(state.appExited).toBe(0);
+  });
+
   test("从文件行新建后打开所属书，改名保留当前页，删除后退到真实上级", async ({ page }) => {
     await section(page, "文件").tap();
     await button(page, "更多操作：旧城札记").tap();

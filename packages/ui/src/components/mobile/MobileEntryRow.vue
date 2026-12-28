@@ -10,6 +10,7 @@ withDefaults(
     icon?: IconName;
     active?: boolean;
     actionLabel?: string;
+    actionDisabled?: boolean;
     actionTitle?: string;
     actionIcon?: IconName;
   }>(),
@@ -40,7 +41,8 @@ const emit = defineEmits<{ select: []; action: [] }>();
     <UiIconButton
       v-if="actionLabel"
       :label="actionLabel"
-      :aria-haspopup="actionIcon === 'more-horizontal' ? 'dialog' : undefined"
+      :disabled="actionDisabled"
+      :opens-dialog="actionIcon === 'more-horizontal'"
       :title="actionTitle || actionLabel"
       @click="emit('action')"
     >

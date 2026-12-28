@@ -13,6 +13,7 @@ import MobileEntryRow from "./MobileEntryRow.vue";
 defineProps<{
   entries: Pick<DirectorySummary, "directories" | "documents">;
   books?: readonly BookSummary[];
+  busy: boolean;
   allowed?: SafActions;
 }>();
 const emit = defineEmits<{
@@ -32,6 +33,7 @@ const emit = defineEmits<{
       :label="folder.name"
       icon="folder"
       description="目录"
+      :action-disabled="busy"
       :action-label="hasActions(allowed, folder.relPath) ? '更多操作' : ''"
       :action-title="'更多操作：' + folder.name"
       @select="emit('openFolder', folder)"
@@ -44,6 +46,7 @@ const emit = defineEmits<{
       :label="document.title"
       icon="file-text"
       description="文档"
+      :action-disabled="busy"
       :action-label="hasActions(allowed, document.relPath) ? '更多操作' : ''"
       :action-title="'更多操作：' + document.title"
       @select="emit('openDocument', document)"
@@ -56,6 +59,7 @@ const emit = defineEmits<{
       :data-path="book.relPath"
       class="lore-mobile-file-book"
       description="书籍"
+      :action-disabled="busy"
       :label="book.name"
       icon="book-open"
       :action-label="hasActions(allowed, book.relPath) ? '更多操作' : ''"

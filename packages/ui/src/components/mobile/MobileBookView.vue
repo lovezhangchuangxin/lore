@@ -77,7 +77,7 @@ const chapterGroups = computed(() => {
     <UiIconButton
       v-else-if="actions.length"
       label="书操作"
-      aria-haspopup="dialog"
+      opens-dialog
       :disabled="busy"
       @click="emit('action', target)"
     >
@@ -119,13 +119,14 @@ const chapterGroups = computed(() => {
           :key="volume?.relPath ?? book.relPath"
           class="lore-mobile-volume"
         >
-          <div v-if="volume" class="lore-mobile-volume-head">
+          <div v-if="volume" class="lore-mobile-volume-head" :data-path="volume.relPath">
             <h3>{{ volume.name }}</h3>
             <UiIconButton
               v-if="hasActions(allowed, volume.relPath)"
+              :disabled="busy"
               label="更多操作"
               :title="'更多操作：' + volume.name"
-              aria-haspopup="dialog"
+              opens-dialog
               @click="emit('action', volumeTarget(book, volume.name, volume.relPath))"
             >
               <UiIcon name="more-horizontal" :size="18" />
@@ -140,6 +141,7 @@ const chapterGroups = computed(() => {
               v-for="chapter in chapters"
               :key="chapter.relPath"
               :label="chapter.title"
+              :action-disabled="busy"
               :action-label="hasActions(allowed, chapter.relPath) ? '更多操作' : ''"
               :action-title="'更多操作：' + chapter.title"
               @select="emit('openChapter', chapter)"
@@ -158,6 +160,7 @@ const chapterGroups = computed(() => {
       <MobileFileList
         v-if="section === 'materials' && hasFiles"
         :entries="book"
+        :busy="busy"
         :allowed="allowed"
         @open-folder="emit('openFolder', $event)"
         @open-document="emit('openDocument', $event)"

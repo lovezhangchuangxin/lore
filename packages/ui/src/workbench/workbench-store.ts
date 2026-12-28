@@ -8,7 +8,7 @@ import type { WorkbenchRuntime } from "../runtime";
 import { createExitGate } from "./exit-gate";
 import { errorText } from "./format";
 import { createWorkbenchSessions } from "./vault/sessions";
-import { bookChapters, findBook } from "./tree";
+import { bookChapters, findBook, treeAncestors } from "./tree";
 import { createVaultActions } from "./vault/mutations";
 import { createVaultLifecycle } from "./vault/lifecycle";
 import { createVaultRefresh } from "./vault/refresh";
@@ -160,6 +160,10 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
     dispose,
     contentRevision,
     vaultPath: state.vaultPath,
+    // A path (or registered id) can be reused. Scope shell actions to this attachment
+    // without exposing its storage adapter to components.
+    vaultAttachment: computed(() => state.current.value && Symbol("vault")),
+    entryActionsDisabled: computed(() => state.loading.value || state.busy.value),
     loading: state.loading,
     busy: state.busy,
     operationUncertain: state.operationUncertain,
@@ -186,6 +190,9 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
     isExpanded: state.isExpanded,
     toggleBranch: state.toggleBranch,
     revealAncestors: state.revealAncestors,
+    activeAncestors: computed(() =>
+      activeId.value ? treeAncestors(tree.value, activeId.value) : [],
+    ),
     tabs,
     activeId,
     activeTab,

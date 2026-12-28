@@ -100,21 +100,20 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
   }
 
   function reconcilePathChange(change: PathChange): void {
+    // If the post-commit scan failed, the new path may be absent from the visible
+    // tree. Pop unresolved containers now so Back starts from the page on screen.
     const mapRoute = (route: MobileScreen): MobileScreen | null => {
       if (route.name === "book") {
         if (!pathAffected(route.bookRelPath, change.from)) return route;
-        return change.to === null
-          ? null
-          : { name: "book", bookRelPath: mapPath(route.bookRelPath, change.from, change.to) };
+        if (change.to === null) return null;
+        const path = mapPath(route.bookRelPath, change.from, change.to);
+        return workbench.findBook(path) ? { name: "book", bookRelPath: path } : null;
       }
       if (route.name === "folder") {
         if (!pathAffected(route.folderRelPath, change.from)) return route;
-        return change.to === null
-          ? null
-          : {
-              name: "folder",
-              folderRelPath: mapPath(route.folderRelPath, change.from, change.to),
-            };
+        if (change.to === null) return null;
+        const folderRelPath = mapPath(route.folderRelPath, change.from, change.to);
+        return findDirectory(tree.value, folderRelPath) ? { name: "folder", folderRelPath } : null;
       }
       if (route.name === "document") {
         if (!pathAffected(route.docRelPath, change.from)) return route;

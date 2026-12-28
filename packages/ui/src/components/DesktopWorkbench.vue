@@ -254,10 +254,10 @@ onBeforeUnmount(() => {
       <div ref="bodyEl" class="lore-body" :style="paneMetricsStyle">
         <template v-if="resolved.leftVisible">
           <LibrarySidebar
+            :key="workbench.vaultAttachment.value ?? undefined"
             :style="{ width: `${resolved.leftWidth}px` }"
             :tree="tree"
             :vault-path="vaultPath"
-            :busy="busy"
             @create="onSidebarCreate"
             @import="onSidebarImport"
             @switch-vault="chooseVault"

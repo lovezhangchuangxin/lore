@@ -22,7 +22,7 @@ const manage = computed(() => actionsFor(props.target, props.allowed, "manage"))
     v-if="hasFiles && create.length"
     :label="allowed ? '新建' : '新建或导入'"
     class="lore-library-add"
-    aria-haspopup="dialog"
+    opens-dialog
     :disabled="busy"
     @click="emit('action', target, 'files')"
   >
@@ -31,7 +31,7 @@ const manage = computed(() => actionsFor(props.target, props.allowed, "manage"))
   <UiIconButton
     v-if="manage.length"
     :disabled="busy"
-    aria-haspopup="dialog"
+    opens-dialog
     :label="target.kind === 'book' ? '书操作' : '更多操作：' + target.title"
     @click="emit('action', target, 'manage')"
   >

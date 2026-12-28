@@ -11,6 +11,77 @@ describe("shared workbench entry actions", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
 
+  it.each(["/b", "/a"])(
+    "expires a creation form on reattachment to %s, even at the same path",
+    async (path) => {
+      const { store, host, shell } = setup();
+      await store.chooseVault();
+      const mutate = vi
+        .spyOn(host.storage, "mutate")
+        .mockResolvedValue(committed("示例书/大纲.md", { kind: "created" }));
+      const entries = shell.run(() => useEntryActions(store))!;
+      entries.newDocument("示例书");
+      const old = entries.prompt.value!;
+
+      host.setPicker(path);
+      await store.chooseVault();
+      expect(store.vaultPath.value).toBe(path);
+      expect(entries.prompt.value).toBeNull();
+      await expect(old.apply("大纲")).resolves.toBe(false);
+      await entries.submitPrompt("大纲");
+      expect(mutate).not.toHaveBeenCalled();
+
+      entries.newDocument("示例书");
+      await entries.submitPrompt("大纲");
+      expect(mutate).toHaveBeenCalledOnce();
+      expect(entries.prompt.value).toBeNull();
+    },
+  );
+
+  it.each([null, "/b"])(
+    "keeps the original form if the switch to %s is cancelled or fails",
+    async (path) => {
+      const { store, host, shell } = setup();
+      await store.chooseVault();
+      const mutate = vi
+        .spyOn(host.storage, "mutate")
+        .mockResolvedValue(committed("新书", { kind: "created" }));
+      const entries = shell.run(() => useEntryActions(store))!;
+      entries.newBook();
+      const original = entries.prompt.value;
+      host.setPicker(path);
+      if (path) vi.spyOn(host.bridge, "scanVault").mockRejectedValueOnce(new Error("预扫失败"));
+      const switching = store.chooseVault();
+      entries.newDirectory(null);
+      await entries.submitPrompt("新书");
+      await switching;
+      expect(store.vaultPath.value).toBe("/a");
+      if (path) expect(store.errorMessage.value).toContain("预扫失败");
+      expect(entries.prompt.value).toBe(original);
+      expect(mutate).not.toHaveBeenCalled();
+      await entries.submitPrompt("新书");
+      expect(mutate.mock.calls.map(([change]) => change)).toEqual([
+        { kind: "createBook", name: "新书" },
+      ]);
+    },
+  );
+
+  it("drops a prepared delete and its menu when the same vault is reopened", async () => {
+    const { store, host, shell } = setup();
+    await store.chooseVault();
+    const mutate = vi.spyOn(host.storage, "mutate");
+    const closeMenu = vi.fn();
+    const entries = shell.run(() => useEntryActions(store, { closeMenu }))!;
+    await entries.performAction(chapter, "delete");
+    const original = entries.confirm.value!;
+    await store.chooseVault();
+    expect(closeMenu).toHaveBeenCalled();
+    expect(entries.confirm.value).toBeNull();
+    await expect(original.apply()).resolves.toBe(false);
+    await entries.submitConfirm();
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["rename", "新标题", "retitle"],
     ["rename-file", "第1章 初入", "rename"],

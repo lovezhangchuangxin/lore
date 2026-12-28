@@ -94,8 +94,10 @@ export function useModalFocus(
 
   onBeforeUnmount(() => {
     document.removeEventListener("keydown", onKeydown, true);
-    if (previous?.isConnected) {
-      previous.focus();
-    }
+    // The operation can already have focused a new editor or a report above us.
+    // Only return focus we still own, without undoing the list's new position.
+    const active = document.activeElement;
+    if (!topmost() || (active !== document.body && !root.value?.contains(active))) return;
+    if (previous?.isConnected) previous.focus({ preventScroll: true });
   });
 }
