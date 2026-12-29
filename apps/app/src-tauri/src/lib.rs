@@ -115,6 +115,7 @@ fn is_quit_label(label: &str) -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        .manage(commands::search::SearchState::default())
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init());
@@ -159,6 +160,7 @@ pub fn run() {
             commands::saf::android::export_local_recovery,
             commands::saf::android::backup_local_archive,
             commands::saf::android::remove_local_archive,
+            commands::search::search_query,
             commands::saf::android::scan_vault,
             commands::saf::android::open_file,
             commands::saf::android::read_document_image,
@@ -178,6 +180,8 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         #[cfg(target_os = "macos")]
         commands::discard_marked_text,
+        commands::search::search_index,
+        commands::search::search_query,
         commands::vault::scan_vault,
         commands::vault::open_file,
         commands::vault::read_document_image,

@@ -1,4 +1,5 @@
 import { undo } from "@codemirror/commands";
+import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
 
@@ -217,6 +218,182 @@ describe("editor composition", () => {
     core.unmount();
   });
 
+  it.each(["early", "late"])(
+    "restores the whole formatted find match on WebKit cancellation with a placeholder break (%s)",
+    async (timing) => {
+      const { parent, core, changes } = setup();
+      const source = "**你好**，你好。";
+      core.openDocument(A, source, "document");
+      core.mount(parent);
+      const view = viewOf(parent);
+      core.find.start("你好", true);
+      core.find.clear();
+      view.dispatch({ selection: { anchor: 4, head: 2 } });
+      const dom = view.contentDOM;
+      dom.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+      view.dispatch({
+        changes: { from: 2, to: 4, insert: "xin" },
+        userEvent: "input.type.compose",
+      });
+      const remove = () =>
+        view.dispatch({
+          changes: { from: 2, to: 5, insert: "\n" },
+          userEvent: "input.type.compose",
+        });
+      dom.dispatchEvent(
+        new InputEvent("input", {
+          inputType: "deleteCompositionText",
+          isComposing: true,
+          bubbles: true,
+        }),
+      );
+      if (timing === "early") remove();
+      dom.dispatchEvent(
+        Object.assign(new Event("compositionend", { bubbles: true }), { data: "" }),
+      );
+      if (timing === "late") remove();
+      await core.whenCompositionSettled();
+      expect(view.state.doc.toString()).toBe(source);
+      expect(core.getText(A)).toBe(source);
+      expect(view.state.selection.main).toMatchObject({ anchor: 4, head: 2 });
+      expect(changes).toEqual([]);
+      expect(core.canChangeHistory("undo")).toBe(false);
+    },
+  );
+
+  it.each(["early", "late"])(
+    "removes only the WebKit break left behind a confirmed whole match (%s)",
+    async (timing) => {
+      const { parent, core, changes } = setup();
+      const source = "**你好**，你好。\n结尾";
+      core.openDocument(A, source, "document");
+      core.mount(parent);
+      const view = viewOf(parent);
+      core.find.start("你好", true);
+      core.find.clear();
+      view.dispatch({ selection: { anchor: 4, head: 2 } });
+      const dom = view.contentDOM;
+      dom.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+      view.dispatch({
+        changes: { from: 2, to: 4, insert: "xin" },
+        userEvent: "input.type.compose",
+      });
+      dom.dispatchEvent(
+        new InputEvent("input", {
+          inputType: "deleteCompositionText",
+          isComposing: true,
+          bubbles: true,
+        }),
+      );
+      dom.dispatchEvent(
+        new InputEvent("input", { inputType: "insertFromComposition", data: "新", bubbles: true }),
+      );
+      const commit = () =>
+        view.dispatch({
+          changes: { from: 2, to: 5, insert: "新\n" },
+          selection: { anchor: 3 },
+          userEvent: "input.type.compose",
+        });
+      if (timing === "early") commit();
+      dom.dispatchEvent(
+        Object.assign(new Event("compositionend", { bubbles: true }), { data: "新" }),
+      );
+      if (timing === "late") commit();
+      await core.whenCompositionSettled();
+      const expected = "**新**，你好。\n结尾";
+      expect(changes).toEqual([[A, expected]]);
+      expect(core.getText(A)).toBe(expected);
+      expect(core.changeHistory("undo")).toBe(true);
+      expect(core.getText(A)).toBe(source);
+      expect(view.state.selection.main).toMatchObject({ anchor: 4, head: 2 });
+      expect(core.canChangeHistory("undo")).toBe(false);
+      expect(core.changeHistory("redo")).toBe(true);
+      expect(core.getText(A)).toBe(expected);
+      expect(view.state.selection.main).toMatchObject({ anchor: 3, head: 3 });
+    },
+  );
+
+  it.each([
+    ["insertText", "新", "新\n"],
+    ["insertFromComposition", "新\n", "新\n"],
+    ["insertFromComposition", "新", "辛\n"],
+    ["insertFromComposition", "新", "新\n\n"],
+  ])("keeps unrelated edits at composition end (%s, %j, %j)", async (inputType, data, insert) => {
+    const { parent, core } = setup();
+    core.openDocument(A, "甲乙丙");
+    core.mount(parent);
+    const view = viewOf(parent);
+    view.dispatch({ selection: { anchor: 1, head: 2 } });
+    const dom = view.contentDOM;
+    dom.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    dom.dispatchEvent(
+      new InputEvent("input", {
+        inputType: "deleteCompositionText",
+        isComposing: true,
+        bubbles: true,
+      }),
+    );
+    view.dispatch({ changes: { from: 1, to: 2, insert }, userEvent: "input.type.compose" });
+    dom.dispatchEvent(new InputEvent("input", { inputType, data, bubbles: true }));
+    dom.dispatchEvent(Object.assign(new Event("compositionend", { bubbles: true }), { data }));
+    await core.whenCompositionSettled();
+    expect(core.getText(A)).toBe("甲" + insert + "丙");
+  });
+
+  it("leaves an intentional line break intact without a WebKit preedit deletion", async () => {
+    const { parent, core } = setup();
+    core.openDocument(A, "甲乙丙");
+    core.mount(parent);
+    const view = viewOf(parent);
+    view.dispatch({ selection: { anchor: 1, head: 2 } });
+    view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    view.dispatch({ changes: { from: 1, to: 2, insert: "\n" }, userEvent: "input.type.compose" });
+    view.contentDOM.dispatchEvent(
+      Object.assign(new Event("compositionend", { bubbles: true }), { data: "" }),
+    );
+    await core.whenCompositionSettled();
+    expect(core.getText(A)).toBe("甲\n丙");
+  });
+
+  it("lets a real Escape dismiss stranded DOM preedit without stealing the candidate key", async () => {
+    const { parent, core, changes } = setup();
+    const source = "**你好**，你好。";
+    core.openDocument(A, source, "document");
+    core.mount(parent);
+    core.find.start("你好", true);
+    core.find.clear();
+    const view = viewOf(parent);
+    for (const word of ["x", "xi", "xin"]) {
+      view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+      view.dispatch({
+        changes: { from: 2, to: word.length === 1 ? 4 : word.length + 1, insert: word },
+        userEvent: "input.type.compose",
+      });
+    }
+    const escape = (type: string, isComposing: boolean, keyCode: number) => {
+      const key = new KeyboardEvent(type, {
+        key: "Escape",
+        isComposing,
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(key, "keyCode", { value: keyCode });
+      view.contentDOM.dispatchEvent(key);
+    };
+    escape("keydown", true, 229);
+    escape("keyup", true, 27);
+    expect(core.isComposing()).toBe(true);
+    escape("keydown", false, 229);
+    expect(core.isComposing()).toBe(true);
+    escape("keyup", false, 27);
+    await Promise.resolve();
+    expect(core.isComposing()).toBe(false);
+    expect(viewOf(parent).state.doc.toString()).toBe(source);
+    expect(core.getSelection()).toMatchObject({ from: 2, to: 4 });
+    expect(changes).toEqual([]);
+    expect(core.canChangeHistory("undo")).toBe(false);
+  });
+
   it("discards preedit when switching tabs mid-composition", () => {
     const { parent, core, changes } = setup();
     core.openDocument(A, "甲");
@@ -265,6 +442,48 @@ describe("editor composition", () => {
     await core.flushPendingChanges();
     expect(changes).toEqual([[A, "甲乙"]]);
     expect(core.getText(A)).toBe("甲乙");
+  });
+
+  it("keeps Mod handlers and filters in control of direct EditContext replacements", () => {
+    const { parent, core } = setup();
+    core.openDocument(A, "你好。尾");
+    core.mount(parent);
+    const view = viewOf(parent);
+    Object.defineProperty(view.contentDOM, "editContext", { value: new EventTarget() });
+    let intercepted = true;
+    let blocked = true;
+    const filter = vi.fn();
+    core.setExtensions([
+      { extension: EditorView.inputHandler.of(() => intercepted) },
+      {
+        extension: EditorState.transactionFilter.of((tr) => {
+          if (!tr.isUserEvent("input.type")) return tr;
+          filter();
+          return blocked ? [] : tr;
+        }),
+      },
+    ]);
+    core.dispatch({ selection: { anchor: 3, head: 0 } });
+    const insert = vi.fn(() =>
+      view.state.update(view.state.replaceSelection("你们"), { userEvent: "input.type" }),
+    );
+    const input = () =>
+      view.state
+        .facet(EditorView.inputHandler)
+        .some((handler) => handler(view, 1, 3, "们", insert));
+    expect(input()).toBe(true);
+    expect(insert).not.toHaveBeenCalled();
+    intercepted = false;
+    expect(input()).toBe(true);
+    expect(filter).toHaveBeenCalledTimes(1);
+    expect(core.getText(A)).toBe("你好。尾");
+    blocked = false;
+    expect(input()).toBe(true);
+    expect(filter).toHaveBeenCalledTimes(2);
+    expect(core.getText(A)).toBe("你们尾");
+    expect(core.changeHistory("undo")).toBe(true);
+    expect(view.state.selection.main).toMatchObject({ anchor: 3, head: 0 });
+    expect(core.getText(A)).toBe("你好。尾");
   });
 
   it("publishes the last EditContext commit without waiting for another keystroke", async () => {

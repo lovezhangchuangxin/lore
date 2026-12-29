@@ -1,3 +1,7 @@
+import type { SearchText } from "./generated/SearchText";
+import type { SearchBatch } from "./generated/SearchBatch";
+import type { SearchPage } from "./generated/SearchPage";
+import type { SearchRequest } from "./generated/SearchRequest";
 import type { OpenedDocument } from "./bridge";
 import type { MutationReceipt } from "./generated/MutationReceipt";
 import type { SaveMode } from "./generated/SaveMode";
@@ -33,6 +37,11 @@ export interface SaveFileInput {
 /** Bound once per attachment. Each backend supplies its own recovery protocol. */
 export interface VaultStorage {
   readonly recovery: DraftRecords | Checkpoints;
+  readonly search?: {
+    /** Provider-only builds cannot use local paths or persistent indexes. */
+    index?: (paths: string[], projected: SearchText[], retain?: string[]) => Promise<SearchBatch>;
+    query(request: SearchRequest): Promise<SearchPage>;
+  };
   open(relPath: string): Promise<OpenedDocument>;
   readImage(relPath: string): Promise<string>;
   /** Send the row the user actually saw, not a fresh read of the current path. */
@@ -90,6 +99,13 @@ export function bindStorage(
   const scope = { vaultPath, vaultId };
   const provider = vaultPath.startsWith("content://");
   return {
+    search: {
+      index: provider
+        ? undefined
+        : (paths, projected, retain) =>
+            call("search_index", { ...scope, paths, projected, retain: retain ?? null }),
+      query: (query) => call("search_query", { ...scope, query }),
+    },
     recovery: provider ? checkpoints(call, scope) : draftRecords(call, scope),
     affectedPaths: (change) => exactPaths(change, provider),
     async sourceToken(selection, accepted) {

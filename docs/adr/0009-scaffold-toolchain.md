@@ -37,7 +37,7 @@
 - Rust 使用稳定版 1.98.1（`rust-toolchain.toml` 用 `stable` 频道并固定组件 / Android targets，`Cargo.toml` 的 `rust-version = 1.98.1` 提供下限），edition 2024。
 - **Rust → TS 用 ts-rs 12.0.1**：稳定版，生成纯类型到 `packages/host/src/generated/`，`HostBridge` 手写 invoke 包装。不选 tauri-specta：1.0.2 是 2023 年的旧版本，当前维护线 `2.0.0-rc.30` / `specta 2.0.0-rc.29` 仍是 RC，会引入第二个 RC 依赖（Cordis 已是必要的 RC）。
 - 文本处理：`encoding_rs@0.8.44` + `chardetng@1.0.0`；原子写用标准库临时文件 + 重命名；哈希 `sha2@0.11.3`。
-- `lore-vault` 已接入 `notify` 做桌面文件监听。SQLite 索引与全文搜索仍在规划中。
+- `lore-vault` 已接入 `notify` 做桌面文件监听。`lore-index` 使用可重建的 SQLite 缓存做[全文检索](../product/features/search.md)。
 
 ### 4. 目录与命令
 

@@ -21,14 +21,16 @@ Lore：开源、本地优先、Mod 驱动的小说创作、阅读与 Markdown �
 
 ## 文档
 
-| 内容               | 入口                                                                     |
-| ------------------ | ------------------------------------------------------------------------ |
-| 产品 / 设计        | `docs/product/`、`docs/design/`                                          |
-| 架构 / 决策        | `docs/architecture/`、`docs/adr/`                                        |
-| Mod 开发与运行环境 | `docs/mods/README.md`                                                    |
-| 开发、命令与验证   | `docs/development/`（`getting-started.md`、`conventions.md`、`spikes/`） |
-| 调研（会过时）     | `docs/research/`                                                         |
+| 内容                 | 入口                                                                     |
+| -------------------- | ------------------------------------------------------------------------ |
+| 产品 / 设计          | `docs/product/`、`docs/design/`                                          |
+| 架构 / 决策          | `docs/architecture/`、`docs/adr/`                                        |
+| Mod 开发与运行环境   | `docs/mods/README.md`                                                    |
+| 开发、命令与验证     | `docs/development/`（`getting-started.md`、`conventions.md`、`spikes/`） |
+| 执行计划与跨会话接续 | [docs/plans/README.md](docs/plans/README.md)                             |
+| 调研（会过时）       | `docs/research/`                                                         |
 
+- 跨模块、分阶段或跨会话的任务先读计划索引和相关活动计划，核对 Git 与实际代码，再从未验收步骤接续。阶段完成、改方案、遇阻或暂停时同步进度和下一步。完成后更新长期文档与验证记录并归档。
 - ADR 编号不复用；快速开发阶段可直接重写为当前内容并更新索引。
 - 契约以 schema、类型和测试为准；文档只写行为与原因，不重复字段清单。
 - 新文档登记到所在目录 `README.md`；文件名 kebab-case，正文中文优先。
@@ -50,6 +52,7 @@ pnpm check                          # 全量检查（format/lint/deps/typecheck/
 pnpm lint:deps                      # 检查 TS / Vue 依赖解析和架构边界
 pnpm test                           # 前端单测
 pnpm test:rust                      # Rust 测试（同时导出 ts-rs 类型）
+cargo test -p lore-index --release fixture_budget -- --ignored --nocapture  # 先生成样本，再测首建、单章更新和查询
 pnpm test:e2e                       # Playwright（模拟 Tauri IPC，需要 Chrome）
 pnpm lint && pnpm format            # oxlint / oxfmt 写入
 pnpm format:rust && pnpm lint:rust  # cargo fmt / clippy

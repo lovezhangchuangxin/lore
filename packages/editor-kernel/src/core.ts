@@ -32,6 +32,15 @@ import {
   editorTheme,
   type EditorPresentation,
 } from "./presentation";
+import {
+  bookmark,
+  bookmarks,
+  restoreBookmark,
+  revealRange,
+  externalContent as invalidateBookmarks,
+  type EditorBookmark,
+} from "./navigation";
+import { createFind, type EditorFind } from "./search/find";
 import { automaticCaret, placeCaret, visibleEditingPosition, type SavedScroll } from "./viewport";
 
 const externalContent = Annotation.define<boolean>();
@@ -65,6 +74,10 @@ export interface EditorCore extends EditorBackend {
   /** Resolve after commit or cancellation, including late DOM changes. */
   whenCompositionSettled(): Promise<void>;
   revealSelection(): void;
+  readonly find: EditorFind;
+  captureLocation(): EditorBookmark | null;
+  restoreLocation(point: EditorBookmark): boolean;
+  revealRange(from: number, to?: number): boolean;
   /** Reflow chapter text once the input method has settled. */
   applyTypography(vars: Readonly<Record<string, string>>): void;
   /** Switch the mounted editor between formatted editing, Markdown and reading. */
@@ -108,7 +121,15 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   let activeId: string | null = null;
   let presentation: EditorPresentation = "formatted";
 
+  const find = createFind({
+    view: () => view,
+    id: () => activeId,
+    kind: () => currentEntry()?.kind ?? "chapter",
+    composing: () => composition.isComposing(),
+    cancelScroll: () => layout.cancel(),
+  });
   const source: DecorationSource = {
+    search: find.decorate,
     providers: () => {
       const entry = currentEntry();
       return entry ? [config.syntax[entry.kind], ...modProviders] : modProviders;
@@ -122,6 +143,11 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     view: () => view,
     documentId: source.documentId,
     onDiscardPreedit: options.onDiscardPreedit,
+    cancelPreedit() {
+      const focused = editorHasFocus();
+      resetPreedit();
+      if (focused) view?.focus();
+    },
     publish(target) {
       const entry = currentEntry();
       if (!entry || activeId === null) return;
@@ -176,6 +202,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     ),
     EditorView.lineWrapping,
     automaticCaret,
+    bookmarks,
     layout.observers,
     editorTheme,
     createDecorationAggregator(source),
@@ -379,9 +406,13 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     const changes = { from: 0, to: entry.state.doc.length, insert: text };
     const annotations = [externalContent.of(true), Transaction.addToHistory.of(false)];
     if (view !== null && activeId === id) {
-      view.dispatch({ changes, annotations });
+      view.dispatch({ changes, annotations, effects: invalidateBookmarks.of(null) });
     } else {
-      entry.state = entry.state.update({ changes, annotations }).state;
+      entry.state = entry.state.update({
+        changes,
+        annotations,
+        effects: invalidateBookmarks.of(null),
+      }).state;
     }
   }
 
@@ -518,6 +549,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   return {
     mount,
     unmount,
+    find,
     getText(id) {
       return docs.get(id)?.state.doc.toString() ?? "";
     },
@@ -529,6 +561,32 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
       composition.settle();
     },
     revealSelection: () => layout.revealSelection(view),
+    captureLocation() {
+      if (!view || !activeId || composition.isComposing()) return null;
+      return bookmark(view, layout.capture(view, currentEntry()?.scroll));
+    },
+    restoreLocation(point) {
+      const target = view;
+      if (!target || !activeId || composition.isComposing()) return false;
+      layout.cancel();
+      return restoreBookmark(target, point, (scroll) => layout.restore(target, scroll));
+    },
+    revealRange(from, to = from) {
+      if (
+        !view ||
+        !activeId ||
+        composition.isComposing() ||
+        !Number.isSafeInteger(from) ||
+        !Number.isSafeInteger(to) ||
+        from < 0 ||
+        from > to ||
+        to > view.state.doc.length
+      )
+        return false;
+      layout.cancel();
+      revealRange(view, from, to);
+      return true;
+    },
     flushPendingChanges: composition.flush,
     isComposing: composition.isComposing,
     whenCompositionSettled: composition.whenSettled,

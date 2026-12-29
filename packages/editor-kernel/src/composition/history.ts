@@ -9,6 +9,7 @@ import {
   Transaction,
 } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import type { SelectionEnd } from "./events";
 
 // An EditContext can remain in preedit after a backspace has reset
 // CodeMirror's composing flag. Use the native lifetime for every input path.
@@ -66,15 +67,36 @@ export function replacementSelection(tr: Transaction) {
   return null;
 }
 
-// Chromium can leave the replaced selection deleted when compositionend
-// reports cancellation. Only undo that exact deletion, never another edit.
-export function cancelledSelection(state: EditorState, before: EditorState) {
+// Chromium can delete the selection on cancellation. WebKit can leave one
+// placeholder break between folded markers both on cancellation and after
+// inserting the confirmed text. Require the original prefix and suffix intact.
+export function reconcileSelection(state: EditorState, before: EditorState, result: SelectionEnd) {
   const { from, to } = before.selection.main;
-  if (from === to || state.doc.length !== before.doc.length - (to - from)) return null;
+  if (from === to || before.selection.ranges.length !== 1) return null;
+  const residual = state.doc.length - (before.doc.length - (to - from));
+  if (result.kind === "commit") {
+    if (
+      residual !== result.text.length + 1 ||
+      state.sliceDoc(from, from + residual) !== result.text + "\n"
+    )
+      return null;
+  } else if (
+    residual !== 0 &&
+    !(result.deletedPreedit && residual === 1 && state.sliceDoc(from, from + 1) === "\n")
+  )
+    return null;
   const original = before.doc.slice(from, to);
-  if (!state.doc.replace(from, from, original).eq(before.doc)) return null;
+  if (!state.doc.replace(from, from + residual, original).eq(before.doc)) return null;
+  if (result.kind === "commit") {
+    const end = from + result.text.length;
+    return state.update({
+      changes: { from: end, to: end + 1 },
+      selection: { anchor: end },
+      userEvent: "input.type.compose",
+    });
+  }
   return state.update({
-    changes: { from, insert: original },
+    changes: { from, to: from + residual, insert: original },
     selection: before.selection,
     annotations: Transaction.addToHistory.of(false),
   });

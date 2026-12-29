@@ -19,8 +19,8 @@ mod test_support;
 mod watch;
 
 pub use config::{
-    CONFIG_FILE, VaultRegistration, register_tree_uri, register_vault, registered_tree_uri,
-    valid_tree_uri,
+    CONFIG_FILE, VaultRegistration, register_tree_uri, register_vault, registered_search_path,
+    registered_tree_uri, valid_tree_uri,
 };
 pub use error::VaultError;
 pub use image::{MAX_IMAGE_BYTES, read_document_image, validate_image_path};

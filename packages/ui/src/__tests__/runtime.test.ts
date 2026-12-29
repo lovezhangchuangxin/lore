@@ -52,12 +52,16 @@ describe("workbench runtime", () => {
 
     await vi.waitFor(() => {
       expect(runtime.kernel.ctx.slots.snapshot("statusbar.items")).toHaveLength(1);
-      expect(runtime.kernel.ctx.slots.snapshot("app.panels")).toHaveLength(1);
+      expect(runtime.kernel.ctx.slots.snapshot("app.panels").map((p) => p.id)).toEqual(
+        expect.arrayContaining(["lore.search", "fixture"]),
+      );
     });
     expect(runtime.kernel.ctx.slots.snapshot("statusbar.items")[0]?.owner).toBe(
       "@test/mod-fixture",
     );
-    expect(runtime.kernel.ctx.slots.snapshot("app.panels")[0]?.meta).toMatchObject({ icon: "T" });
+    expect(
+      runtime.kernel.ctx.slots.snapshot("app.panels").find((p) => p.id === "fixture")?.meta,
+    ).toMatchObject({ icon: "T" });
     await runtime.dispose();
   });
 

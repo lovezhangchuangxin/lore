@@ -42,13 +42,14 @@ export function foldInlineMarker(ranges: Range<Decoration>[], from: number, to: 
 /** What the aggregate plugin needs to know about the document on screen. */
 export interface DecorationSource {
   /** Providers to run, in application order. */
+  readonly search?: EditorDecorationProvider;
   readonly providers: () => readonly EditorDecorationProvider[];
   readonly documentId: () => string | null;
   readonly kind: () => EditorViewKind;
 }
 
 function buildDecorations(view: EditorView, source: DecorationSource): DecorationSet {
-  if (view.state.facet(editorPresentation) === "source") return Decoration.none;
+  const raw = view.state.facet(editorPresentation) === "source";
   const context: EditorDecorationContext = {
     documentId: source.documentId() ?? "",
     kind: source.kind(),
@@ -56,7 +57,9 @@ function buildDecorations(view: EditorView, source: DecorationSource): Decoratio
   };
   const ranges: Range<Decoration>[] = [];
   const docLength = view.state.doc.length;
-  for (const provider of source.providers()) {
+  const providers = raw ? [] : [...source.providers()];
+  if (source.search) providers.push(source.search);
+  for (const provider of providers) {
     // The editor service isolates Mod providers, but this plugin carries every
     // source and CodeMirror disables a plugin that throws, so guard each one.
     try {

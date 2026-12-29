@@ -19,10 +19,17 @@ interface RefreshOptions {
     "isComposing" | "whenCompositionSettled" | "flushPendingChanges" | "invalidateDecorations"
   >;
   readonly state: VaultState;
+  readonly onFilesChanged?: (changes?: readonly ExternalChange[]) => void;
 }
 
 /** One serial lane for desktop batches and full checks of the open tabs. */
-export function createVaultRefresh({ bridge, documents, editorCore, state }: RefreshOptions) {
+export function createVaultRefresh({
+  bridge,
+  documents,
+  editorCore,
+  state,
+  onFilesChanged,
+}: RefreshOptions) {
   let queue = Promise.resolve();
   let paused = false;
   let rescanPending = false;
@@ -65,6 +72,7 @@ export function createVaultRefresh({ bridge, documents, editorCore, state }: Ref
       // A failed directory scan does not invalidate a file notification.
       await refreshTree(vault.path, current);
       if (!current()) return;
+      onFilesChanged?.(batch);
       if (state.images.invalidate(batch)) editorCore.invalidateDecorations();
       // A manual open can outlive the background restore. A batch applied
       // before that read publishes its tab would miss the file entirely.

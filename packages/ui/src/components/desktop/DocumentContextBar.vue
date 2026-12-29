@@ -18,7 +18,10 @@ const props = defineProps<{
 
 const emit = defineEmits<{ toggleSource: [] }>();
 
-const editor = getWorkbenchRuntime().editorCore;
+const {
+  editorCore: editor,
+  workbench: { search },
+} = getWorkbenchRuntime();
 const segments = computed(() => props.path.split(/[\\/]/).filter(Boolean));
 const open = ref(false);
 const anchor = ref<HTMLElement | null>(null);
@@ -89,6 +92,13 @@ onBeforeUnmount(removeListeners);
       </template>
     </span>
     <EditorActions :path="path" :kind="kind" :mode="mode" @format="close(false)" />
+    <UiIconButton
+      label="篇内查找"
+      aria-keyshortcuts="Meta+F Control+F"
+      :active="search.find.value"
+      @click="search.open('find')"
+      ><UiIcon name="search" :size="16"
+    /></UiIconButton>
     <EditorSourceButton
       :mode="mode"
       @toggle="

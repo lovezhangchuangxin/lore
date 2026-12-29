@@ -112,7 +112,7 @@ test("Mod 热重载清理旧注册且无重复", async ({ page }) => {
     "@loreapp/mod-word-count",
     "@loreapp/mod-dialogue",
   ]);
-  expect(await slotOwners(page, "app.panels")).toEqual(["@loreapp/mod-word-count"]);
+  expect(await slotOwners(page, "app.panels")).toEqual([null, "@loreapp/mod-word-count"]);
   expect(await listedMods(page)).toEqual([
     ["@loreapp/mod-dialogue", "active"],
     ["@loreapp/mod-word-count", "active"],

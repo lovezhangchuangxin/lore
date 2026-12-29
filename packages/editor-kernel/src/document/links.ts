@@ -5,7 +5,8 @@ import { decodeHTMLStrict } from "entities";
 
 import { hasPreedit } from "../composition/history";
 import { editorReadOnly } from "../presentation";
-import { labelText, lookupReference } from "./references";
+import { lookupReference } from "./references";
+import { labelText } from "./labels";
 
 /** Only explicit, local references are handed to the host. The WebView never
  * navigates to a URL found in a Markdown file. */

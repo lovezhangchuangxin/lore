@@ -8,6 +8,7 @@ import { getWorkbenchRuntime } from "../../runtime";
 import { newlineLabel, saveStateLabel } from "../../workbench/format";
 import ChapterNavigation from "../ChapterNavigation.vue";
 import EditorSourceButton from "../EditorSourceButton.vue";
+import UiIconButton from "../ui/UiIconButton.vue";
 import UiIcon from "../ui/UiIcon.vue";
 
 const props = withDefaults(
@@ -83,6 +84,12 @@ const slotProps = computed(() => ({ shell: "mobile" as const, tabId: props.tab.i
       <span>目录</span>
     </button>
     <span v-else class="lore-kind-badge">文档</span>
+    <UiIconButton
+      v-if="mode !== 'reading'"
+      label="快速跳转与搜索"
+      @click="runtime.workbench.search.open('jump')"
+      ><UiIcon name="search" :size="18"
+    /></UiIconButton>
     <EditorSourceButton :mode="mode" @toggle="emit('toggleSource')" />
     <ChapterNavigation v-if="contentsButton && mode === 'reading'" />
     <div class="lore-mobile-editor-meta">

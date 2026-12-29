@@ -10,7 +10,11 @@ const mountEl = ref<HTMLElement | null>(null);
 // The editor core owns the single EditorView; it must never live inside Vue's
 // deep reactivity. Switching documents reuses the view, so undo history and
 // scroll position survive (ADR-0012).
-const editorCore = getWorkbenchRuntime().editorCore;
+const {
+  editorCore,
+  workbench: { search },
+  slots: { SlotList },
+} = getWorkbenchRuntime();
 let restoreFocusOnWindowFocus = false;
 let resizeObserver: ResizeObserver | null = null;
 let lastEditorSize = "";
@@ -39,7 +43,14 @@ function onWindowFocus(): void {
   }
   restoreFocusOnWindowFocus = false;
   window.requestAnimationFrame(() => {
-    editorCore.focus();
+    // The first shortcut after reactivation may already have focused a search
+    // field. Restoring over it would send the query into the selected text.
+    if (
+      mountEl.value?.isConnected &&
+      document.visibilityState === "visible" &&
+      document.activeElement === document.body
+    )
+      editorCore.focus();
   });
 }
 
@@ -76,9 +87,10 @@ onMounted(() => {
         return;
       }
       lastEditorSize = size;
-      if (props.mode !== "reading" && editorCore.hasFocus()) {
-        editorCore.revealSelection();
-      }
+      // A landscape keyboard can move the selected hit into a much narrower
+      // column while the find field owns focus. Never move focus to the editor.
+      if (search.find.value) editorCore.find.revealCurrent();
+      else if (props.mode !== "reading" && editorCore.hasFocus()) editorCore.revealSelection();
     });
     resizeObserver.observe(mountEl.value);
   }
@@ -113,5 +125,6 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <SlotList name="editor.overlay" :slot-props="{ tabId: activeId }" />
   <div ref="mountEl" class="lore-editor-mount" />
 </template>

@@ -10,7 +10,7 @@
 | [documents.md](documents.md) | 普通 Markdown 文档、任务、表格、链接与图片                                                            | 已写                            |
 | [library.md](library.md)     | 书库、书 → 卷（可选）→ 章、普通目录树、新建 / 重命名 / 删除、书籍 `.lore/`、TXT / Markdown 导入与边界 | 已写（MVP：基础文件操作与导入） |
 | `reading.md`                 | 计划中的分页、主题和书库外文件阅读。现有滚动阅读见[写作与阅读](editor.md)。                           | 待写                            |
-| `search.md`                  | 当前章 / 当前文档与全书 / 全库搜索、结果跳转                                                          | 待写                            |
+| [search.md](search.md)       | 快速跳转、查找替换、全书与全库搜索、查前文与返回                                                      | 已写                            |
 | `snapshots.md`               | 章节快照与恢复（普通文档第一版不做快照）                                                              | 待写                            |
 | `settings.md`                | 设置、快捷键、外观（基础主题、字体、字号）                                                            | 待写                            |
 

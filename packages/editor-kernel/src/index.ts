@@ -14,3 +14,12 @@ export {
   type LineDecorations,
   type MarkerRange,
 } from "./syntax";
+export { occurrences } from "./search/matching";
+export type { EditorBookmark } from "./navigation";
+export {
+  projectText,
+  displayPosition,
+  sourceRange,
+  type Heading,
+  type SearchProjection,
+} from "./search/projection";

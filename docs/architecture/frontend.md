@@ -202,9 +202,15 @@ Runtime 销毁时，WorkbenchStore 同步停止独立的 `effectScope`、解除�
 
 - 页面栈由界面管理。切换书架与文件、正文与资料不增加层级。改名后列表不可用时回到最近的有效上级，回前台重扫保留操作回执。
 - Android 返回键按键盘、弹窗与 sheet、页面、退出的层级处理。`useModalFocus` 管理焦点、Escape 与焦点归还。键盘留白、阅读链接返回和应用退出见[移动端](mobile.md#1-页面栈与输入法)。
-- 文件动作按路径和宿主允许的能力过滤，提交时原生端再次检查。SAF 验证包的限制和恢复入口见[本机恢复中心](mobile.md#本机恢复中心)。移动端搜索与设置页待实现。
+- 文件动作按路径和宿主允许的能力过滤，提交时原生端再次检查。SAF 验证包的限制和恢复入口见[本机恢复中心](mobile.md#本机恢复中心)。搜索使用独立结果页，设置页待实现。
 
-## 7. 参考
+## 7. 搜索与导航
+
+工作台按书库挂载持有导航和搜索状态。快速跳转直接消费已扫描的条目与打开标签。结果预览不调用打开流程，确认时复用文档服务，再核对挂载、请求、活动文件和原文。导航位置独立于编辑撤销栈，改名时按确认回执迁移，切库时整批失效。手机区分搜索来源和命中目标，查前文不会因激活另一章而改变起点。
+
+当前文件的排版文字、原文位置映射、临时高亮与替换事务归 EditorKernel。编辑器坐标使用 LF 原文的 UTF-16 位置。跨文件检索通过 HostBridge 调用后台服务，书库页不持有整本正文。内置搜索和导航复用命令与面板注册，Mod 通过公共服务贡献结果。见[产品行为](../product/features/search.md)。
+
+## 8. 参考
 
 - 示意图：[docs/arts/README.md](../arts/README.md)
 - 验收项：[design/editor-parity.md](../design/editor-parity.md)、[design/ime-matrix.md](../design/ime-matrix.md)、[design/native-feel.md](../design/native-feel.md)、[design/performance-budgets.md](../design/performance-budgets.md)

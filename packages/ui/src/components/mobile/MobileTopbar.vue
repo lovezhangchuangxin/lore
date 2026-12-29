@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { getWorkbenchRuntime } from "../../runtime";
 import UiIcon from "../ui/UiIcon.vue";
 import UiIconButton from "../ui/UiIconButton.vue";
 
 withDefaults(
   defineProps<{
+    searchInFooter?: boolean;
     title?: string;
     backLabel?: string;
     parentPath?: readonly string[];
@@ -11,6 +13,7 @@ withDefaults(
   { title: "", backLabel: "" },
 );
 
+const { search } = getWorkbenchRuntime().workbench;
 const emit = defineEmits<{ back: [] }>();
 </script>
 
@@ -30,6 +33,13 @@ const emit = defineEmits<{ back: [] }>();
       <h1 class="lore-mobile-topbar-title">{{ title }}</h1>
     </div>
     <h1 v-else-if="title" class="lore-mobile-topbar-title">{{ title }}</h1>
+    <UiIconButton
+      v-if="!searchInFooter"
+      label="快速跳转与搜索"
+      :disabled="!search.canUse.value"
+      @click="search.open('jump')"
+      ><UiIcon name="search" :size="19"
+    /></UiIconButton>
     <slot />
   </header>
 </template>

@@ -12,7 +12,12 @@ const emit = defineEmits<{ back: []; toggleRead: [] }>();
 </script>
 
 <template>
-  <MobileTopbar :title="tab.title" :back-label="backLabel" @back="emit('back')">
+  <MobileTopbar
+    :search-in-footer="mode !== 'reading'"
+    :title="tab.title"
+    :back-label="backLabel"
+    @back="emit('back')"
+  >
     <EditorActions :path="tab.id" :kind="tab.kind" :mode="mode" mobile />
     <slot />
     <UiIconButton

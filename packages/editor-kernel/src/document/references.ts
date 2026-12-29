@@ -1,15 +1,12 @@
 import { DocInput, language, syntaxTree } from "@codemirror/language";
 import type { Text } from "@codemirror/state";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
-import type { PartialParse, Tree, SyntaxNode } from "@lezer/common";
+import type { PartialParse, Tree } from "@lezer/common";
 
+import { labelText, referenceKey } from "./labels";
 import { requestDecorationRebuild } from "../decorations";
 import { hasPreedit } from "../composition/history";
 import { editorPresentation } from "../presentation";
-
-function referenceKey(label: string): string {
-  return label.trim().replace(/\s+/g, " ").toLowerCase();
-}
 
 // Lezer may rebalance every block group after a change at the start of
 // a document. CodeMirror's immutable text chunks stay shared. Remember only
@@ -31,19 +28,6 @@ function referencePositions(doc: Text): readonly number[] {
   }
   candidates.set(doc, positions);
   return positions;
-}
-
-// Only syntactic quote prefixes disappear in a multi-line reference label.
-// A literal greater-than sign in the label must still distinguish two targets.
-export function labelText(doc: Text, node: SyntaxNode, from = node.from + 1, to = node.to - 1) {
-  if (doc.lineAt(from).to >= to) return doc.sliceString(from, to);
-  let value = "";
-  for (const mark of node.getChildren("QuoteMark")) {
-    if (mark.from < from || mark.to > to) continue;
-    value += doc.sliceString(from, mark.from);
-    from = mark.to;
-  }
-  return value + doc.sliceString(from, to);
 }
 
 interface ReferenceIndex {

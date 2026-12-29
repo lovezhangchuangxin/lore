@@ -1,9 +1,9 @@
 import type { EditorState, StateEffect, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
-import { createCompositionEvents } from "./events";
+import { createCompositionEvents, type SelectionEnd } from "./events";
 import {
-  cancelledSelection,
+  reconcileSelection,
   compositionHistory,
   compositionInput,
   historyOverride,
@@ -17,6 +17,7 @@ interface CompositionHost {
   view(): EditorView | null;
   documentId(): string | null;
   onDiscardPreedit?(): void;
+  cancelPreedit(): void;
   publish(view: EditorView): void;
   settled(view: EditorView): void;
 }
@@ -31,7 +32,7 @@ interface Snapshot {
  * frame to settle, and must be published before an immediate tab switch. */
 export function createCompositionSession(host: CompositionHost) {
   let active: Snapshot | null = null;
-  let pendingCancel: Snapshot | null = null;
+  let pendingSelection: (Snapshot & { result: SelectionEnd }) | null = null;
   const pending = new Set<Promise<void>>();
   const waiters = new Set<() => void>();
 
@@ -59,11 +60,11 @@ export function createCompositionSession(host: CompositionHost) {
     settle();
   }
 
-  function finish(view: EditorView, before: Snapshot, cancelled: boolean) {
-    if (cancelled && !before.state.selection.main.empty) {
-      const restore = cancelledSelection(view.state, before.state);
+  function finish(view: EditorView, before: Snapshot, result?: SelectionEnd) {
+    if (result && !before.state.selection.main.empty) {
+      const restore = reconcileSelection(view.state, before.state, result);
       if (restore) view.dispatch(restore);
-      else pendingCancel = before;
+      else pendingSelection = { ...before, result };
     }
     queueMicrotask(() => {
       if (
@@ -81,10 +82,13 @@ export function createCompositionSession(host: CompositionHost) {
   const events = createCompositionEvents({
     start(view) {
       if (host.view() !== view || active) return;
-      pendingCancel = null;
+      pendingSelection = null;
       active = { documentId: host.documentId(), state: view.state };
     },
-    end(view, finalTextReady, cancelled) {
+    cancel(view) {
+      if (host.view() === view && active) host.cancelPreedit();
+    },
+    end(view, finalTextReady, result) {
       if (host.view() !== view) return;
       const id = host.documentId();
       const current = () => host.view() === view && host.documentId() === id;
@@ -98,14 +102,15 @@ export function createCompositionSession(host: CompositionHost) {
       pending.add(task);
       const before = active;
       active = null;
-      if (before) finish(view, before, cancelled);
+      if (before) finish(view, before, result);
+      const selection = pendingSelection;
       if (finalTextReady) publish();
       // Some DOM inputs replace the preedit on the following frame. Check
       // again even after a synchronous commit. The host ignores duplicates.
       window.requestAnimationFrame(() => {
         window.setTimeout(() => {
           try {
-            if (pendingCancel === before) pendingCancel = null;
+            if (pendingSelection === selection) pendingSelection = null;
             publish();
           } finally {
             pending.delete(task);
@@ -123,11 +128,11 @@ export function createCompositionSession(host: CompositionHost) {
   function corrections(last: Transaction, view: EditorView): readonly Transaction[] {
     if (host.view() !== view) return [];
     if (active) return preeditHistoryReset(last.state, active.state);
-    if (pendingCancel && pendingCancel.documentId === host.documentId()) {
-      const before = pendingCancel.state;
-      pendingCancel = null;
+    if (pendingSelection && pendingSelection.documentId === host.documentId()) {
+      const { state: before, result } = pendingSelection;
+      pendingSelection = null;
       const restore =
-        last.isUserEvent("input.type.compose") && cancelledSelection(last.state, before);
+        last.isUserEvent("input.type.compose") && reconcileSelection(last.state, before, result);
       if (restore) return [restore, ...preeditHistoryReset(restore.state, before)];
     }
     if (view.composing || view.compositionStarted) return [];
@@ -168,7 +173,7 @@ export function createCompositionSession(host: CompositionHost) {
       if (active) active = { ...active, state: active.state.update({ effects: effect }).state };
     },
     detach() {
-      active = pendingCancel = null;
+      active = pendingSelection = null;
       events.detach();
     },
   };

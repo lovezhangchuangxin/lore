@@ -26,7 +26,7 @@ lore/
 │   ├── lore-core/              文件路径、md / txt 编解码、原子写与 IPC 回执
 │   ├── lore-vault/             书库扫描、导入、文件操作、恢复日志、文件监听、冲突处理
 │   ├── lore-mods/              官方 Mod 构建输入、只读列表与入口读取
-│   ├── lore-index/             SQLite FTS5 索引、字数、搜索（规划）
+│   ├── lore-index/             按书库隔离的 SQLite 缓存与排版文字检索
 │   ├── lore-automation/        自动化总线、网关、权限、审计、MCP 核心逻辑（规划）
 │   └── lore-cli/               `lore` 与 `lore mcp` 命令（规划）
 ├── e2e/                        Playwright 界面流程测试（模拟 Tauri IPC）

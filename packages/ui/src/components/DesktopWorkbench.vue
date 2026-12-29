@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { useSlotSnapshot } from "@loreapp/ui-renderer-vue";
 import type { ChapterSummary, DocumentSummary } from "@loreapp/host";
 
+import { searchPanelId } from "../workbench/search/controller";
+import QuickJump from "./search/QuickJump.vue";
+import { useSearchShortcuts } from "../workbench/search/shortcuts";
 import EditorMount from "./EditorMount.vue";
 import WelcomeView from "./WelcomeView.vue";
 import VaultReviewNotice from "./VaultReviewNotice.vue";
@@ -27,7 +30,7 @@ import { useEditorPresentation } from "../workbench/useEditorPresentation";
 import { useWorkbench } from "../workbench/useWorkbench";
 
 const workbench = useWorkbench();
-const { mode, toggleSourceMode } = useEditorPresentation(workbench);
+const { mode, toggleSourceMode, showMode } = useEditorPresentation(workbench);
 const {
   errorMessage,
   vaultPath,
@@ -68,6 +71,18 @@ const {
 const recoveryOpen = ref(false);
 const runtime = getWorkbenchRuntime();
 const { modWarning } = runtime;
+const { search } = workbench;
+useSearchShortcuts(runtime);
+onBeforeUnmount(
+  search.nav.attach({
+    mobile: false,
+    overlay: () => showOverlay.value,
+    context: () => activeId.value,
+    mode: () => (activeId.value ? mode.value : null),
+    show: (_, value) => showMode(value),
+    leaveFile() {},
+  }),
+);
 // Load and apply the device's chapter typography before the editor mounts.
 useChapterTypography();
 const panelEntries = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.panels");
@@ -91,6 +106,20 @@ const {
   collapseSidebar,
   expandSidebar,
 } = usePaneLayout(panelEntries);
+
+watch(
+  search.results,
+  (show) => {
+    if (show && railActive.value !== searchPanelId) togglePanel(searchPanelId);
+    if (!show && activePanel.value === searchPanelId) closePanel();
+  },
+  { immediate: true },
+);
+watch(railActive, (id, previous) => {
+  if (id === searchPanelId && !search.results.value) search.open("search");
+  else if (previous === searchPanelId && id !== searchPanelId && search.results.value)
+    search.closeResults();
+});
 
 // CSS consumes the same structural widths the layout math uses, so the rail,
 // separators and overlay cannot drift away from the 480px editor guarantee.
@@ -374,6 +403,7 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
+    <QuickJump v-if="search.jump.value" />
     <VaultRecoveryDialog v-if="recoveryOpen && vaultPath" @close="recoveryOpen = false" />
     <WorkbenchDialogs
       v-else

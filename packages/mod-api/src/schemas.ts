@@ -18,6 +18,8 @@ export const ModPermissionSchema = z.enum([
   "notifications",
   "documents",
   "editor",
+  "search",
+  "navigation",
   "vault",
   "settings",
   "storage",

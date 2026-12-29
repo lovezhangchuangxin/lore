@@ -44,6 +44,9 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-fs = "2.8.0"
 tauri-plugin-log = "2.10.2"
 tauri-plugin-single-instance = "2.5.5"
+rusqlite = { version = "0.44", features = ["bundled"] }
+unicode-general-category = "1.1"
+lore-index = { path = "crates/lore-index" }
 lore-core = { path = "crates/lore-core" }
 lore-mods = { path = "crates/lore-mods" }
 lore-vault = { path = "crates/lore-vault" }

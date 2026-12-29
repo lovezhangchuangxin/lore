@@ -503,3 +503,30 @@ pub(crate) fn registered_device(
 
 #[cfg(test)]
 mod tests;
+
+/// Keep derived search data outside the manuscript and recovery namespaces.
+/// Missing registration still permits a transient, in-memory search.
+pub fn registered_search_path(
+    data: &Path,
+    root: &Path,
+    id: &str,
+) -> Result<std::path::PathBuf, VaultError> {
+    crate::migration::validate_vault_id(id)?;
+    let root = canonical_root(root)?;
+    registered_device(data, &root, id)?;
+    let dir = data.join("search");
+    if std::fs::canonicalize(data)?.starts_with(&root) {
+        return Err(VaultError::InvalidPath(dir.display().to_string()));
+    }
+    match std::fs::create_dir(&dir) {
+        Ok(()) => (),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AlreadyExists && crate::paths::is_real_dir(&dir) => {
+        }
+        Err(e) => return Err(e.into()),
+    }
+    if root.starts_with(std::fs::canonicalize(&dir)?) {
+        return Err(VaultError::InvalidPath(dir.display().to_string()));
+    }
+    Ok(dir.join(format!("{id}.sqlite")))
+}

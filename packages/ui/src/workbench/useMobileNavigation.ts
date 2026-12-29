@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, nextTick, ref, shallowRef, watch } from "vue";
 
 import type { BookSummary, ChapterSummary, DocumentSummary, DirectorySummary } from "@loreapp/host";
 
@@ -30,7 +30,7 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
   // one exposed by closing its neighbour) must not inherit the keyboard.
   const editingId = ref<string | null>(null);
   const readMode = computed(() => !editingId.value || editingId.value !== activeId.value);
-  const { mode, toggleSourceMode } = useEditorPresentation(workbench, readMode);
+  const { mode, toggleSourceMode, showMode } = useEditorPresentation(workbench, readMode);
   const tocOpen = ref(false);
   const tocSection = ref<"toc" | "open">("toc");
   const openTabsOpen = ref(false);
@@ -343,6 +343,39 @@ export function useMobileNavigation(workbench: WorkbenchRuntime["workbench"]) {
     openTabsOpen.value = false;
     typographyOpen.value = false;
   }
+
+  onScopeDispose(
+    workbench.search.nav.attach({
+      mobile: true,
+      context() {
+        const page = screen.value;
+        if (page.name === "book") return page.bookRelPath;
+        if (page.name === "folder") return page.folderRelPath;
+        return page.name === "library" ? null : activeId.value;
+      },
+      mode: () =>
+        screen.value.name === "chapter" || screen.value.name === "document" ? mode.value : null,
+      show(file, presentation) {
+        hideKeyboard();
+        if (file.book) bookRelPath.value = file.book;
+        editingId.value = presentation === "reading" ? null : file.path;
+        const page: MobileScreen =
+          file.kind === "document"
+            ? { name: "document", docRelPath: file.path }
+            : { name: "chapter" };
+        if (screen.value.name === "chapter" || screen.value.name === "document")
+          replaceScreen(page);
+        else navigate(page);
+        if (presentation === "source")
+          void nextTick(() => {
+            if (activeId.value === file.path) showMode(presentation);
+          });
+      },
+      leaveFile() {
+        if (screen.value.name === "chapter" || screen.value.name === "document") goBack();
+      },
+    }),
+  );
 
   return {
     screen,

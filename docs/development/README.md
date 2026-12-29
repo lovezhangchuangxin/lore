@@ -8,13 +8,16 @@ Phase 1 已打通本地书库、写作与阅读、数据保护和 Mod 运行时�
 
 - [书库](../product/features/library.md)支持新建、导入、改名与删除。桌面用本地目录，Android 默认用应用私有目录。系统目录授权（SAF）仅限[独立验证包](android-saf-refactor.md)。
 - [章节与普通文档](../product/features/editor.md)直接在排版后的正文读写。手机打开已有文件默认只读，点笔原地编辑。章节按显示行绘制网格，[普通文档](../product/features/documents.md)支持 Markdown 原位编辑。
+- [搜索与快速跳转](../product/features/search.md)支持卷章、小节、篇内替换、本书与全库检索、查前文和回到原稿。[Mod 接入](../mods/search-and-navigation.md)可复用内置搜索与导航。
 - [数据保护](../architecture/rust-core.md)覆盖恢复日志、文件监听、冲突检测、改名恢复与草稿保全。持久化写入的来源确认与结果核对见 [ADR-0017](../adr/0017-vault-mutation-evidence-and-draft-safety.md)。
 - [Mod 运行时](../mods/README.md)支持热重载和原版模式。官方 Mod `word-count` 与 `dialogue` 分别示范界面插槽与编辑器装饰，文档和编辑器服务见 [ADR-0012](../adr/0012-kernel-document-editor-services.md)。
 
 ## 下一步
 
+跨会话任务先查[活动计划](../plans/active/README.md)。分阶段实施、验收和归档见[计划约定](../plans/README.md)。[搜索与快速跳转](../plans/active/search-and-navigation.md#进度与接续)已完成实现和双端抽查，发布前还需补齐输入法矩阵与性能复测。
+
 - 补高亮及 IME-11 对应验证、复杂 Markdown 嵌套格式、Markdown 目录与导入为书、导出和全局目标选择器。
-- 补冲突合并、未打开文件的恢复日志提示与快照。接入 SQLite 索引、搜索和虚拟列表后，按[性能预算](../design/performance-budgets.md)统一测量。
+- 补冲突合并、未打开文件的恢复日志提示与快照。接入字数索引和虚拟列表后，按[性能预算](../design/performance-budgets.md)统一测量。
 - 继续验证 [SAF 多提供方与低内存设备](spikes/2026-12-26-android-saf-refactor.md#剩余风险和下一步)，再扩展书、卷、章操作、跨目录移动和书库切换。移动端还需实测文件选择与接收分享。
 - 补 [macOS 原生全屏过渡](spikes/2026-12-24-macos-fullscreen.md)的手动走查与输入法回归。
 
@@ -36,7 +39,7 @@ Phase 1 已打通本地书库、写作与阅读、数据保护和 Mod 运行时�
 
 ## 验证记录
 
-[按日期浏览全部验证](spikes/README.md) · [首轮真机输入法](spikes/2026-12-23-ime.md) · [书库与草稿保护](spikes/2026-12-27-data-safety-verification.md) · [章节与普通文档原位读写](spikes/2026-12-29-unified-editor.md)
+[按日期浏览全部验证](spikes/README.md) · [首轮真机输入法](spikes/2026-12-23-ime.md) · [书库与草稿保护](spikes/2026-12-27-data-safety-verification.md) · [章节与普通文档原位读写](spikes/2026-12-29-unified-editor.md) · [搜索与快速跳转](spikes/2026-12-29-search-and-navigation.md)
 
 每次验证记录在 `spikes/YYYY-MM-DD-<name>.md`，写清假设、步骤、环境（系统、WebView 与输入法版本）、结果、结论与未覆盖项。
 

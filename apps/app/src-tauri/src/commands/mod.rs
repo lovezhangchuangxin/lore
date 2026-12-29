@@ -5,6 +5,7 @@ pub mod library;
 pub mod mods;
 #[cfg(saf_spike)]
 pub mod saf;
+pub mod search;
 #[cfg(not(saf_spike))]
 pub mod vault;
 

@@ -1,4 +1,7 @@
 import { ref, type Ref } from "vue";
+import SearchPanel from "./components/search/SearchPanel.vue";
+import { searchPanelId } from "./workbench/search/controller";
+import FindBar from "./components/search/FindBar.vue";
 import { createWorkbenchStore } from "./workbench/workbench-store";
 import { createTypographyStore } from "./workbench/typography-store";
 import { createEditorCore, type EditorCore } from "@loreapp/editor-kernel";
@@ -115,6 +118,14 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
     },
   });
   declarePublicSlots(kernel);
+  kernel.ctx.slots.register({ name: "editor.overlay", id: "lore.find", value: FindBar });
+  kernel.ctx.slots.register({
+    name: "app.panels",
+    id: searchPanelId,
+    order: 10,
+    meta: { title: { "zh-CN": "搜索" }, icon: "search" },
+    value: SearchPanel,
+  });
   let workbench: WorkbenchRuntime["workbench"] | undefined;
   const editorCore = createEditorCore({
     onDiscardPreedit: options.onDiscardPreedit,
@@ -139,6 +150,12 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
     },
   });
 
+  // Claim built-in command IDs and bind host services before any Mod runs.
+  // Opening a vault still waits for the first shell mount.
+  workbench = createWorkbenchStore({
+    runtime: { kernel, editorCore },
+    ...(runtimeDisposalBarrier === null ? {} : { beforeInitialize: runtimeDisposalBarrier }),
+  });
   const modWarning = ref<string | null>(null);
   const ready = loadConfiguredMods(kernel, options.mods, (message) => {
     modWarning.value = modWarning.value ? modWarning.value + "\n" + message : message;
@@ -158,10 +175,7 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
     typography,
     get workbench() {
       if (disposed) throw new Error("workbench runtime has been disposed");
-      return (workbench ??= createWorkbenchStore({
-        runtime: { kernel, editorCore },
-        ...(runtimeDisposalBarrier === null ? {} : { beforeInitialize: runtimeDisposalBarrier }),
-      }));
+      return workbench!;
     },
     dispose(): Promise<void> {
       if (disposePromise !== null) return disposePromise;

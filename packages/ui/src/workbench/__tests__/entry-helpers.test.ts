@@ -98,6 +98,7 @@ describe("entry actions and prompts", () => {
       "import-document",
     ]);
     expect(actionsFor(target, undefined, "manage").map(({ id }) => id)).toEqual([
+      "search",
       "rename",
       "delete",
     ]);

@@ -150,8 +150,12 @@ export function actionsFor(
 ): EntryAction[] {
   const ids =
     allowed && Object.hasOwn(allowed, target.relPath) ? allowed[target.relPath] : undefined;
-  return entryActions(target).filter(({ id }) => {
+  const actions = entryActions(target);
+  if (!allowed && ["book", "volume", "directory"].includes(target.kind))
+    actions.splice(actions.length - 2, 0, { id: "search", label: "在这里搜索" });
+  return actions.filter(({ id }) => {
     if (allowed && !ids?.includes(id)) return false;
+    if (id === "search") return group !== "files";
     if (group === "files")
       return id === "new-document" || id === "new-directory" || id === "import-document";
     if (group === "manage") return id === "rename" || id === "delete";

@@ -7,6 +7,7 @@ import {
   type ModManifest,
 } from "@loreapp/mod-api";
 
+import { SearchService, NavigationService } from "./search-service";
 import { CommandsService } from "./commands-service";
 import { disposeDocuments, DocumentsService } from "./documents/service";
 import { EditorService } from "./editor-service";
@@ -107,6 +108,8 @@ export class Kernel {
   readonly commands: CommandsService;
   readonly documents: DocumentsService;
   readonly editor: EditorService;
+  readonly search: SearchService;
+  readonly navigation: NavigationService;
 
   private readonly reporter: KernelErrorReporter;
   private readonly loader: ModLoader;
@@ -142,6 +145,20 @@ export class Kernel {
       (info) => this.reporter.reportCommandError(info),
     );
     this.documents = new DocumentsService(this.ctx, this);
+    this.search = new SearchService(
+      this.ctx,
+      (ctx) => this.modIdForFiber(ctx.fiber),
+      (modId, error) =>
+        this.reporter.report({
+          modId,
+          error,
+          event: "search.source",
+          stage: "runtime",
+          fiberName: null,
+          componentName: null,
+        }),
+    );
+    this.navigation = new NavigationService(this.ctx);
     this.editor = new EditorService(
       this.ctx,
       this,

@@ -3,6 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { useSlotSnapshot } from "@loreapp/ui-renderer-vue";
 
+import { searchPanelId } from "../workbench/search/controller";
+import QuickJump from "./search/QuickJump.vue";
+import { useSearchShortcuts } from "../workbench/search/shortcuts";
 import WelcomeView from "./WelcomeView.vue";
 import VaultReviewNotice from "./VaultReviewNotice.vue";
 import VaultRecoveryDialog from "./VaultRecoveryDialog.vue";
@@ -100,7 +103,12 @@ const {
 
 const runtime = getWorkbenchRuntime();
 const { modWarning } = runtime;
-const panelEntries = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.panels");
+const { search } = workbench;
+useSearchShortcuts(runtime);
+const panels = useSlotSnapshot(runtime.kernel.slots.getRegistry(), "app.panels");
+const { SlotKeyed } = runtime.slots;
+// The built-in search panel has its own full-screen route and Back behavior.
+const panelEntries = computed(() => panels.value.filter((p) => p.id !== searchPanelId));
 const activePanel = ref<string | null>(null);
 const panelSheetOpen = ref(false);
 const rootMenu = ref<"create" | "more" | null>(null);
@@ -268,6 +276,7 @@ function handleBack(): void {
     typographyOpen.value = false;
     return;
   }
+  if (search.handleBack()) return;
   if (screen.value.name === "chapter" && activeTab.value !== null) {
     if (!readMode.value && document.documentElement.dataset.imeVisible === "true") {
       hideKeyboard();
@@ -389,7 +398,7 @@ onBeforeUnmount(() => {
       :toc-section="tocSection"
       :typography-open="typographyOpen"
       :can-save-as="recoveryKind === 'records'"
-      @back="backToBook"
+      @back="search.handleBack() || backToBook()"
       @toggle-panel="togglePanelSheet"
       @toggle-read="toggleReadMode"
       @toggle-source="toggleSourceMode"
@@ -416,7 +425,7 @@ onBeforeUnmount(() => {
       @toggle-source="toggleSourceMode"
       :open-tabs-open="openTabsOpen"
       :can-save-as="recoveryKind === 'records'"
-      @back="goBack"
+      @back="search.handleBack() || goBack()"
       @toggle-open-tabs="toggleOpenTabs"
       @switch-tab="switchToTab"
       @close-tab="closeOpenTab"
@@ -427,6 +436,13 @@ onBeforeUnmount(() => {
       @save-as="promptSaveAs($event)"
     />
 
+    <SlotKeyed
+      v-if="search.results.value"
+      name="app.panels"
+      :entry-key="searchPanelId"
+      :slot-props="{ shell: 'mobile', tabId: activeTab?.id ?? null }"
+    />
+    <QuickJump v-if="search.jump.value" />
     <MobileRootMenuSheet
       v-if="rootMenu"
       :menu="rootMenu"

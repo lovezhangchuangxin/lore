@@ -101,7 +101,9 @@ export default defineMod({
 
 ## 文档
 
-Mod 清单、整合包、面板元数据、公开 slot 定义、命令 / 事件类型以及 `documents` / `editor` 的接口都在 `@loreapp/mod-api` 的 schema 和类型中（`documents.ts`、`editor.ts`），`getJsonSchemas()` 可生成 JSON Schema；完整接口参考与教程待 API 定稿后补齐。根服务 `slots`、`commands`、`documents`、`editor` 均已可用；事件对象由宿主 Service 暴露并经 `ctx.<service>.events` 访问，监听器才会随当前 Mod 的 fiber 清理。可运行的例子是官方 Mod `mods/word-count` 和 `mods/dialogue`。
+Mod 清单、整合包、面板元数据、公开 slot 定义、命令 / 事件类型以及 `documents` / `editor` 的接口都在 `@loreapp/mod-api` 的 schema 和类型中（`documents.ts`、`editor.ts`），`getJsonSchemas()` 可生成 JSON Schema；完整接口参考与教程待 API 定稿后补齐。根服务 `slots`、`commands`、`documents`、`editor`、`search`、`navigation` 均已可用；事件对象由宿主 Service 暴露并经 `ctx.<service>.events` 访问，监听器才会随当前 Mod 的 fiber 清理。可运行的例子是官方 Mod `mods/word-count` 和 `mods/dialogue`。
+
+[搜索与导航](search-and-navigation.md)介绍如何复用宿主的定位、查前文和结果来源。
 
 计划中的教程：
 

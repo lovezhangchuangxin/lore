@@ -54,8 +54,12 @@ crates/lore-vault/src/
   paths/                路径解析、暂存、占用与快照工具
   self_writes.rs / watch.rs  自身写入登记与防抖文件监听
   test_support.rs       单测共用的临时书库
+crates/lore-index/src/
+  lib.rs / model.rs     书库搜索缓存、磁盘版本核对与查询类型
+  chapter.rs / query.rs 章节排版文字、逐字匹配、上下文与分页
 crates/lore-mods/src/   官方包读取、第三方包扫描与 tests.rs
 packages/kernel/src/
+  search-service.ts     搜索与导航服务、Mod 结果来源及其生命周期
   loader/               Mod 加载（URL import、注册脚本执行 / 串行队列、导出规范化）与 Blob 执行器
   documents/            文档状态与持久化协调：store.ts（宿主文件访问的类型）、open-document.ts（单个打开的文档）、recovery-log.ts（恢复日志）、service.ts（标签会话与退出前保存）
     __tests__/          文档行为测试与 fixtures
@@ -64,6 +68,8 @@ packages/editor-kernel/src/
   core.ts               单个视图、每文档的状态与标签切换
   configuration.ts      按文档类型装配扩展，校验 Mod 配置
   composition/          DOM 与 EditContext 事件、组字会话、撤销历史
+  navigation.ts         书签、选区与滚动位置映射
+  search/               排版与源码坐标、匹配、临时高亮和替换预览
   layout.ts / viewport.ts  排版变量、光标跟随、滚动定位与恢复判断
   presentation.ts       编辑、源码、只读阅读与进度
   chapter.ts / syntax.ts  章节排版与逐行语法
@@ -77,9 +83,11 @@ packages/ui/src/
   components/           外壳、对话框与 EditorMount 等组件
     desktop/            桌面顶栏、侧栏、标签、路径栏、工具轨与状态栏
     mobile/             移动端页面视图、列表行、编辑栏与底部 sheet
+    search/             桌面与手机共用的快速跳转、查找栏与内容搜索面板
     ui/                 自建基础组件（UiIcon / UiButton / UiIconButton / UiMenu / UiSheet / PaneSeparator）
   styles/               主题与公用组件、桌面外壳、移动外壳与书库、编辑器工具栏、排版面板
   workbench/            工作台装配、桌面布局、移动导航、共享条目操作与弹窗
+    search/             目录匹配、导航与历史、索引更新、结果复核和 Mod 接入
     useEditorPresentation.ts  当前文件的源码开关，手机只读权限由移动导航提供
     vault/              书库接入、刷新、会话、存储适配、来源确认、写入与未决操作核对
       images.ts         插图的并发读取、缓存与按路径刷新

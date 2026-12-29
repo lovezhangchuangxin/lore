@@ -5,6 +5,7 @@ import type { DocumentId, DocumentStatus } from "@loreapp/mod-api";
 
 import { detectShellKind, type ShellKind } from "../platform";
 import type { WorkbenchRuntime } from "../runtime";
+import { createSearchController } from "./search/controller";
 import { createExitGate } from "./exit-gate";
 import { errorText } from "./format";
 import { createWorkbenchSessions } from "./vault/sessions";
@@ -37,7 +38,13 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
   const sessions = createWorkbenchSessions(documents, () => {
     errorMessage.value = "无法识别已保存的标签记录，原件已保留。这次打开的标签仅在当前会话中有效。";
   });
-  const refresh = createVaultRefresh({ bridge, documents, editorCore, state });
+  const refresh = createVaultRefresh({
+    bridge,
+    documents,
+    editorCore,
+    state,
+    onFilesChanged: (changes) => search.content.index.refresh(changes),
+  });
   const watcher = createVaultWatcher(bridge, options.shellKind ?? detectShellKind(), refresh);
   const lifecycle = createVaultLifecycle({
     bridge,
@@ -68,6 +75,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
 
   function dispose(): Promise<void> {
     if (disposePromise) return disposePromise;
+    search.dispose();
     unsubscribe();
     sessions.dispose();
     disposePromise = lifecycle.dispose();
@@ -106,6 +114,19 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
       : null,
   );
 
+  const search = createSearchController(
+    {
+      state,
+      documents,
+      editor: editorCore,
+      activeId,
+      tabs,
+      openEntry,
+      blocked: computed(() => !!(pendingTab.value || recoveryPrompt.value || importReport.value)),
+    },
+    options.runtime.kernel,
+  );
+
   const exitGate = createExitGate({
     flush: async () => {
       await editorCore.flushPendingChanges();
@@ -131,14 +152,18 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
     return exitGate.request(() => bridge.exitApp(), "退出应用失败");
   }
 
-  async function openEntry(relPath: DocumentId, title: string): Promise<boolean> {
+  async function openEntry(
+    relPath: DocumentId,
+    title: string,
+    accept?: (text: string) => boolean,
+  ): Promise<boolean> {
     // Session restore deliberately opens in the background while the shell is
     // already interactive. Check the attachment again before navigating.
     const vault = state.current.value;
     if (!vault) return false;
     errorMessage.value = null;
     try {
-      await documents.open(relPath, { title });
+      await documents.open(relPath, { title }, accept);
       return state.current.value === vault && documents.getKind(relPath) !== null;
     } catch (error) {
       if (state.current.value === vault) errorMessage.value = `打开文档失败：${errorText(error)}`;
@@ -159,6 +184,7 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
   }
 
   return {
+    search,
     initialize: lifecycle.initialize,
     dispose,
     contentRevision,
@@ -233,7 +259,9 @@ export function createWorkbenchStore(options: WorkbenchStoreOptions) {
       const request = { from, to: path };
       openingLink = request;
       try {
-        await openEntry(path, title);
+        const source = search.nav.mobile.value ? null : search.nav.capture();
+        if ((await openEntry(path, title)) && activeId.value === path && source?.file)
+          search.nav.remember(source);
       } finally {
         if (openingLink === request) openingLink = null;
       }

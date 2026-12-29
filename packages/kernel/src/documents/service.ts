@@ -52,6 +52,9 @@ interface PendingOpen {
   readonly seq: number;
   /** A joined request can move activation forward without moving the tab. */
   activation: number;
+  /** A search hit may be withdrawn while its file is being read. */
+  accept?: (text: string) => boolean;
+  keepTab?: boolean;
   done: Promise<void>;
 }
 
@@ -151,7 +154,11 @@ export class DocumentsService extends Service implements DocumentsApi {
 
   // ---- Opening and activation -------------------------------------------
 
-  async open(id: DocumentId, options: OpenDocumentOptions = {}): Promise<void> {
+  async open(
+    id: DocumentId,
+    options: OpenDocumentOptions = {},
+    accept?: (text: string) => boolean,
+  ): Promise<void> {
     this.assertEditable();
     const vault = this.vault;
     if (!vault) throw new Error("documents: no vault is open");
@@ -162,6 +169,7 @@ export class DocumentsService extends Service implements DocumentsApi {
     const activate = options.activate ?? true;
     const existing = this.find(id);
     if (existing) {
+      if (accept && !accept(existing.content)) return;
       if (activate) {
         existing.setRecoveryHidden(false);
         await this.activate(id);
@@ -174,7 +182,9 @@ export class DocumentsService extends Service implements DocumentsApi {
       request = { seq: ++this.openSeq, activation: 0, done: Promise.resolve() };
       this.pendingOpens.set(id, request);
     }
+    if (!accept) request.keepTab = true;
     if (activate) {
+      request.accept = accept;
       request.activation = ++this.navigations;
       this.wanted = request;
     }
@@ -201,6 +211,10 @@ export class DocumentsService extends Service implements DocumentsApi {
       read.log,
       this.onUpdate,
     );
+    if (request.accept && (!request.accept(doc.content) || this.wanted !== request)) {
+      if (this.wanted === request) this.wanted = null;
+      if (!request.keepTab) return;
+    }
     const index = this.tabs.findIndex((tab) => tab.seq > doc.seq);
     this.tabs.splice(index < 0 ? this.tabs.length : index, 0, doc);
     this.publish();

@@ -6,7 +6,7 @@ import { bookChapters, findBookForPath } from "../workbench/tree";
 import UiIcon from "./ui/UiIcon.vue";
 import UiIconButton from "./ui/UiIconButton.vue";
 
-const { activeId, tree, busy, loading, selectChapter } = getWorkbenchRuntime().workbench;
+const { activeId, tree, busy, loading, selectChapter, search } = getWorkbenchRuntime().workbench;
 const book = computed(() =>
   activeId.value ? findBookForPath(tree.value, activeId.value) : undefined,
 );
@@ -34,7 +34,15 @@ const next = computed(() => chapters.value[index.value + 1]);
     >
       <UiIcon name="chevron-left" :size="16" />
     </UiIconButton>
-    <span>{{ index + 1 }} / {{ chapters.length }}</span>
+    <button
+      type="button"
+      class="lore-jump-position"
+      title="按目录位置跳转"
+      :aria-label="`按章节顺序跳转，当前第 ${index + 1} 项，共 ${chapters.length} 项`"
+      @click="search.open('jump', undefined, 'position')"
+    >
+      {{ index + 1 }} / {{ chapters.length }}
+    </button>
     <UiIconButton
       size="sm"
       label="下一章"

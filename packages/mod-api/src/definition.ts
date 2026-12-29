@@ -4,7 +4,7 @@ type CordisContext = InstanceType<typeof Context> & Context;
 
 type ServiceKey = keyof Context & string;
 /** Services that Mods must declare in `inject` before using them. */
-type ModServiceKey = "slots" | "commands" | "documents" | "editor";
+type ModServiceKey = "slots" | "commands" | "documents" | "editor" | "search" | "navigation";
 
 /**
  * Context passed to a Mod's `apply`: injected services are visible, other

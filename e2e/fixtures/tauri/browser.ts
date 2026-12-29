@@ -1,5 +1,6 @@
 import type { MockArgs, InstallTauriMockOptions } from "./types";
 import { FIRST_VAULT } from "./books";
+import { createSearchCommands } from "./search";
 import { createDisk } from "./disk";
 import { installEvents } from "./events";
 import { createFileCommands, digest, encoder } from "./files";
@@ -21,6 +22,7 @@ export function install(options: InstallTauriMockOptions) {
     ...events.commands,
     ...recovery.commands,
     ...createFileCommands(disk, recovery),
+    ...createSearchCommands(disk),
     ...createMutationCommands(disk, recovery),
     pick_mobile_vault: pick,
     "plugin:dialog|open": pick,

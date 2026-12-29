@@ -133,6 +133,10 @@ export function useEntryActions(
     if (entryActionsDisabled.value) return;
     const { relPath } = target;
     switch (id) {
+      case "search":
+        navigation.closeMenu?.();
+        store.search.open("search", undefined, "file", relPath);
+        return;
       case "new-chapter":
         if (target.bookRelPath) newChapter(target.bookRelPath, target.newChapterInVolume ?? null);
         return;

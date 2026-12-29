@@ -19,5 +19,11 @@ export function useEditorPresentation(
   function toggleSourceMode() {
     if (!reading?.value) source.value = !source.value;
   }
-  return { mode, toggleSourceMode };
+  return {
+    mode,
+    toggleSourceMode,
+    showMode(value: EditorPresentation) {
+      source.value = value === "source";
+    },
+  };
 }

@@ -299,6 +299,35 @@ test.describe("Android DOM 输入", () => {
   test("旧输入路径取消和确认缺列表格的中文组字", ({ page }) => composeInCell(page, true));
   test("旧输入路径连续取消两次拼音后保留重做", ({ page }) => cancelCompositionWithRedo(page, true));
 });
+
+async function dragSelection(page: Page) {
+  const prefix = "# 校对样稿\n\n开头。\n";
+  const selected = "你好。".repeat(150);
+  const tail = "新，。！？：“”‘’（）abc你好";
+  const original = prefix + selected + tail;
+  await editNote(page, true, original);
+  const end = prefix.length + selected.length;
+  await placeCaret(page, end);
+  // Move just one endpoint in the DOM as Android's selection handles do.
+  // A core.dispatch selection would bypass CM's touch drag heuristic.
+  await page
+    .locator(".cm-line")
+    .last()
+    .evaluate(async (line, length) => {
+      const text = line.firstChild!;
+      getSelection()!.setBaseAndExtent(text, length, text, 0);
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    }, selected.length);
+  const selection = () =>
+    page.evaluate(() => {
+      const point = window.__loreWorkbench.runtime.editorCore.captureLocation();
+      return [point?.anchor, point?.head];
+    });
+  expect(await selection()).toEqual([end, prefix.length]);
+  return { original, prefix, tail, end, selection };
+}
+
 test.describe("移动端文档", () => {
   test.use(androidEditor());
   test("手机在组字中锁定正文，取消未确认的拼音并保留撤销记录", async ({ page }) => {
@@ -314,6 +343,85 @@ test.describe("移动端文档", () => {
     await editorButton(page, "切换到编辑模式").tap();
     await editorButton(page, "撤销").tap();
     expect(await documentText(page)).toBe("渡口");
+    expect(await runtimeErrors(page)).toEqual([]);
+  });
+
+  test("EditContext 拖动选区后立即查找，正文选区与命中同步，返回恢复反向选区", async ({ page }) => {
+    const { original, prefix, end, selection } = await dragSelection(page);
+    const result = await page.evaluate(() => {
+      const core = window.__loreWorkbench.runtime.editorCore;
+      const point = core.captureLocation()!;
+      core.find.start("开头", false);
+      const hit = getSelection()!.toString();
+      core.find.clear();
+      const restored = core.restoreLocation(point);
+      return { hit, restored, text: getSelection()!.toString() };
+    });
+    expect(result).toEqual({
+      hit: "开头",
+      restored: true,
+      text: original.slice(prefix.length, end),
+    });
+    expect(await selection()).toEqual([end, prefix.length]);
+    expect(await documentText(page)).toBe(original);
+    expect(await runtimeErrors(page)).toEqual([]);
+  });
+
+  test("EditContext 拖动选区后立即选词，换行重排和滚动不会把后续标点移到词首", async ({ page }) => {
+    const { original, prefix, tail, end, selection } = await dragSelection(page);
+    await page.keyboard.insertText("你们");
+    await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
+    expect(await selection()).toEqual([prefix.length + 2, prefix.length + 2]);
+    await page.keyboard.insertText("。");
+    expect(await documentText(page)).toBe(prefix + "你们。" + tail);
+    await editorButton(page, "撤销").tap();
+    await editorButton(page, "撤销").tap();
+    expect(await documentText(page)).toBe(original);
+    expect(await selection()).toEqual([end, prefix.length]);
+    await editorButton(page, "重做").tap();
+    expect(await documentText(page)).toBe(prefix + "你们" + tail);
+    expect(await selection()).toEqual([prefix.length + 2, prefix.length + 2]);
+    expect(await runtimeErrors(page)).toEqual([]);
+  });
+
+  test("EditContext 用相同开头的短词替换长选区后，文末仍可定位和输入", async ({ page }) => {
+    const prefix = "# 校对样稿\n\n开头。\n";
+    const selection = "你好。".repeat(100);
+    const tail = "新，。！？：“”‘’（）abc你好";
+    const original = prefix + selection + tail;
+    const after = prefix + "你好" + tail;
+    await editNote(page, true, original);
+    const contextText = () =>
+      page
+        .locator(".cm-content")
+        .evaluate(
+          (el) => (el as HTMLElement & { editContext?: { text: string } }).editContext?.text,
+        );
+    await placeCaret(page, prefix.length, prefix.length + selection.length);
+    await page.keyboard.insertText("你好");
+    expect(await documentText(page)).toBe(after);
+    expect(await contextText()).toBe(after);
+    await page.keyboard.insertText("。");
+    const sentence = prefix + "你好。" + tail;
+    expect(await documentText(page)).toBe(sentence);
+    await placeCaret(page, sentence.length);
+    await page.keyboard.insertText("末");
+    expect(await documentText(page)).toBe(sentence + "末");
+    expect(await contextText()).toBe(sentence + "末");
+    for (const expected of [sentence, after, original]) {
+      await editorButton(page, "撤销").tap();
+      expect(await documentText(page)).toBe(expected);
+      expect(await contextText()).toBe(expected);
+    }
+    expect(
+      await page.evaluate(() => window.__loreWorkbench.runtime.editorCore.getSelection()),
+    ).toMatchObject({ from: prefix.length, to: prefix.length + selection.length });
+    await editorButton(page, "重做").tap();
+    expect(await documentText(page)).toBe(after);
+    expect(await contextText()).toBe(after);
     expect(await runtimeErrors(page)).toEqual([]);
   });
 

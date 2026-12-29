@@ -6,6 +6,7 @@ export * from "./documents";
 export * from "./editor";
 export * from "./events";
 export * from "./schemas";
+export * from "./search";
 export * from "./slots";
 
 export type {

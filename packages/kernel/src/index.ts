@@ -1,3 +1,4 @@
+export { SearchService, NavigationService, type SearchBackend } from "./search-service";
 export {
   Kernel,
   type KernelEventsOptions,

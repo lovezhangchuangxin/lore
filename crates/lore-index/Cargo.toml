@@ -1,0 +1,18 @@
+[package]
+name = "lore-index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+lore-core.workspace = true
+lore-vault.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+ts-rs.workspace = true
+unicode-general-category.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+uuid.workspace = true
