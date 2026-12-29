@@ -144,7 +144,9 @@
   border-radius: var(--lore-radius-md);
   color: var(--lore-muted);
 }
-.lore-type-fonts > button span,
+/* The 22px size is for the glyph preview, the first span of a tile; the add
+   tile's label is a plain caption. */
+.lore-type-fonts > button > span:first-child,
 .lore-type-custom-select > span:first-child {
   font-size: 22px;
   line-height: 1.2;
@@ -156,7 +158,7 @@
   background: var(--lore-accent-soft);
   color: var(--lore-primary);
 }
-.lore-type-fonts > button[aria-pressed="true"] span,
+.lore-type-fonts > button[aria-pressed="true"] > span:first-child,
 .lore-type-custom-select[aria-pressed="true"] > span:first-child {
   color: inherit;
 }

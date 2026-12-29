@@ -47,6 +47,16 @@ async function importSwitchRestartAndRemove(page: Page, mobile: boolean): Promis
   });
   // Choosing it is what loads it.
   expect(await editorFont(page)).toBe(before);
+  // The 22px rule is for the glyph preview only; in a phone-width grid the
+  // add label must stay on one line.
+  const addLabel = fonts.getByRole("button", { name: "添加字体" }).locator("span");
+  expect(
+    await addLabel.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    }),
+  ).toBe(1);
 
   await tile.click();
   await expect(tile).toHaveAttribute("aria-pressed", "true");
