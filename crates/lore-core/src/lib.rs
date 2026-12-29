@@ -1,9 +1,11 @@
 pub mod error;
+pub mod font_file;
 pub mod ipc;
 pub mod path;
 pub mod text;
 
 pub use error::CoreError;
+pub use font_file::{FontError, FontFormat, MAX_FONT_BYTES, StoredFont};
 pub use ipc::OpenChapterMeta;
 pub use path::{
     ChapterLocation, chapter_location, format_numeral, is_numeral, md_stem, natural_cmp,

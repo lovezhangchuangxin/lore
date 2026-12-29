@@ -25,7 +25,7 @@
 ## 排版与密度
 
 - 界面字体使用系统无衬线栈，`--lore-font-ui`；品牌字标使用内置的霞鹜文楷子集（`assets/fonts/LXGWWenKai-Brand.woff2`，OFL-1.1，许可证同目录）。
-- 章节编辑与阅读使用随应用打包的霞鹜文楷（`LXGWWenKai-Regular.woff2`，OFL-1.1）。默认章节排版：正文 18px / 行高 1.55 / 字距 0.2px / 首行缩进 2em / 段间距 1.1em / 正文净宽 800px；章标题 1.35em、左对齐（可设居中）、下方留白 1.4em；正文每行下方有可关闭的浅色虚线信纸网格，空段只占一行高度、不叠加段距和网格。品牌字标加载只含 “Lore” 的 1KB 子集，不阻塞正文。
+- 章节编辑与阅读使用随应用打包的霞鹜文楷（`LXGWWenKai-Regular.woff2`，OFL-1.1，按 GBK 字符集裁切，见下文[内置字体](#内置字体)）；用户导入的字体排在它前面，行为见[编辑器功能](../product/features/editor.md)。默认章节排版：正文 18px / 行高 1.55 / 字距 0.2px / 首行缩进 2em / 段间距 1.1em / 正文净宽 800px；章标题 1.35em、左对齐（可设居中）、下方留白 1.4em；正文每行下方有可关闭的浅色虚线信纸网格，空段只占一行高度、不叠加段距和网格。品牌字标加载只含 “Lore” 的 1KB 子集，不阻塞正文。
 - 章节排版面板上方保留样张，下方分为正文、页面、信纸三组。手机上固定组别位置，短屏优先保留可滚动的控件。普通文档使用界面字体和独立的标题、列表、引用、表格、代码样式。源码统一使用等宽字体。
 - 桌面书库树行高 30px，每级缩进 17px，展开符占 16px，类型图标 18px。深层缩进为名称与操作按钮留出空间，悬停可查看完整名称。书使用主色，卷使用次色，目录与文档使用次文本色。章节靠缩进对齐，省去重复的文件图标。悬停与选中底色铺满整行，当前文件名加粗，折叠后的所属分支以主色提示。
 - 界面图标使用内部 SVG 图标表，默认 2px 线宽；`PanelMeta.icon` 可填图标名（如 `type`），未知字符串按文本字形回退。
@@ -34,6 +34,42 @@
 - Android 原生层把系统栏 / 刘海 / 输入法状态写入 `--lore-inset-*` 与 `data-ime-visible`，CSS 用 `--lore-safe-*` 取原生值和 `env(safe-area-inset-*)` 的较大值：横屏时顶栏避开状态栏且让出侧边刘海，手势条不遮挡底栏和 sheet；浅 / 深色切换时重新应用系统栏图标对比度。
 - 圆角：按钮/输入/弹窗 8–10px、卡片/浮层 10–14px、行与标签 7px、菜单项 5px、药丸徽标 999px。仅菜单、弹窗、抽屉和浮层使用 `--lore-shadow`。
 - 焦点环统一为 2px 实色主色：全局 `outline-offset: 2px`，菜单项、列表行和工具轨入口使用负偏移避免被裁切。
+
+### 内置字体
+
+打包的是霞鹜文楷 1.522 按 GBK 字符集裁切的版本：保留字体里能用 GBK 编码的全部码点，加 ASCII、Latin-1、通用标点、中文标点和全角字符，共 22,034 个码点、4.9MB（完整字体 8.0MB，解压后约 25.6MB）。依据是 15 本网络小说共 4,774 万个汉字的实测：这一档没有漏掉任何汉字，`祂` `炁` `箓` `犼` `曌` `龘` 等网文常用字都在；GBK 之外的字以扩展 A 为主，回退到字体栈里的系统字体。OFL 允许为 WebView 交付做子集并保留字体名，条件是不作为可安装的桌面字体分发。
+
+字符表在 `scripts/fonts/lxgw-wenkai-gbk.txt`，每个码点一个字符。重新生成需要 Python 3 以及 `fonttools`、`brotli`（`pip install fonttools brotli`）：
+
+1. 取回完整字体：`git show 230198b:packages/ui/src/assets/fonts/LXGWWenKai-Regular.woff2 > /tmp/LXGWWenKai-full.woff2`，或用上游同版本的文件。
+2. 从字体重新生成字符表：
+
+   ```python
+   from fontTools.ttLib import TTFont
+
+   cps = set(TTFont("/tmp/LXGWWenKai-full.woff2").getBestCmap())
+   ranges = [(0x20, 0x7E), (0xA0, 0xFF), (0x2000, 0x206F), (0x3000, 0x303F), (0xFF01, 0xFF60)]
+   keep = set()
+   for c in cps:
+       try:
+           chr(c).encode("gbk")
+           keep.add(c)
+       except UnicodeEncodeError:
+           pass
+   keep |= {c for c in cps if any(lo <= c <= hi for lo, hi in ranges)}
+   open("scripts/fonts/lxgw-wenkai-gbk.txt", "w", encoding="utf-8").write("".join(map(chr, sorted(keep))))
+   ```
+
+3. 裁切（这个字体几乎没有 TrueType 指令，去不去 hinting 体积一样，所以保留）：
+
+   ```bash
+   pyftsubset /tmp/LXGWWenKai-full.woff2 --text-file=scripts/fonts/lxgw-wenkai-gbk.txt \
+     --flavor=woff2 --layout-features='*' --name-IDs='*' --name-legacy --name-languages='*' \
+     --notdef-outline --output-file=packages/ui/src/assets/fonts/LXGWWenKai-Regular.woff2
+   ```
+
+4. 核对：字符表 22,030 个码点，字体 cmap 22,034 个（排版闭合会多带几个），文件约 4.9MB；跑 `pnpm exec playwright test e2e/typography.spec.ts e2e/chapter-layout.spec.ts`，再在应用里看一眼正文。
+
 - 动效时长 120–180ms，`--lore-ease` 为统一缓动；`prefers-reduced-motion` 下关闭过渡和抽屉动画。
 
 ## 桌面布局

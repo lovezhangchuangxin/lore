@@ -4,6 +4,7 @@ import { createSearchCommands } from "./search";
 import { createDisk } from "./disk";
 import { installEvents } from "./events";
 import { createFileCommands, digest, encoder } from "./files";
+import { createFontCommands } from "./fonts";
 import { createMutationCommands } from "./mutations";
 import { createRecovery } from "./recovery";
 
@@ -24,6 +25,7 @@ export function install(options: InstallTauriMockOptions) {
     ...createFileCommands(disk, recovery),
     ...createSearchCommands(disk),
     ...createMutationCommands(disk, recovery),
+    ...createFontCommands(disk),
     pick_mobile_vault: pick,
     "plugin:dialog|open": pick,
     "plugin:window|show": () => undefined,

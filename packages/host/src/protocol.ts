@@ -9,6 +9,22 @@ export const requestId = () => bytesToHex(crypto.getRandomValues(new Uint8Array(
 export const digest = (bytes: Uint8Array) => bytesToHex(sha256(bytes));
 export const textHash = (content: string) => digest(new TextEncoder().encode(content));
 
+/** The bytes of a raw IPC response, in whichever shape the runtime delivered them. */
+export function responseBytes(data: ArrayBuffer | Uint8Array | number[]): ArrayBuffer {
+  if (data instanceof ArrayBuffer) {
+    return data;
+  }
+  if (ArrayBuffer.isView(data)) {
+    return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+  }
+  if (
+    !Array.isArray(data) ||
+    !data.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+  )
+    throw new HostError("protocol", "invalid document bytes");
+  return new Uint8Array(data).buffer;
+}
+
 /** Scope a response to exactly one dispatch, including a refusal before commit.
  * Never turn a stale or missing response into permission to replay a write. */
 export async function exchange<T>(

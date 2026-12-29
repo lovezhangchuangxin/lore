@@ -1,8 +1,11 @@
 import { ref, type Ref } from "vue";
+import { createHostBridge, type HostBridge } from "@loreapp/host";
 import SearchPanel from "./components/search/SearchPanel.vue";
 import { searchPanelId } from "./workbench/search/controller";
 import FindBar from "./components/search/FindBar.vue";
 import { createWorkbenchStore } from "./workbench/workbench-store";
+import { createCustomFontStore, type CustomFontStore } from "./workbench/fonts/custom-font-store";
+import { webFontFaces, type FontFaces } from "./workbench/fonts/font-faces";
 import { createTypographyStore } from "./workbench/typography-store";
 import { createEditorCore, type EditorCore } from "@loreapp/editor-kernel";
 import {
@@ -39,11 +42,16 @@ export interface WorkbenchRuntimeOptions extends SlotRendererOptions {
     | ((warn: (message: string) => void) => Promise<readonly WorkbenchModSource[]>);
   /** Override script execution (tests); production uses the WebView Blob script executor. */
   readonly executeModScript?: (script: string, id: string) => Promise<void>;
+  /** Host services; tests pass a fake. Created from Tauri when omitted. */
+  readonly bridge?: HostBridge;
+  /** Registers font bytes in the WebView; tests pass a fake. */
+  readonly fontFaces?: FontFaces;
 }
 
 export interface WorkbenchRuntime {
   readonly workbench: ReturnType<typeof createWorkbenchStore>;
   readonly typography: ReturnType<typeof createTypographyStore>;
+  readonly customFonts: CustomFontStore;
   dispose(): Promise<void>;
   readonly kernel: Kernel;
   /** The single CodeMirror view; the shell mounts it inside the editor area. */
@@ -152,8 +160,10 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
 
   // Claim built-in command IDs and bind host services before any Mod runs.
   // Opening a vault still waits for the first shell mount.
+  const bridge = options.bridge ?? createHostBridge();
   workbench = createWorkbenchStore({
     runtime: { kernel, editorCore },
+    bridge,
     ...(runtimeDisposalBarrier === null ? {} : { beforeInitialize: runtimeDisposalBarrier }),
   });
   const modWarning = ref<string | null>(null);
@@ -161,7 +171,14 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
     modWarning.value = modWarning.value ? modWarning.value + "\n" + message : message;
   });
 
-  const typography = createTypographyStore(editorCore);
+  // One bridge serves the vault and the fonts; typography follows a custom
+  // font becoming ready, so the selected one is fetched right away.
+  const customFonts = createCustomFontStore({
+    host: bridge,
+    faces: options.fontFaces ?? webFontFaces(),
+  });
+  const typography = createTypographyStore(editorCore, customFonts);
+  void customFonts.loadSelected(typography.typography.value.fontFamily);
   let disposed = false;
   let disposePromise: Promise<void> | null = null;
   return {
@@ -173,6 +190,7 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
     modWarning,
     ready,
     typography,
+    customFonts,
     get workbench() {
       if (disposed) throw new Error("workbench runtime has been disposed");
       return workbench!;
@@ -181,6 +199,7 @@ export function createWorkbenchRuntime(options: WorkbenchRuntimeOptions = {}): W
       if (disposePromise !== null) return disposePromise;
       disposed = true;
       disposePromise = (async () => {
+        typography.dispose();
         await workbench?.dispose();
         editorCore.unmount();
         await kernel.dispose();

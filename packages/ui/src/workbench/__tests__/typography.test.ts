@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   CHAPTER_TYPOGRAPHY_DEFAULTS,
   TYPOGRAPHY_STORAGE_KEY,
+  fontSelectionStack,
   normalizeChapterTypography,
   readChapterTypography,
+  sameFont,
   typographyCssVars,
+  typographyFontStack,
   writeChapterTypography,
 } from "../typography";
 
@@ -19,6 +22,9 @@ function memoryStorage(initial: string | null = null) {
     peek: () => value,
   };
 }
+
+/** Answers for the one imported font these tests register. */
+const registered = (id: string) => (id === "abc" ? '"LoreUser-abc"' : null);
 
 describe("chapter typography preferences", () => {
   it("falls back field by field and clamps out-of-range values", () => {
@@ -124,5 +130,44 @@ describe("chapter typography preferences", () => {
 
     const hidden = typographyCssVars({ ...CHAPTER_TYPOGRAPHY_DEFAULTS, gridEnabled: false });
     expect(hidden["--lore-editor-grid-opacity"]).toBe("0");
+  });
+
+  it("accepts an imported font as the selection and keeps it across read and write", () => {
+    const custom = { kind: "custom" as const, id: "6dc1b7f2-1c3e-4c8a-9a51-0f2d6b4e7a10" };
+    expect(normalizeChapterTypography({ fontFamily: custom }).fontFamily).toEqual(custom);
+    for (const fontFamily of [
+      { kind: "custom" },
+      { kind: "custom", id: "../x" },
+      { kind: "system" },
+      5,
+      null,
+    ]) {
+      expect(normalizeChapterTypography({ fontFamily }).fontFamily).toBe(
+        CHAPTER_TYPOGRAPHY_DEFAULTS.fontFamily,
+      );
+    }
+
+    const storage = memoryStorage();
+    const next = { ...CHAPTER_TYPOGRAPHY_DEFAULTS, fontFamily: custom };
+    expect(writeChapterTypography(next, storage)).toBeNull();
+    expect(readChapterTypography(storage)).toEqual(next);
+  });
+
+  it("stacks an imported font ahead of the wenkai fallback once it is registered", () => {
+    const custom = { kind: "custom" as const, id: "abc" };
+    const wenkai = typographyCssVars(CHAPTER_TYPOGRAPHY_DEFAULTS)["--lore-editor-font"];
+    expect(fontSelectionStack(custom, registered)).toBe(`"LoreUser-abc", ${wenkai}`);
+    expect(fontSelectionStack(custom)).toBe(wenkai);
+    expect(fontSelectionStack("kai", registered)).toBe(typographyFontStack("kai"));
+    expect(
+      typographyCssVars({ ...CHAPTER_TYPOGRAPHY_DEFAULTS, fontFamily: custom }, registered)[
+        "--lore-editor-font"
+      ],
+    ).toBe(`"LoreUser-abc", ${wenkai}`);
+
+    expect(sameFont(custom, { kind: "custom", id: "abc" })).toBe(true);
+    expect(sameFont(custom, { kind: "custom", id: "abd" })).toBe(false);
+    expect(sameFont(custom, "kai")).toBe(false);
+    expect(sameFont("kai", "kai")).toBe(true);
   });
 });

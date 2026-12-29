@@ -6,7 +6,12 @@
   font-display: swap;
 }
 
-/* Full LXGW WenKai for the writing/reading surface (OFL-1.1, same license file). */
+/*
+ * LXGW WenKai 1.522 cut to the GBK repertoire (20,902 hanzi) for the
+ * writing/reading surface. Rarer characters fall through the font stack to
+ * the system; the character list and the cut are documented in
+ * docs/design/visual-language.md (OFL-1.1, same license file).
+ */
 @font-face {
   font-family: "LXGW WenKai";
   src: url("../assets/fonts/LXGWWenKai-Regular.woff2") format("woff2");

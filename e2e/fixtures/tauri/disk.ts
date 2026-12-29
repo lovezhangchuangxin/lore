@@ -106,6 +106,7 @@ export function createDisk({
     opened: 0,
     failNext: {},
     recovery: loadRecovery(),
+    fonts: {},
     watchedVaultPath: null,
     deviceId: "mock-device",
     deviceName: "测试电脑",
@@ -117,6 +118,7 @@ export function createDisk({
   const disk = JSON.parse(localStorage.getItem(diskKey) ?? "{}");
   if ("pendingRename" in disk) state.pendingRename = disk.pendingRename;
   if (Array.isArray(disk.renameAbandons)) state.renameAbandons = disk.renameAbandons;
+  if (disk.fonts && typeof disk.fonts === "object") state.fonts = disk.fonts;
   const providerIds = new Map<string, string>(disk.providerIds);
   const providerIdentity = (vaultPath: string, relPath: string) => {
     if (!vaultPath.startsWith("content://")) return undefined;
@@ -167,6 +169,7 @@ export function createDisk({
         providerIds: [...providerIds],
         pendingRename: state.pendingRename,
         renameAbandons: state.renameAbandons,
+        fonts: state.fonts,
       }),
     );
   const treeCopy = (): any => JSON.parse(JSON.stringify(tree));

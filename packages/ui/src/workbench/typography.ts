@@ -1,9 +1,19 @@
+import { isCustomFontId } from "./fonts/custom-fonts";
+
 export const TYPOGRAPHY_STORAGE_KEY = "lore.editor.typography.v1";
 
 export type TypographyFont = "wenkai" | "serif" | "sans" | "kai";
 
+/** A font the user imported on this device, identified by its stored copy. */
+export interface CustomFontSelection {
+  readonly kind: "custom";
+  readonly id: string;
+}
+
+export type FontSelection = TypographyFont | CustomFontSelection;
+
 export interface ChapterTypography {
-  readonly fontFamily: TypographyFont;
+  readonly fontFamily: FontSelection;
   readonly fontSize: number;
   readonly lineHeight: number;
   readonly letterSpacing: number;
@@ -52,6 +62,26 @@ const FONT_STACKS: Record<TypographyFont, string> = {
 
 const FONTS: readonly TypographyFont[] = ["wenkai", "serif", "sans", "kai"];
 
+export function isCustomFont(selection: FontSelection): selection is CustomFontSelection {
+  return typeof selection === "object";
+}
+
+/** Two selections name the same font when they are the same preset or the same imported copy. */
+export function sameFont(a: FontSelection, b: FontSelection): boolean {
+  return isCustomFont(a) || isCustomFont(b)
+    ? isCustomFont(a) && isCustomFont(b) && a.id === b.id
+    : a === b;
+}
+
+function normalizeFontSelection(value: unknown): FontSelection {
+  const fallback = CHAPTER_TYPOGRAPHY_DEFAULTS.fontFamily;
+  if (typeof value === "string")
+    return FONTS.includes(value as TypographyFont) ? (value as TypographyFont) : fallback;
+  if (typeof value !== "object" || value === null) return fallback;
+  const { kind, id } = value as Record<string, unknown>;
+  return kind === "custom" && isCustomFontId(id) ? { kind: "custom", id } : fallback;
+}
+
 export interface NumericLimit {
   readonly min: number;
   readonly max: number;
@@ -99,9 +129,7 @@ export function normalizeChapterTypography(raw: unknown): ChapterTypography {
     return { ...defaults };
   }
   const value = raw as Record<string, unknown>;
-  const fontFamily = FONTS.includes(value.fontFamily as TypographyFont)
-    ? (value.fontFamily as TypographyFont)
-    : defaults.fontFamily;
+  const fontFamily = normalizeFontSelection(value.fontFamily);
   return {
     fontFamily,
     fontSize: clamp(value.fontSize, defaults.fontSize, CHAPTER_TYPOGRAPHY_LIMITS.fontSize),
@@ -190,7 +218,10 @@ export function readChapterTypography(
       !entries.length ||
       !entries.every(
         ([key, value]) =>
-          Object.hasOwn(normalized, key) && normalized[key as keyof ChapterTypography] === value,
+          Object.hasOwn(normalized, key) &&
+          (key === "fontFamily"
+            ? sameFont(normalized.fontFamily, value as FontSelection)
+            : normalized[key as keyof ChapterTypography] === value),
       )
     )
       return "invalid";
@@ -219,14 +250,29 @@ export function typographyFontStack(font: TypographyFont): string {
   return FONT_STACKS[font];
 }
 
+/** The stack for any selection. A custom font that is not registered yet uses
+ * the wenkai preset, so the text shows at once and takes the new face once
+ * its bytes arrive. Either way the wenkai stack catches what the font lacks. */
+export function fontSelectionStack(
+  selection: FontSelection,
+  customFamily: (id: string) => string | null = () => null,
+): string {
+  if (!isCustomFont(selection)) return FONT_STACKS[selection];
+  const family = customFamily(selection.id);
+  return family === null ? FONT_STACKS.wenkai : `${family}, ${FONT_STACKS.wenkai}`;
+}
+
 /** CSS variables consumed by the chapter editor, reader and typography sample. */
-export function typographyCssVars(value: ChapterTypography): Record<string, string> {
+export function typographyCssVars(
+  value: ChapterTypography,
+  customFamily?: (id: string) => string | null,
+): Record<string, string> {
   const gridMask =
     value.gridStyle === "solid"
       ? "linear-gradient(#000, #000)"
       : "repeating-linear-gradient(to right, #000 0 4px, transparent 4px 8px)";
   return {
-    "--lore-editor-font": typographyFontStack(value.fontFamily),
+    "--lore-editor-font": fontSelectionStack(value.fontFamily, customFamily),
     "--lore-editor-font-size": `${value.fontSize}px`,
     "--lore-editor-line-height": String(value.lineHeight),
     "--lore-editor-letter-spacing": `${value.letterSpacing}px`,

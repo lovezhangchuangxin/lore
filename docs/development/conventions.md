@@ -36,10 +36,12 @@ apps/app/
   src-tauri/src/
     commands/           Tauri 命令，saf/ 只在独立 Android 验证包中连接系统选择器与提供方
 scripts/saf-spike.rs    应用与 lore-vault 共用的 Android SAF 构建条件
+scripts/fonts/          内置霞鹜文楷子集的字符表（再生成见 visual-language.md）
 crates/lore-core/src/
   text/                 文本读写：mod.rs（读取与类型）、decode.rs（探测编码、解码）、write.rs（原子写）、write/（提交与版本校验）、head.rs（只读文件头取标题）
   path.rs               章节路径、中文数字与自然排序
   ipc.rs                请求 / 回执与写入结果类型
+  font_file.rs          导入字体的格式识别、大小上限与按 UUID 的存取
 crates/lore-vault/src/
   import/               导入：headings/（标题的行级解析与扫描）、book/（成书、分卷与拆分情况）、document.rs（导入为普通文档）、write.rs（暂存、发布与校验）、report.rs（源文件信息）、tests/
   scan.rs               书库扫描与嵌套 / 异常条目提示
@@ -84,10 +86,12 @@ packages/ui/src/
     desktop/            桌面顶栏、侧栏、标签、路径栏、工具轨与状态栏
     mobile/             移动端页面视图、列表行、编辑栏与底部 sheet
     search/             桌面与手机共用的快速跳转、查找栏与内容搜索面板
+    typography/         排版面板的字体组：预设、导入字体与移除
     ui/                 自建基础组件（UiIcon / UiButton / UiIconButton / UiMenu / UiSheet / PaneSeparator）
   styles/               主题与公用组件、桌面外壳、移动外壳与书库、编辑器工具栏、排版面板
   workbench/            工作台装配、桌面布局、移动导航、共享条目操作与弹窗
     search/             目录匹配、导航与历史、索引更新、结果复核和 Mod 接入
+    fonts/              导入字体的列表、FontFace 注册与加载状态
     useEditorPresentation.ts  当前文件的源码开关，手机只读权限由移动导航提供
     vault/              书库接入、刷新、会话、存储适配、来源确认、写入与未决操作核对
       images.ts         插图的并发读取、缓存与按路径刷新
@@ -95,6 +99,7 @@ packages/ui/src/
 packages/host/src/
   bridge.ts             Tauri 宿主桥、打开帧解码与命令边界
   protocol.ts / storage.ts / write-outcome.ts  请求回执、按书库绑定存储适配器、写入结果校验
+  fonts.ts              导入字体的宿主接口：选择、导入、读取与移除
   storage/              共享校验（protocol.ts）、本地草稿（records.ts）与 SAF 检查点（checkpoints.ts）
   generated/            ts-rs 生成类型（不手改）
 mods/<name>/src/        官方 Mod 源码

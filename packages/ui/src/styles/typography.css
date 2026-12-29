@@ -132,7 +132,8 @@
   gap: 8px;
   margin-bottom: 8px;
 }
-.lore-type-fonts button {
+.lore-type-fonts > button,
+.lore-type-custom-select {
   display: grid;
   justify-items: center;
   gap: 4px;
@@ -143,18 +144,56 @@
   border-radius: var(--lore-radius-md);
   color: var(--lore-muted);
 }
-.lore-type-fonts button span {
+.lore-type-fonts > button span,
+.lore-type-custom-select > span:first-child {
   font-size: 22px;
   line-height: 1.2;
   color: var(--lore-on-surface);
 }
-.lore-type-fonts button[aria-pressed="true"] {
+.lore-type-fonts > button[aria-pressed="true"],
+.lore-type-custom-select[aria-pressed="true"] {
   border-color: var(--lore-primary);
   background: var(--lore-accent-soft);
   color: var(--lore-primary);
 }
-.lore-type-fonts button[aria-pressed="true"] span {
+.lore-type-fonts > button[aria-pressed="true"] span,
+.lore-type-custom-select[aria-pressed="true"] > span:first-child {
   color: inherit;
+}
+
+/* A font the user imported: the tile plus the button that removes it. */
+.lore-type-custom {
+  position: relative;
+}
+.lore-type-custom-select {
+  width: 100%;
+  min-width: 0;
+}
+.lore-type-custom-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lore-type-custom-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+.lore-type-add-font {
+  border-style: dashed;
+}
+.lore-type-font-status {
+  margin: 0 0 8px;
+}
+
+/* Loading and success are neutral; only problems use the warning bar. */
+.lore-type-font-status-info {
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--lore-accent);
+  color: var(--lore-on-surface-variant);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .lore-typography-row {
@@ -252,7 +291,8 @@
   .lore-type-sections button:hover {
     color: var(--lore-primary);
   }
-  .lore-type-fonts button:hover,
+  .lore-type-fonts > button:hover:not(:disabled),
+  .lore-type-custom-select:hover,
   .lore-typography-seg button:hover:not(:disabled) {
     background: var(--lore-accent-soft);
   }

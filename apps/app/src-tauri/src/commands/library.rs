@@ -13,19 +13,12 @@ fn materialize_import_source(
     source_path: &str,
     kind: &str,
 ) -> Result<(PathBuf, Option<PathBuf>), CommandError> {
-    use std::str::FromStr;
     use tauri::Manager;
-    use tauri_plugin_fs::{FilePath, FsExt};
 
     if !source_path.starts_with("content://") && !source_path.starts_with("file://") {
         return Ok((PathBuf::from(source_path), None));
     }
-    let path = FilePath::from_str(source_path)
-        .map_err(|_| CommandError::new("unsupported-format", "无法读取所选文件地址"))?;
-    let bytes = app
-        .fs()
-        .read(path)
-        .map_err(|err| CommandError::new("io", format!("无法读取所选文件：{err}")))?;
+    let bytes = super::read_selected_file(app, source_path)?;
     let base = app
         .path()
         .app_cache_dir()

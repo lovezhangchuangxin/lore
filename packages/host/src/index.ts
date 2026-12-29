@@ -10,6 +10,7 @@ export type {
   OpenedDocument,
 } from "./bridge";
 export { HostError, toHostError } from "./errors";
+export type { FilePickerFilter, FontFiles } from "./fonts";
 export type { BookSummary } from "./generated/BookSummary";
 export type { DirectorySummary } from "./generated/DirectorySummary";
 export type { DocumentSummary } from "./generated/DocumentSummary";
@@ -48,6 +49,7 @@ export type { RenameAbandonOffer } from "./generated/RenameAbandonOffer";
 export type { RenameAbandonReceipt } from "./generated/RenameAbandonReceipt";
 export type { RenameAbandonRecord } from "./generated/RenameAbandonRecord";
 export type { RenameResolution } from "./generated/RenameResolution";
+export type { StoredFont } from "./generated/StoredFont";
 export type { VaultStorage, SaveFileInput } from "./storage";
 export type { DraftRecords } from "./storage/records";
 export type { Checkpoints } from "./storage/checkpoints";

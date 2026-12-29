@@ -172,6 +172,9 @@ pub fn run() {
             commands::saf::android::source_token,
             commands::saf::android::mutate_vault,
             commands::saf::android::check_local_operation,
+            commands::fonts::import_font,
+            commands::fonts::read_font,
+            commands::fonts::remove_font,
             commands::mods::list_mods,
             commands::mods::read_mod_file
         ]);
@@ -201,6 +204,9 @@ pub fn run() {
         commands::data::reconcile_rename,
         commands::data::abandon_rename,
         commands::data::list_rename_abandons,
+        commands::fonts::import_font,
+        commands::fonts::read_font,
+        commands::fonts::remove_font,
         commands::mods::list_mods,
         commands::mods::read_mod_file
     ]);

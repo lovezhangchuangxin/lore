@@ -4,8 +4,9 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 
-import { digest } from "./protocol";
+import { digest, responseBytes } from "./protocol";
 import { HostError, toHostError } from "./errors";
+import { bindFontFiles, type FilePickerFilter, type FontFiles } from "./fonts";
 import { bindStorage, type VaultStorage } from "./storage";
 import type { OpenChapterMeta } from "./generated/OpenChapterMeta";
 import type { VaultChangedEvent } from "./generated/VaultChangedEvent";
@@ -102,7 +103,7 @@ export interface HostModCatalog {
   warnings: string[];
 }
 
-export interface HostBridge {
+export interface HostBridge extends FontFiles {
   readonly localRecovery?: LocalRecovery;
   /** Open the native folder picker. Returns `null` when cancelled. */
   pickVaultFolder(): Promise<string | null>;
@@ -141,28 +142,12 @@ export interface HostBridge {
   exitApp(): Promise<void>;
 }
 
-function frameBytes(data: ArrayBuffer | Uint8Array | number[]): ArrayBuffer {
-  if (data instanceof ArrayBuffer) {
-    return data;
-  }
-  if (ArrayBuffer.isView(data)) {
-    return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
-  }
-  if (
-    !Array.isArray(data) ||
-    !data.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
-  )
-    throw new HostError("protocol", "invalid document bytes");
-  const bytes = new Uint8Array(data);
-  return bytes.buffer;
-}
-
 /** Decode the binary frame returned by the `open_file` command. */
 export function decodeOpenChapterFrame(
   data: ArrayBuffer | Uint8Array | number[],
   requestId: string,
 ): OpenedDocument {
-  const buffer = frameBytes(data);
+  const buffer = responseBytes(data);
   if (buffer.byteLength < 4) {
     throw new HostError("protocol", "chapter response is truncated");
   }
@@ -268,6 +253,26 @@ function parseVaultChangedEvent(payload: unknown): VaultChangedEvent | null {
   return payload as VaultChangedEvent;
 }
 
+/** Open the native single-file picker. Returns `null` when cancelled. */
+async function pickFile(title: string, filter: FilePickerFilter): Promise<string | null> {
+  try {
+    const selected = await open({
+      directory: false,
+      multiple: false,
+      title,
+      filters: [{ name: filter.name, extensions: [...filter.extensions] }],
+    });
+    return typeof selected === "string" ? selected : null;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // tauri-plugin-dialog rejects with this text when the picker is cancelled.
+    if (/cancel/i.test(message)) {
+      return null;
+    }
+    throw toHostError(error);
+  }
+}
+
 export function createHostBridge(): HostBridge {
   const hasRecovery = (globalThis as { __LORE_SAF_RECOVERY__?: boolean }).__LORE_SAF_RECOVERY__;
   return {
@@ -317,28 +322,15 @@ export function createHostBridge(): HostBridge {
       return call<VaultTree>("scan_vault", { vaultPath });
     },
 
-    async pickImportFile(kind) {
-      try {
-        const selected = await open({
-          directory: false,
-          multiple: false,
-          title:
-            kind === "book" ? "选择要导入为书的 TXT 文件" : "选择要导入的 TXT 或 Markdown 文件",
-          filters:
-            kind === "book"
-              ? [{ name: "TXT 文本", extensions: ["txt"] }]
-              : [{ name: "TXT / Markdown", extensions: ["txt", "md"] }],
-        });
-        return typeof selected === "string" ? selected : null;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        // tauri-plugin-dialog rejects with this text when the picker is cancelled.
-        if (/cancel/i.test(message)) {
-          return null;
-        }
-        throw toHostError(error);
-      }
+    pickImportFile(kind) {
+      return pickFile(
+        kind === "book" ? "选择要导入为书的 TXT 文件" : "选择要导入的 TXT 或 Markdown 文件",
+        kind === "book"
+          ? { name: "TXT 文本", extensions: ["txt"] }
+          : { name: "TXT / Markdown", extensions: ["txt", "md"] },
+      );
     },
+    ...bindFontFiles(call, pickFile),
 
     bindVault(vaultPath, vaultId) {
       return bindStorage(call, decodeOpenChapterFrame, vaultPath, vaultId);

@@ -4,10 +4,9 @@ import { computed, ref } from "vue";
 import {
   CHAPTER_TYPOGRAPHY_DEFAULTS,
   CHAPTER_TYPOGRAPHY_LIMITS as LIMITS,
-  typographyFontStack,
-  type TypographyFont,
 } from "../workbench/typography";
 import { useChapterTypography } from "../workbench/useChapterTypography";
+import FontOptions from "./typography/FontOptions.vue";
 import UiIcon from "./ui/UiIcon.vue";
 import UiIconButton from "./ui/UiIconButton.vue";
 
@@ -18,12 +17,6 @@ const sections = ["正文", "页面", "信纸"] as const;
 const section = ref<(typeof sections)[number]>("正文");
 const controls = ref<HTMLElement | null>(null);
 
-const fonts: ReadonlyArray<{ value: TypographyFont; label: string }> = [
-  { value: "wenkai", label: "霞鹜文楷" },
-  { value: "serif", label: "宋体" },
-  { value: "sans", label: "黑体" },
-  { value: "kai", label: "楷体" },
-];
 const colors = [
   { value: null, label: "跟随主题" },
   { value: "#8a9098", label: "灰色" },
@@ -145,20 +138,7 @@ function reset(): void {
       </button>
     </div>
     <div ref="controls" class="lore-typography-body">
-      <div v-if="section === '正文'" class="lore-type-fonts" role="group" aria-label="字体">
-        <button
-          v-for="font in fonts"
-          :key="font.value"
-          type="button"
-          :aria-pressed="typography.fontFamily === font.value"
-          @click="update({ fontFamily: font.value })"
-        >
-          <span aria-hidden="true" :style="{ fontFamily: typographyFontStack(font.value) }"
-            >文</span
-          >
-          {{ font.label }}
-        </button>
-      </div>
+      <FontOptions v-if="section === '正文'" />
       <div v-if="section === '页面'" class="lore-typography-row">
         <span>标题对齐</span>
         <div class="lore-typography-seg" role="group" aria-label="标题对齐">

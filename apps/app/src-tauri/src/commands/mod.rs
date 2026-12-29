@@ -1,5 +1,6 @@
 #[cfg(not(saf_spike))]
 pub mod data;
+pub mod fonts;
 #[cfg(not(saf_spike))]
 pub mod library;
 pub mod mods;
@@ -10,6 +11,7 @@ pub mod search;
 pub mod vault;
 
 use lore_core::CoreError;
+use lore_core::FontError;
 use lore_mods::ModError;
 use lore_vault::VaultError;
 use serde::Serialize;
@@ -55,6 +57,55 @@ impl From<CoreError> for CommandError {
     fn from(err: CoreError) -> Self {
         Self::new(err.code(), err.to_string())
     }
+}
+
+impl From<FontError> for CommandError {
+    fn from(err: FontError) -> Self {
+        Self::new(err.code(), err.to_string())
+    }
+}
+
+/// Bytes of a file the user just picked; what exceeds the font limit is
+/// rejected by the caller with its own message. A desktop path is read only
+/// as far as one byte past the limit. Android's picker returns `content://`
+/// URIs that only the fs plugin can open, and the plugin reads the whole
+/// file, so an oversized pick is paid for in memory before it is rejected.
+#[cfg(target_os = "android")]
+pub(crate) fn read_selected_file(
+    app: &tauri::AppHandle,
+    source_path: &str,
+) -> Result<Vec<u8>, CommandError> {
+    use std::str::FromStr;
+    use tauri_plugin_fs::{FilePath, FsExt};
+
+    if !source_path.starts_with("content://") && !source_path.starts_with("file://") {
+        return read_capped(source_path);
+    }
+    let path = FilePath::from_str(source_path)
+        .map_err(|_| CommandError::new("unsupported-format", "无法读取所选文件地址"))?;
+    app.fs()
+        .read(path)
+        .map_err(|err| CommandError::new("io", format!("无法读取所选文件：{err}")))
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn read_selected_file(
+    _app: &tauri::AppHandle,
+    source_path: &str,
+) -> Result<Vec<u8>, CommandError> {
+    read_capped(source_path)
+}
+
+fn read_capped(source_path: &str) -> Result<Vec<u8>, CommandError> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(source_path)
+        .map_err(|err| CommandError::new("io", format!("无法读取所选文件：{err}")))?;
+    let mut bytes = Vec::new();
+    file.take(lore_core::MAX_FONT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| CommandError::new("io", format!("无法读取所选文件：{err}")))?;
+    Ok(bytes)
 }
 
 impl From<VaultError> for CommandError {
@@ -114,4 +165,30 @@ fn check_content(request: &lore_core::ipc::Request, content: &str) -> Result<(),
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_picked_file_and_reports_a_missing_one() {
+        let dir = std::env::temp_dir().join(format!("lore-app-test-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("kai.woff2");
+        std::fs::write(&path, b"wOF2-picked").unwrap();
+        assert_eq!(read_capped(path.to_str().unwrap()).unwrap(), b"wOF2-picked");
+        let error = read_capped(dir.join("missing.woff2").to_str().unwrap()).unwrap_err();
+        assert_eq!(error.code, "io");
+        assert!(error.message.contains("无法读取所选文件"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn font_errors_keep_their_code_and_message() {
+        let error = CommandError::from(FontError::UnsupportedFormat);
+        assert_eq!(error.code, "unsupported-format");
+        assert!(error.message.contains("TTF"));
+    }
 }

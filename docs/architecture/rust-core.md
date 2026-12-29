@@ -5,7 +5,7 @@
 ## 1. 分层与依赖
 
 - `apps/app/src-tauri` 是薄壳：命令装配、原生菜单 / 窗口事件、应用数据目录解析和平台插件调用。
-- `crates/lore-core`：文本编解码（UTF-8 / BOM / UTF-16 / UTF-32 / GB18030 探测）、换行规范化、内容哈希、路径规则、原子写与冲突校验。
+- `crates/lore-core`：文本编解码（UTF-8 / BOM / UTF-16 / UTF-32 / GB18030 探测）、换行规范化、内容哈希、路径规则、原子写与冲突校验、导入字体的格式识别与存取。
 - `crates/lore-vault`：书库扫描、书籍标记、新建 / 重命名 / 删除 / 导入、应用配置与书库 ID 注册、恢复日志、防抖文件监听。
 - `crates/lore-mods`：只读官方 Mod 资源、第三方包发现与入口读取。
 - `crates/lore-index` 在宿主后台批次中读盘、保存已核对的排版文字并查询，返回分组计数和限量片段。缓存损坏不能影响保存。见[索引与缓存](data-model.md#6-索引与缓存)。
@@ -65,6 +65,7 @@
 - `read_document_image` 只读书库内的 PNG、JPEG、GIF 与 WebP 附件。`lore-vault` 校验相对路径和扩展名，拒绝越界与本地符号链接。本地与 SAF 都限制每张至多 8 MiB，返回字节供 WebView 解码。
 - 写命令通过 `Request` / `Reply<T>` 与 `WriteOutcome<T>` 收口。`save_file` 精确区分 `checked` 基线与 `overwrite` 覆盖，并校验文件身份；`open_file`、`save_file`、`read_recovery`、`write_recovery`、`clear_recovery`、`mutate_vault`、`reconcile_rename` 都有请求标识与目标路径核对，缺字段、迟到或不匹配的响应不当作成功或拒绝。
 - 本地结构变更统一走 `mutate_vault`（对应 `VaultMutation`）：`createBook`、`createVolume`、`createChapter`、`createDirectory`、`createDocument`、`importBook`、`importDocument`、`rename`、`retitle`、`delete`、`saveDraftAs`、`discardDraft`、`saveDocumentAs`，其中文档另存还核对请求正文摘要。`source_token` 先用工作台提交的 `SourceSelection`（当前显示树中的条目、文件身份、标题与覆盖文稿范围）和已接受版本书库侧核对，再签发提交锁内复核的来源凭据；公开命令不再保留独立的改名、改标题、删除或新建入口。
+- `import_font` / `read_font` / `remove_font` 管理用户导入的字体，两种构建都提供：把所选文件复制到应用数据 `fonts/<UUID>.<扩展名>`（原子新建）而不是引用原路径，因为原文件会被移动，Android 对 `content://` 的授权也不保证跨重启有效。扩展名按开头的字节识别（TTF / OTF / WOFF / WOFF2），上限 64 MiB；Android 的 `content://` 地址只能经 fs 插件读取，插件先把整个文件读进内存，超限的文件要到读完才被拒绝，桌面的路径则读到上限为止。列表里的名字取所选文件的文件名，选择器只给地址时用 `字体-<id 前 8 位>`。读取和移除只认 UUID 命名的普通文件，不跟随符号链接，目录里其他文件一律不动；字节原样返回给 WebView 直接构造 `FontFace`，不经 URL，CSP 不变。
 - 恢复相关命令：`register_vault`、`read_recovery`、`write_recovery`、`clear_recovery`、`pending_rename`、`reconcile_rename`、`abandon_rename`、`list_rename_abandons`、`list_drafts`、`inspect_draft`，以及 SAF 验证包的恢复中心命令。清理 / 核对回执绑定具体记录、书库身份与目标；`lore://vault-changed` 只携带书库、变更路径和类型，事件监听由宿主校验载荷后再交给界面。
 - 本地正文保存、结构变更与恢复日志写入共用书库锁，提交后的扫描和标签协调由工作台负责；提交结果与扫描结果分开报告。
 

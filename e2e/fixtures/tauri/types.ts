@@ -31,6 +31,12 @@ export interface MockRecoverySeed {
   slot?: "draft" | "pending" | "archive";
 }
 
+export interface MockFont {
+  fileName: string;
+  /** Base64 of the stored bytes. */
+  bytes: string;
+}
+
 export interface MockState {
   saved: Array<{
     vaultPath: string;
@@ -63,6 +69,8 @@ export interface MockState {
   failNext: Record<string, { code: string; message: string } | undefined>;
   /** Recovery logs persisted across `page.reload()` via localStorage. */
   recovery: Record<string, MockRecoveryLog>;
+  /** Fonts imported by `import_font`, persisted like the app's data directory. */
+  fonts: Record<string, MockFont>;
   /** Vault currently passed to `start_watching`. */
   watchedVaultPath: string | null;
   deviceId: string;
