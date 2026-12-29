@@ -82,6 +82,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: var(--lore-overscroll);
   padding: 2px 8px 12px;
   overflow-x: hidden;
   scroll-padding-block: 6px;
@@ -306,23 +307,14 @@
   padding: 0 8px;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior: var(--lore-overscroll);
   border-bottom: 1px solid var(--lore-border);
   background: var(--lore-surface-lowest);
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--lore-outline) 38%, transparent) transparent;
+  scrollbar-width: none;
 }
 
 .lore-tabs::-webkit-scrollbar {
-  height: 4px;
-}
-
-.lore-tabs::-webkit-scrollbar-thumb {
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--lore-outline) 38%, transparent);
-}
-
-.lore-tabs::-webkit-scrollbar-track {
-  background: transparent;
+  display: none;
 }
 
 .lore-tab {
@@ -503,6 +495,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: var(--lore-overscroll);
 }
 
 .lore-right-toolbar {
@@ -513,6 +506,7 @@
   width: var(--lore-rail-width, 50px);
   padding: 6px 0;
   overflow: hidden auto;
+  overscroll-behavior: var(--lore-overscroll);
   border-left: 1px solid var(--lore-border);
   background: var(--lore-rail-bg);
   scrollbar-width: none;

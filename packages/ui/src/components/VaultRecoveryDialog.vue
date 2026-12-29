@@ -466,6 +466,7 @@ async function exportDraft() {
   margin: 12px 0;
   max-height: 28dvh;
   overflow-y: auto;
+  overscroll-behavior: var(--lore-overscroll);
   font: inherit;
   padding: 12px;
   background: var(--lore-surface-low);

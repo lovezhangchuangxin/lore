@@ -123,7 +123,7 @@
 .lore-typography-body {
   min-height: 0;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: var(--lore-overscroll);
   padding: 12px var(--panel-inset) 16px;
 }
 .lore-type-fonts {

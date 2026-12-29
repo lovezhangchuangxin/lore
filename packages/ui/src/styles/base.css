@@ -12,6 +12,14 @@ body,
   padding: 0;
 }
 
+/* The shell never moves: a gesture over a toolbar or the end of a scroll surface
+   must not rubber-band the whole page. Scroll surfaces take their own edge
+   behaviour through --lore-overscroll (native-feel.md, 窗口与滚动). */
+html,
+body {
+  overscroll-behavior: none;
+}
+
 body {
   overflow: hidden;
   background: var(--lore-bg);
@@ -105,6 +113,7 @@ code {
 .lore-error-banner > span {
   max-height: 25dvh;
   overflow: auto;
+  overscroll-behavior: var(--lore-overscroll);
   overflow-wrap: anywhere;
   white-space: pre-line;
 }

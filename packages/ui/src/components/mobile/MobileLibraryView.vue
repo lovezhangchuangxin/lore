@@ -209,6 +209,7 @@ const tabs = [
   padding: 0 0 12px 1.25em;
   max-height: 24dvh;
   overflow: auto;
+  overscroll-behavior: var(--lore-overscroll);
   line-height: 1.6;
 }
 .lore-scan-notices li + li {

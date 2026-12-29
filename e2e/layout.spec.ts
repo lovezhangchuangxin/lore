@@ -309,4 +309,53 @@ test.describe("桌面端三栏布局", () => {
     await expect(page.locator(".lore-rightbar .lore-right-panel")).toBeVisible();
     await expect(overlay).toHaveCount(0);
   });
+
+  test("滑到边即停：外壳与目录树、正文、标签条、面板都不参与过度滚动，标签条无滚动条", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openChapterWithPanel(page);
+
+    // A gesture over a toolbar or the end of a surface must never rubber-band the
+    // shell or the surface itself. A misspelt token would silently fall back to
+    // the default `auto`.
+    const edges = await page.evaluate(() =>
+      Object.fromEntries(
+        (
+          [
+            ["shell", "html"],
+            ["body", "body"],
+            ["tree", ".lore-sidebar-scroll"],
+            ["editor", ".cm-scroller"],
+            ["tabs", ".lore-tabs"],
+            ["panel", ".lore-right-panel-body"],
+          ] as const
+        ).map(([name, selector]) => {
+          const style = getComputedStyle(document.querySelector(selector)!);
+          return [name, [style.overscrollBehaviorX, style.overscrollBehaviorY]];
+        }),
+      ),
+    );
+    expect(edges).toEqual({
+      shell: ["none", "none"],
+      body: ["none", "none"],
+      tree: ["none", "none"],
+      editor: ["none", "none"],
+      tabs: ["none", "none"],
+      panel: ["none", "none"],
+    });
+    // The tab strip still scrolls sideways, just without a visible scrollbar. The
+    // ::-webkit-scrollbar fallback is what older WebViews go by, so it is asserted
+    // through the pseudo element's computed display rather than the standard property.
+    const tabsScroll = await page.locator(".lore-tabs").evaluate((el) => ({
+      overflowX: getComputedStyle(el).overflowX,
+      scrollbarWidth: getComputedStyle(el).scrollbarWidth,
+      webkitScrollbar: getComputedStyle(el, "::-webkit-scrollbar").display,
+    }));
+    expect(tabsScroll).toEqual({
+      overflowX: "auto",
+      scrollbarWidth: "none",
+      webkitScrollbar: "none",
+    });
+  });
 });

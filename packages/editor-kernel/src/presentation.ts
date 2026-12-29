@@ -107,7 +107,7 @@ export const editorTheme = EditorView.theme({
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": {
     overflow: "auto",
-    overscrollBehavior: "contain",
+    overscrollBehavior: "var(--lore-overscroll, none)",
     WebkitTextSizeAdjust: "100%",
   },
   ".cm-content": {

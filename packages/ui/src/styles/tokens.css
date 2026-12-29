@@ -99,6 +99,10 @@
   --lore-motion-fast: 120ms;
   --lore-motion-normal: 180ms;
   --lore-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* What a scroll surface does at its edge: it stops hard, never rubber-bands
+     and never hands its scroll to the shell. `contain` would keep the system's
+     own bounce inside the surface. */
+  --lore-overscroll: none;
 
   /* Typography */
   --lore-font-ui:

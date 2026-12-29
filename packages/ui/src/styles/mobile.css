@@ -93,6 +93,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: var(--lore-overscroll);
   padding: 18px calc(16px + var(--lore-safe-right)) calc(36px + var(--lore-safe-bottom))
     calc(16px + var(--lore-safe-left));
   background: var(--lore-bg);
@@ -124,6 +125,7 @@
   width: 100%;
   max-height: 74dvh;
   overflow-y: auto;
+  overscroll-behavior: var(--lore-overscroll);
   padding: 10px calc(16px + var(--lore-safe-right)) calc(16px + var(--lore-safe-bottom))
     calc(16px + var(--lore-safe-left));
   border-radius: 16px 16px 0 0;
@@ -162,6 +164,7 @@ html[data-ime-visible="true"] .lore-mobile-sheet {
   align-items: center;
   gap: 8px;
   overflow-x: auto;
+  overscroll-behavior: var(--lore-overscroll);
   padding: 2px 0 10px;
   scrollbar-width: none;
 }

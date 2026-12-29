@@ -429,6 +429,7 @@ pre {
   max-height: 26dvh;
   min-height: 11dvh;
   overflow: auto;
+  overscroll-behavior: var(--lore-overscroll);
   background: var(--lore-surface-low);
   padding: 12px;
   border-radius: var(--lore-radius-md);

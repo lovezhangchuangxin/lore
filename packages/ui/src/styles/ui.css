@@ -142,6 +142,7 @@
   min-width: 176px;
   max-height: min(70vh, 480px);
   overflow-y: auto;
+  overscroll-behavior: var(--lore-overscroll);
   padding: 5px;
   border: 1px solid var(--lore-border);
   border-radius: var(--lore-radius-md);
@@ -268,6 +269,7 @@
   min-width: min(320px, 100%);
   max-height: min(82vh, 640px);
   overflow-y: auto;
+  overscroll-behavior: var(--lore-overscroll);
   padding: 24px 24px 20px;
   border: 1px solid var(--lore-border);
   border-radius: var(--lore-radius-lg);
@@ -358,6 +360,7 @@
   max-height: 60vh;
   margin-top: 10px;
   overflow: auto;
+  overscroll-behavior: var(--lore-overscroll);
 }
 
 .lore-action-item {
