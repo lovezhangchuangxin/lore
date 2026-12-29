@@ -12,6 +12,9 @@ import type {
   EditorBackend,
   EditorDecorationProvider,
   EditorExtensionEntry,
+  EditorReaderHandle,
+  EditorReaderOptions,
+  EditorScrollAnchor,
   EditorScrollOptions,
   EditorSelectionInfo,
   EditorViewKind,
@@ -42,6 +45,7 @@ import {
 } from "./navigation";
 import { createFind, type EditorFind } from "./search/find";
 import { automaticCaret, placeCaret, visibleEditingPosition, type SavedScroll } from "./viewport";
+import { createReader, followAnchor, scrollAnchorOf, type Reader } from "./reader";
 
 const externalContent = Annotation.define<boolean>();
 
@@ -120,6 +124,32 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
   let view: EditorView | null = null;
   let activeId: string | null = null;
   let presentation: EditorPresentation = "formatted";
+  // Read-only mirrors a Mod asked for; the kernel service tells them what to show.
+  const readers = new Set<Reader>();
+  let syncFrame = 0;
+
+  /** Mirrors show the block the editor shows at its top, as far into it. */
+  function syncReaders(): void {
+    syncFrame = 0;
+    if (readers.size === 0 || view === null || activeId === null) return;
+    const anchor = scrollAnchorOf(view);
+    for (const reader of readers) reader.follow(anchor);
+  }
+
+  // The user scrolled a mirror: the writing view goes to the same place. Its
+  // own scroll then lines the mirrors up, which moves none of them.
+  let editorFollow = 0;
+  function followEditor(anchor: EditorScrollAnchor): void {
+    if (view === null || activeId === null) return;
+    const token = ++editorFollow;
+    followAnchor(view, anchor, false, () => token === editorFollow);
+  }
+
+  // Deferred to the frame's layout: a tab switch restores the editor's scroll first.
+  function scheduleReaderSync(): void {
+    if (readers.size === 0 || syncFrame !== 0) return;
+    syncFrame = window.requestAnimationFrame(syncReaders);
+  }
 
   const find = createFind({
     view: () => view,
@@ -292,6 +322,8 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     });
     composition.sync(target);
     layout.write(target);
+    // Scrolling the editor scrolls its mirrors; only reading its position, never writing.
+    target.scrollDOM.addEventListener("scroll", scheduleReaderSync, { passive: true });
     return target;
   }
 
@@ -302,6 +334,11 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     view = null;
     layout.cancel();
     composition.detach();
+    target.scrollDOM.removeEventListener("scroll", scheduleReaderSync);
+    if (syncFrame !== 0) {
+      window.cancelAnimationFrame(syncFrame);
+      syncFrame = 0;
+    }
     target.contentDOM.blur();
     target.destroy();
   }
@@ -371,12 +408,14 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     // scroller, and a focused WebView may still hold unreported IME input.
     if (discarded || focused || !entry.scroll || !canSetState(view, entry.state)) {
       recreateView(entry.state, entry.scroll, !layoutChanged);
+      scheduleReaderSync();
       return;
     }
     view.setState(entry.state);
     if (!composition.isComposing()) layout.flush(view, false);
     layout.restore(view, entry.scroll, !layoutChanged);
     composition.settle();
+    scheduleReaderSync();
   }
 
   function resetPreedit() {
@@ -414,10 +453,12 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
         effects: invalidateBookmarks.of(null),
       }).state;
     }
+    scheduleReaderSync();
   }
 
   function setExtensions(entries: readonly EditorExtensionEntry[]): void {
     config.setExtensions(entries);
+    for (const reader of readers) reader.reconfigure();
     for (const [id, entry] of docs) {
       const effect = config.modEffect(entry.kind);
       if (view === null || id !== activeId) {
@@ -450,6 +491,37 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     if (view !== null && activeId !== null) {
       requestDecorationRebuild(view);
     }
+    for (const reader of readers) reader.invalidate();
+  }
+
+  function mountReader(
+    parent: HTMLElement,
+    readerOptions?: EditorReaderOptions,
+  ): EditorReaderHandle {
+    const reader = createReader(parent, {
+      config,
+      providers: (kind) => [config.syntax[kind], ...modProviders],
+      document(id) {
+        const entry = docs.get(id);
+        return entry ? { text: entry.state.doc.toString(), kind: entry.kind } : null;
+      },
+      scrolled: followEditor,
+    });
+    readers.add(reader);
+    reader.setTypography(layout.requested());
+    if (readerOptions?.scale !== undefined) reader.setScale(readerOptions.scale);
+    return {
+      // A re-render starts at the top; the editor's position puts it right.
+      show(id) {
+        reader.show(id);
+        scheduleReaderSync();
+      },
+      follow: reader.follow,
+      setScale: reader.setScale,
+      destroy() {
+        if (readers.delete(reader)) reader.destroy();
+      },
+    };
   }
 
   function syncPresentation(entry: DocEntry): boolean {
@@ -592,6 +664,8 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     whenCompositionSettled: composition.whenSettled,
     applyTypography(vars) {
       layout.request(vars);
+      // A mirror has no composition to wait for.
+      for (const reader of readers) reader.setTypography(vars);
       if (view) flushTypography(view);
     },
     setPresentation,
@@ -608,6 +682,7 @@ export function createEditorCore(options: EditorCoreOptions): EditorCore {
     setExtensions,
     setDecorationProviders,
     invalidateDecorations,
+    mountReader,
     onSelectionChange,
     getSelection: selection,
     dispatch,

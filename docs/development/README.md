@@ -10,7 +10,7 @@ Phase 1 已打通本地书库、写作与阅读、数据保护和 Mod 运行时�
 - [章节与普通文档](../product/features/editor.md)直接在排版后的正文读写。手机打开已有文件默认只读，点笔原地编辑。章节按显示行绘制网格，[普通文档](../product/features/documents.md)支持 Markdown 原位编辑。
 - [搜索与快速跳转](../product/features/search.md)支持卷章、小节、篇内替换、本书与全库检索、查前文和回到原稿。[Mod 接入](../mods/search-and-navigation.md)可复用内置搜索与导航。
 - [数据保护](../architecture/rust-core.md)覆盖恢复日志、文件监听、冲突检测、改名恢复与草稿保全。持久化写入的来源确认与结果核对见 [ADR-0017](../adr/0017-vault-mutation-evidence-and-draft-safety.md)。
-- [Mod 运行时](../mods/README.md)支持热重载和原版模式。官方 Mod `word-count` 与 `dialogue` 分别示范界面插槽与编辑器装饰，文档和编辑器服务见 [ADR-0012](../adr/0012-kernel-document-editor-services.md)。
+- [Mod 运行时](../mods/README.md)支持热重载和原版模式。官方 Mod `word-count`、`dialogue` 与 `preview` 分别示范界面插槽、编辑器装饰和右侧面板的手机预览，文档和编辑器服务见 [ADR-0012](../adr/0012-kernel-document-editor-services.md)。
 
 ## 下一步
 

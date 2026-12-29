@@ -1,0 +1,51 @@
+{
+  "name": "@loreapp/mod-preview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsdown --config tsdown.config.ts",
+    "watch": "tsdown --watch --config tsdown.config.ts"
+  },
+  "dependencies": {
+    "@loreapp/mod-api": "workspace:*",
+    "vue": "catalog:"
+  },
+  "devDependencies": {
+    "@loreapp/mod-build": "workspace:*",
+    "tsdown": "catalog:",
+    "typescript": "catalog:"
+  },
+  "lore": {
+    "mod": {
+      "displayName": {
+        "zh-CN": "手机预览",
+        "en": "Phone Preview"
+      },
+      "description": {
+        "zh-CN": "在右侧面板里按手机屏幕查看当前章节或文档的阅读效果，内容、字体和主题实时同步。",
+        "en": "Shows how the current chapter or document reads on a phone, in a side panel that follows the text, font and theme."
+      },
+      "engines": {
+        "lore": "^0.1.0"
+      },
+      "platforms": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "permissions": [
+        "ui:slots",
+        "editor"
+      ],
+      "external": [
+        "vue",
+        "@loreapp/mod-api"
+      ]
+    }
+  }
+}

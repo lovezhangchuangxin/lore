@@ -301,19 +301,29 @@
   }
 }
 
-.lore-mobile .cm-editor[data-lore-kind="chapter"] {
+/* The phone's reading measure. A reader mirror (phone preview) gets the same
+   one from its own phone-width container, so both read the width from the
+   nearest inline-size container instead of the viewport. The mirror is laid
+   out smaller than a real phone to fit a panel, and its scale variable brings
+   the pixel floors down with it; on a phone it is not set. */
+.lore-mobile .cm-editor[data-lore-kind="chapter"],
+.cm-editor[data-lore-reader][data-lore-kind="chapter"] {
   /* Keep at least 16 characters per line on narrow phones while still honouring
      a smaller user-chosen horizontal padding. */
   --lore-mobile-inline-padding: min(
     var(--lore-editor-padding-inline, 52px),
-    max(20px, 6vw),
-    max(16px, calc((100vw - 16 * var(--lore-editor-font-size, 18px)) / 2))
+    max(calc(20px * var(--lore-reader-scale, 1)), 6cqw),
+    max(
+      calc(16px * var(--lore-reader-scale, 1)),
+      calc((100cqw - 16 * var(--lore-editor-font-size, 18px)) / 2)
+    )
   );
 }
 
 .lore-mobile
   .cm-editor[data-lore-kind="chapter"]:not([data-lore-presentation="source"])
-  .cm-content {
+  .cm-content,
+.cm-editor[data-lore-reader][data-lore-kind="chapter"] .cm-content {
   max-width: calc(var(--lore-editor-content-width, 800px) + 2 * var(--lore-mobile-inline-padding));
   padding-left: var(--lore-mobile-inline-padding);
   padding-right: var(--lore-mobile-inline-padding);

@@ -141,6 +141,8 @@ export function createEditorLayout() {
     observers,
     updated,
     request,
+    /** The typography asked for so far; the writing view shows it once a composition settles. */
+    requested: (): Typography => requested,
     write,
     flush,
     prepareKeyboard,

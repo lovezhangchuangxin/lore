@@ -40,11 +40,13 @@ export function createEditorConfiguration(resources: DocumentResources = {}) {
     document: [documentExtensions, documentLinks(resources)],
   };
 
+  /** `attributes` mark views that are not the writing view, e.g. a reader. */
   function createState(
     text: string,
     kind: EditorViewKind,
     mode: EditorPresentation,
     base: Extension,
+    attributes: Readonly<Record<string, string>> = {},
   ) {
     const create = (extra: Extension) =>
       EditorState.create({
@@ -53,7 +55,7 @@ export function createEditorConfiguration(resources: DocumentResources = {}) {
         selection: { anchor: text.length },
         extensions: [
           base,
-          EditorView.editorAttributes.of({ "data-lore-kind": kind }),
+          EditorView.editorAttributes.of({ "data-lore-kind": kind, ...attributes }),
           builtins[kind],
           presentation.of(presentationExtension(mode)),
           mods.of(extra),

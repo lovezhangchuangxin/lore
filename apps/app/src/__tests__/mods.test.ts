@@ -87,4 +87,58 @@ describe("loadHostModSources", () => {
     );
     expect(host.readModFile).toHaveBeenCalledWith("community", "1.0.0", "dist/index.js", false);
   });
+
+  it("loads a Mod only on the platforms its manifest names, and says nothing about it", async () => {
+    const desktopOnly = {
+      name: "desktop-only",
+      version: "2.0.0",
+      lore: {
+        mod: {
+          displayName: { "zh-CN": "只在桌面" },
+          engines: { lore: "^0.1.0" },
+          platforms: ["macos", "windows", "linux"],
+        },
+      },
+    };
+    // An older release that never named platforms still runs everywhere.
+    const everywhere = {
+      ...desktopOnly,
+      version: "1.0.0",
+      lore: { mod: { ...desktopOnly.lore.mod, platforms: undefined } },
+    };
+    const host = createHost(
+      [
+        { id: "desktop-only", version: "2.0.0", official: true, packageJson: desktopOnly },
+        { id: "desktop-only", version: "1.0.0", official: true, packageJson: everywhere },
+        {
+          id: "@loreapp/mod-word-count",
+          version: "0.1.0",
+          official: true,
+          packageJson: officialPackage,
+        },
+      ],
+      {
+        "desktop-only@2.0.0/dist/index.js": "new",
+        "desktop-only@1.0.0/dist/index.js": "old",
+      },
+    );
+    const warn = vi.fn();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    const onMac = await loadHostModSources(host, warn, "macos");
+    expect(onMac.map((source) => source.id)).toEqual(["desktop-only", "@loreapp/mod-word-count"]);
+    await expect(onMac[0]?.source.read(1)).resolves.toBe("new");
+
+    const onAndroid = await loadHostModSources(host, warn, "android");
+    expect(onAndroid.map((source) => source.id)).toEqual([
+      "desktop-only",
+      "@loreapp/mod-word-count",
+    ]);
+    await expect(onAndroid[0]?.source.read(1)).resolves.toBe("old");
+
+    // Skipping is the Mod's own declaration, not a problem to report.
+    expect(warn.mock.calls).toEqual([["旧目录已保留"], ["旧目录已保留"]]);
+    expect(info).toHaveBeenCalledWith("[lore] desktop-only@2.0.0 does not run on android");
+    info.mockRestore();
+  });
 });

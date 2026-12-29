@@ -66,6 +66,8 @@ export const ICONS = {
   "edit-3": '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/>',
   "circle-dot":
     '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/>',
+  smartphone:
+    '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 5h3M11 18.25h2"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;

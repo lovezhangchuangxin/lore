@@ -109,7 +109,7 @@ debug 构建（`pnpm dev`、`pnpm test:rust`）把第三方依赖以 opt-level 2
 - 章节和普通文档在 `packages/editor-kernel/src/configuration.ts` 分流。`core.ts` 管视图与状态，`composition/` 管组字，`document/` 管普通 Markdown。
 - 全文检索在 `crates/lore-index` 中实现，使用可重建的 SQLite 缓存。在未存放手工资料的环境用 `pnpm gen:fixtures` 生成样本，再运行上面的 `fixture_budget`。保留既有测试书库时，将生成器复制到独立目录的 `scripts/` 下执行，设置 `LORE_PERF_VAULT` 指向新生成的 `tmp/fixtures/perf-vault` 绝对路径。见[搜索验证](spikes/2026-12-29-search-and-navigation.md)。
 - 文件与插图通过 `packages/host` 访问。Tauri 命令从 `apps/app/src-tauri/src/lib.rs` 追到 `commands/`，业务规则见 [Rust 核心](../architecture/rust-core.md)。例如 `read_document_image` 的读取限制在 `crates/lore-vault/src/image.rs`。
-- 扩展界面和编辑器可分别参考 `mods/word-count`、`mods/dialogue`。构建与重载见 [Mod 开发](../mods/README.md)。
+- 扩展界面和编辑器可分别参考 `mods/word-count`、`mods/dialogue`，右侧面板与只读镜像见 `mods/preview`。构建与重载见 [Mod 开发](../mods/README.md)。
 
 在仓库根目录跑编辑器回归，用例范围见[写作与阅读](../product/features/editor.md)和[普通文档](../product/features/documents.md)。
 

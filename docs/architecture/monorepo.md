@@ -17,11 +17,11 @@ lore/
 │   ├── ui-renderer-vue/        @loreapp/ui-renderer-vue — slot 的 Vue 3 渲染层
 │   ├── ui/                     @loreapp/ui — 界面外壳、组件、设计变量、主题、图标与运行时装配
 │   ├── mod-build/              @loreapp/mod-build — 统一的 Mod 构建预设（tsdown）
-│   ├── editor-kernel/          @loreapp/editor-kernel — CM6 封装（纯 TS；单视图 + 每文档 EditorState，章节 / 普通文档视图）
+│   ├── editor-kernel/          @loreapp/editor-kernel — CM6 封装（纯 TS；写作视图单实例 + 每文档 EditorState，章节 / 普通文档视图；另可建只读镜像）
 │   ├── reading/                @loreapp/reading — 分页与书库外文件阅读（规划，现有正文由 editor-kernel 直接读写）
 │   ├── host/                   @loreapp/host — HostBridge；唯一引用 Tauri API 的包
 │   └── i18n/                   @loreapp/i18n — 多语言（规划）
-├── mods/                       官方 Mod（@loreapp/mod-*），和第三方用同一套清单与构建；已有 word-count、dialogue
+├── mods/                       官方 Mod（@loreapp/mod-*），和第三方用同一套清单与构建；已有 word-count、dialogue、preview
 ├── crates/
 │   ├── lore-core/              文件路径、md / txt 编解码、原子写与 IPC 回执
 │   ├── lore-vault/             书库扫描、导入、文件操作、恢复日志、文件监听、冲突处理

@@ -7,6 +7,10 @@ import {
   type EditorDecorationContext,
   type EditorDecorationProvider,
   type EditorExtensionEntry,
+  type EditorReader,
+  type EditorReaderHandle,
+  type EditorReaderOptions,
+  type EditorScrollAnchor,
   type EditorSelectionInfo,
 } from "@loreapp/mod-api";
 
@@ -18,6 +22,15 @@ type Decoration = DecorationRange["value"];
 const CHAPTER_A = "示例书/正文/第1章.md";
 const CHAPTER_B = "示例书/正文/第2章.md";
 
+/** A mirror as the fake backend renders it: it records what the service asks of it. */
+interface FakeReader extends EditorReaderHandle {
+  readonly shows: Array<string | null>;
+  readonly follows: EditorScrollAnchor[];
+  /** The scale it started with, then every one set later. */
+  readonly scales: number[];
+  destroyed: number;
+}
+
 /** Records what the service asks the editor to do. */
 class FakeBackend implements EditorBackend {
   readonly calls: string[] = [];
@@ -25,6 +38,7 @@ class FakeBackend implements EditorBackend {
   providers: readonly EditorDecorationProvider[] = [];
   shown: string | null = null;
   invalidated = 0;
+  readonly readers: FakeReader[] = [];
   /** Extensions `checkExtension` rejects. */
   readonly rejected = new Set<unknown>();
   /** Extensions sharing a token act like they contain the same `Compartment`. */
@@ -87,6 +101,29 @@ class FakeBackend implements EditorBackend {
   }
   invalidateDecorations(): void {
     this.invalidated += 1;
+  }
+  mountReader(parent: HTMLElement, options?: EditorReaderOptions): EditorReaderHandle {
+    this.calls.push(`reader:${parent.tagName}`);
+    const reader: FakeReader = {
+      shows: [],
+      follows: [],
+      scales: options?.scale === undefined ? [] : [options.scale],
+      destroyed: 0,
+      show(id) {
+        reader.shows.push(id);
+      },
+      follow(anchor) {
+        reader.follows.push(anchor);
+      },
+      setScale(scale) {
+        reader.scales.push(scale);
+      },
+      destroy() {
+        reader.destroyed += 1;
+      },
+    };
+    this.readers.push(reader);
+    return reader;
   }
   onSelectionChange(listener: (info: EditorSelectionInfo | null) => void): () => void {
     this.selectionListeners.push(listener);
@@ -644,6 +681,108 @@ describe("EditorService", () => {
     failing = true;
     backend.decorate(context());
     expect(reports).toHaveLength(2);
+    await kernel.dispose();
+  });
+});
+
+function readerMod(
+  capture: (reader: EditorReader) => void,
+  options?: EditorReaderOptions,
+): Component {
+  return {
+    name: "reader-mod",
+    inject: ["editor"],
+    apply(ctx) {
+      capture(ctx.editor.createReader(document.createElement("div"), options));
+    },
+  };
+}
+
+describe("EditorService.createReader", () => {
+  it("shows the active tab and keeps following it", async () => {
+    const { kernel, editor, documents } = setup();
+    const backend = new FakeBackend();
+    editor.attach(backend);
+    let reader!: EditorReader;
+    await kernel.loadMod(readerMod((value) => (reader = value)));
+    expect(reader.destroy).toBeTypeOf("function");
+    const mirror = backend.readers[0]!;
+    // Nothing is open yet.
+    expect(mirror.shows).toEqual([null]);
+
+    await documents.open(CHAPTER_A);
+    expect(mirror.shows.at(-1)).toBe(CHAPTER_A);
+    await documents.open(CHAPTER_B);
+    expect(mirror.shows.at(-1)).toBe(CHAPTER_B);
+
+    await documents.activate(CHAPTER_A);
+    expect(mirror.shows.at(-1)).toBe(CHAPTER_A);
+
+    // Closing a background tab still points the mirror at the active one.
+    await documents.close(CHAPTER_B);
+    expect(mirror.shows.at(-1)).toBe(CHAPTER_A);
+    await kernel.dispose();
+  });
+
+  it("hands the mirror's scale to the editor, at creation and later", async () => {
+    const { kernel, editor } = setup();
+    const backend = new FakeBackend();
+    editor.attach(backend);
+    let reader!: EditorReader;
+    await kernel.loadMod(readerMod((value) => (reader = value), { scale: 0.5 }));
+    expect(backend.readers[0]!.scales).toEqual([0.5]);
+    reader.setScale(0.75);
+    expect(backend.readers[0]!.scales).toEqual([0.5, 0.75]);
+    await kernel.dispose();
+  });
+
+  it("receives edits with the kernel's own text sync", async () => {
+    const { kernel, editor, documents } = setup();
+    const backend = new FakeBackend();
+    editor.attach(backend);
+    await kernel.loadMod(readerMod(() => {}));
+    const mirror = backend.readers[0]!;
+    await documents.open(CHAPTER_A);
+    const before = mirror.shows.length;
+
+    documents.updateContent(CHAPTER_A, "甲乙丙");
+    // Edit-driven syncs are throttled to 150 ms; the mirror does not add any of its own.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(mirror.shows.length).toBeGreaterThan(before);
+    expect(mirror.shows.at(-1)).toBe(CHAPTER_A);
+    await kernel.dispose();
+  });
+
+  it("destroys the mirror with the Mod that asked for it, or with its backend", async () => {
+    const { kernel, editor } = setup();
+    const backend = new FakeBackend();
+    editor.attach(backend);
+    await kernel.loadMod(readerMod(() => {}));
+    const first = backend.readers[0]!;
+    await kernel.unloadMod("reader-mod");
+    expect(first.destroyed).toBe(1);
+
+    await kernel.loadMod(readerMod(() => {}));
+    const second = backend.readers[1]!;
+    editor.detach();
+    expect(second.destroyed).toBe(1);
+    // The Mod's own disposer, run later, is harmless.
+    await kernel.dispose();
+  });
+
+  it("rejects anything but an element and is harmless without a backend", async () => {
+    const { kernel, editor } = setup();
+    let caught: unknown;
+    try {
+      editor.createReader("div" as unknown as HTMLElement);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EditorError);
+    expect((caught as EditorError).code).toBe("invalid-reader-parent");
+
+    // No backend attached: the handle exists and does nothing.
+    editor.createReader(document.createElement("div")).destroy();
     await kernel.dispose();
   });
 });

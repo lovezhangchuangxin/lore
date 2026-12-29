@@ -68,6 +68,7 @@ packages/kernel/src/
   __tests__/            Mod 生命周期、注册脚本、编辑器服务等测试，fixtures/ 提供共用内核
 packages/editor-kernel/src/
   core.ts               单个视图、每文档的状态与标签切换
+  reader.ts             只读镜像（手机预览）：同一份配置在另一个容器里渲染当前文档，不持有文档
   configuration.ts      按文档类型装配扩展，校验 Mod 配置
   composition/          DOM 与 EditContext 事件、组字会话、撤销历史
   navigation.ts         书签、选区与滚动位置映射

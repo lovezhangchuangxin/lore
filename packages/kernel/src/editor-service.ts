@@ -8,6 +8,9 @@ import {
   type EditorDecorationContext,
   type EditorEvents,
   type EditorExtensionEntry,
+  type EditorReader,
+  type EditorReaderHandle,
+  type EditorReaderOptions,
   type EditorViewKind,
   type EventsEmitter,
   type RegisterDecorationOptions,
@@ -119,6 +122,7 @@ export class EditorService extends Service implements EditorApi {
   private seq = 0;
   private backend: EditorBackend | null = null;
   private selectionDisposer: (() => void) | null = null;
+  private readonly readers = new Set<EditorReaderHandle>();
 
   constructor(
     ctx: Context,
@@ -132,6 +136,13 @@ export class EditorService extends Service implements EditorApi {
     this.resolveOwner = resolveOwner;
     this.reportError = reportError;
 
+    // Mirrors follow the active tab and its confirmed text, with the same
+    // throttling the kernel gives every observer (preedit never reaches them).
+    const showReaders = (id: string | null) => {
+      const activeId = this.documents.getActiveId();
+      if (id !== null && id !== activeId) return;
+      for (const handle of this.readers) handle.show(activeId);
+    };
     const documents = kernel.documents;
     documents.events.on("open", (id) => {
       this.backend?.openDocument(id, documents.getText(id), documents.getKind(id) ?? undefined);
@@ -141,12 +152,16 @@ export class EditorService extends Service implements EditorApi {
         this.backend?.showDocument(id);
       }
       this.events.emit("activate", id);
+      showReaders(id);
     });
     documents.events.on("close", (id) => {
       this.backend?.closeDocument(id);
+      showReaders(null);
     });
+    documents.events.on("change", (id) => showReaders(id));
     documents.events.on("reload", (id) => {
       this.backend?.setContent(id, documents.getText(id));
+      showReaders(id);
     });
   }
 
@@ -209,6 +224,37 @@ export class EditorService extends Service implements EditorApi {
     this.backend?.invalidateDecorations();
   }
 
+  createReader(parent: HTMLElement, options?: EditorReaderOptions): EditorReader {
+    if (!(parent instanceof HTMLElement)) {
+      throw new EditorError(
+        "invalid-reader-parent",
+        "ctx.editor.createReader expects an HTMLElement to render into",
+      );
+    }
+    const handle = this.backend?.mountReader(parent, options) ?? null;
+    if (handle !== null) {
+      this.readers.add(handle);
+      handle.show(this.documents.getActiveId());
+    }
+    const destroy = this.ctx.effect(
+      () => () => this.releaseReader(handle),
+      "editor.createReader()",
+    );
+    // The mirror leaves with the Mod that asked for it, even if its panel forgot.
+    return {
+      setScale(scale) {
+        handle?.setScale(scale);
+      },
+      destroy,
+    };
+  }
+
+  private releaseReader(handle: EditorReaderHandle | null): void {
+    if (handle === null) return;
+    this.readers.delete(handle);
+    handle.destroy();
+  }
+
   getActiveDocumentId(): string | null {
     return this.documents.getActiveId();
   }
@@ -256,6 +302,9 @@ export class EditorService extends Service implements EditorApi {
   detach(): void {
     this.selectionDisposer?.();
     this.selectionDisposer = null;
+    // The mirrors belonged to that backend.
+    for (const handle of this.readers) handle.destroy();
+    this.readers.clear();
     this.backend = null;
   }
 

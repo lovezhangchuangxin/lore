@@ -401,6 +401,25 @@ importers:
         specifier: 'catalog:'
         version: 6.0.3
 
+  mods/preview:
+    dependencies:
+      '@loreapp/mod-api':
+        specifier: workspace:*
+        version: link:../../packages/mod-api
+      vue:
+        specifier: 'catalog:'
+        version: 3.5.48(typescript@6.0.3)
+    devDependencies:
+      '@loreapp/mod-build':
+        specifier: workspace:*
+        version: link:../../packages/mod-build
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.23.11(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.4)(typescript@6.0.3)(vue-tsc@3.4.4(typescript@6.0.3))
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   mods/word-count:
     dependencies:
       '@loreapp/mod-api':
